@@ -1,92 +1,92 @@
-import React, {
+import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
-  useState,
+  useMemo,
   useRef,
+  useState,
 } from "react";
-import io from "socket.io-client";
-
-// ─── Socket URL ────────────────────────────────────────────
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:9000";
+import { io } from "socket.io-client";
+import { useVendor } from "../../src/context/VendorContext";
+import { SOCKET_URL } from "../../src/config/serverUrls";
 
 const SocketContext = createContext(null);
 
 export const SocketProvider = ({ children }) => {
+  const { isAuthenticated, loading } = useVendor();
   const [socket, setSocket] = useState(null);
   const [isConnected, setIsConnected] = useState(false);
   const socketRef = useRef(null);
 
-  // ─── Connect with token ──────────────────────────────────
-  const connectSocket = (token) => {
-    if (socketRef.current) {
-      socketRef.current.disconnect();
-    }
+  useEffect(() => {
+    if (loading) return undefined;
 
-    const newSocket = io(SOCKET_URL, {
+    const token = isAuthenticated
+      ? localStorage.getItem("vendorToken")
+      : null;
+    if (!token) return undefined;
+
+    const currentSocket = io(SOCKET_URL, {
+      autoConnect: false,
       auth: { token },
-      transports: ["websocket"],
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      tryAllTransports: true,
       reconnection: true,
-      reconnectionAttempts: 5,
       reconnectionDelay: 1000,
     });
 
-    newSocket.on("connect", () => {
-      console.log("✅ Vendor socket connected");
+    const handleConnect = () => {
+      setSocket(currentSocket);
       setIsConnected(true);
-    });
-
-    newSocket.on("disconnect", (reason) => {
-      console.log("❌ Vendor socket disconnected:", reason);
+      console.info("Vendor socket connected");
+    };
+    const handleDisconnect = (reason) => {
       setIsConnected(false);
-    });
+      console.info("Vendor socket disconnected:", reason);
+    };
+    const handleConnectError = (error) => {
+      setIsConnected(false);
+      console.error("Vendor socket error:", error.message);
+    };
 
-    newSocket.on("connect_error", (error) => {
-      console.log("⚠️ Vendor socket error:", error.message);
-    });
-
-    socketRef.current = newSocket;
-    setSocket(newSocket);
-  };
-
-  // ─── Reconnect with stored token ─────────────────────────
-  const reconnect = () => {
-    const token = localStorage.getItem("vendorToken");
-    if (token) {
-      connectSocket(token);
-    }
-  };
-
-  // ─── Join / leave order rooms ────────────────────────────
-  const joinOrderRoom = (orderId) => {
-    if (socket) socket.emit("join:order", orderId);
-  };
-
-  const leaveOrderRoom = (orderId) => {
-    if (socket) socket.emit("leave:order", orderId);
-  };
-
-  // ─── Initial connection ──────────────────────────────────
-  useEffect(() => {
-    reconnect();
+    currentSocket.on("connect", handleConnect);
+    currentSocket.on("disconnect", handleDisconnect);
+    currentSocket.on("connect_error", handleConnectError);
+    socketRef.current = currentSocket;
+    currentSocket.connect();
 
     return () => {
-      if (socketRef.current) {
-        socketRef.current.disconnect();
-        socketRef.current = null;
-        setSocket(null);
-        setIsConnected(false);
-      }
+      currentSocket.off("connect", handleConnect);
+      currentSocket.off("disconnect", handleDisconnect);
+      currentSocket.off("connect_error", handleConnectError);
+      currentSocket.disconnect();
+      if (socketRef.current === currentSocket) socketRef.current = null;
+      setIsConnected(false);
+      setSocket((activeSocket) =>
+        activeSocket === currentSocket ? null : activeSocket,
+      );
     };
+  }, [isAuthenticated, loading]);
+
+  const reconnect = useCallback(() => {
+    const currentSocket = socketRef.current;
+    if (currentSocket && !currentSocket.connected) currentSocket.connect();
   }, []);
 
-  const value = {
-    socket,
-    isConnected,
-    reconnect,
-    joinOrderRoom,
-    leaveOrderRoom,
-  };
+  const joinOrderRoom = useCallback((orderId) => {
+    if (orderId) socketRef.current?.emit("join-order", orderId);
+  }, []);
+
+  const leaveOrderRoom = useCallback((orderId) => {
+    if (orderId) socketRef.current?.emit("leave-order", orderId);
+  }, []);
+
+  const value = useMemo(
+    () => ({ socket, isConnected, reconnect, joinOrderRoom, leaveOrderRoom }),
+    [socket, isConnected, reconnect, joinOrderRoom, leaveOrderRoom],
+  );
 
   return (
     <SocketContext.Provider value={value}>{children}</SocketContext.Provider>

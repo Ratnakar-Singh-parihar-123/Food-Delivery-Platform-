@@ -1,5 +1,4 @@
 import React from 'react';
-import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
 import SplashScreen from '../screens/SplashScreen';
@@ -28,6 +27,10 @@ import AllCategoriesScreen from '../screens/Category/AllCategoriesScreen';
 import FastDeliveryListScreen from '../screens/FastDelivery/FastDeliveryListScreen';
 import VendorMenuScreen from '../screens/vendor/VendorMenuScreen';
 import TiffinHousesListScreen from '../screens/HouseTiffin/TiffinHousesListScreen';
+import FoodAssistantScreen from '../screens/FoodAssistantScreen';
+import TableBookingScreen from '../screens/TableBookingScreen';
+import EventBookingScreen from '../screens/EventBookingScreen';
+import MyEventBookingsScreen from '../screens/MyEventBookingsScreen';
 const Stack = createNativeStackNavigator();
 
 export default function AppNavigator() {
@@ -47,6 +50,11 @@ export default function AppNavigator() {
       {/* This name must exactly match the reset route */}
       <Stack.Screen name="CustomerHome" component={CustomerHomeScreen} />
       <Stack.Screen name="MainTabs" component={MainTabs} />
+      <Stack.Screen
+        name="FoodAssistant"
+        component={FoodAssistantScreen}
+        options={{ animation: 'slide_from_right' }}
+      />
       <Stack.Screen name="TrackOrder" component={TrackOrderScreen} />
       <Stack.Screen
         name="PaymentMethod"
@@ -69,6 +77,12 @@ export default function AppNavigator() {
       <Stack.Screen name="Checkout" component={CheckoutScreen} />
       <Stack.Screen name="NearbyVendors" component={NearbyVendorsScreen} />
       <Stack.Screen name="VendorDetail" component={VendorDetailScreen} />
+      <Stack.Screen name="TableBooking" component={TableBookingScreen} />
+      <Stack.Screen name="EventBooking" component={EventBookingScreen} />
+      <Stack.Screen
+        name="MyEventBookings"
+        component={MyEventBookingsScreen}
+      />
       <Stack.Screen name="PopularFoods" component={PopularFoodsScreen} />
       <Stack.Screen name="FastDelivery" component={FastDeliveryScreen} />
       {/* <Stack.Screen name="Explore" component={ExploreScreen} /> */}

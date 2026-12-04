@@ -1,5 +1,5 @@
 // src/pages/admin/TiffinApprovals.jsx
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   BadgeCheck,
@@ -26,10 +26,11 @@ import {
 } from "lucide-react";
 
 import {
-  getPendingTiffinVendorsApi,
+  getPendingTiffinHousesApi,
   approveVendorApi,
   rejectVendorApi,
 } from "../../../src/api/adminApi";
+import { socket } from "../../../src/socket/socket";
 
 const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
 
@@ -47,11 +48,11 @@ export default function AdminTiffinApprovals() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
-      const response = await getPendingTiffinVendorsApi();
+      const response = await getPendingTiffinHousesApi();
       setTiffinVendors(response.data?.data?.vendors || []);
     } catch (err) {
       setError(
@@ -60,11 +61,19 @@ export default function AdminTiffinApprovals() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useEffect(() => {
+    const refreshOnRegistration = (notification) => {
+      if (notification?.relatedEntityType === "tiffinHouse") loadData();
+    };
+    socket.on("notification:new", refreshOnRegistration);
+    return () => socket.off("notification:new", refreshOnRegistration);
+  }, [loadData]);
 
   const filteredItems = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -88,7 +97,7 @@ export default function AdminTiffinApprovals() {
   const handleApprove = async (item) => {
     try {
       setActionLoading(item._id);
-      await approveVendorApi(item._id);
+      await approveVendorApi(item._id, "tiffinHouse");
       setTiffinVendors((prev) => prev.filter((v) => v._id !== item._id));
       setSelectedItem(null);
       setSuccess("Tiffin house approved successfully.");
@@ -113,7 +122,7 @@ export default function AdminTiffinApprovals() {
     const { item } = rejectModal;
     try {
       setActionLoading(item._id);
-      await rejectVendorApi(item._id, reason);
+      await rejectVendorApi(item._id, reason, "tiffinHouse");
       setTiffinVendors((prev) => prev.filter((v) => v._id !== item._id));
       setRejectModal(null);
       setSelectedItem(null);
@@ -156,17 +165,13 @@ export default function AdminTiffinApprovals() {
           value={tiffinVendors.length}
           description="Awaiting review"
           color="gray"
-          change="+4%"
-          changeType="up"
         />
         <StatsCard
           icon={Store}
-          label="Tiffin Houses"
-          value={tiffinVendors.length}
-          description="New registrations"
+          label="Matching applications"
+          value={filteredItems.length}
+          description="Current search results"
           color="amber"
-          change="+2%"
-          changeType="up"
         />
         <StatsCard
           icon={BadgeCheck}
@@ -174,17 +179,13 @@ export default function AdminTiffinApprovals() {
           value="Manual"
           description="Admin controlled"
           color="green"
-          change="0%"
-          changeType="up"
         />
         <StatsCard
           icon={Building2}
-          label="Pending KYC"
-          value={tiffinVendors.filter((v) => !v.isEmailVerified).length}
-          description="Documents pending"
+          label="Phone verified"
+          value={tiffinVendors.filter((v) => v.isPhoneVerified).length}
+          description="OTP verified"
           color="purple"
-          change="-1%"
-          changeType="down"
         />
       </div>
 
@@ -378,18 +379,11 @@ export default function AdminTiffinApprovals() {
               </tbody>
             </table>
           </div>
-          {/* Pagination (simple) */}
           <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200/60">
             <p className="text-xs text-gray-400">
               Showing {filteredItems.length} of {tiffinVendors.length}{" "}
               applications
             </p>
-            <div className="flex gap-1">
-              <PaginationButton label="Previous" />
-              <PaginationButton label="1" active />
-              <PaginationButton label="2" />
-              <PaginationButton label="Next" />
-            </div>
           </div>
         </div>
       )}
@@ -506,9 +500,9 @@ function StatsCard({
 function DetailsDrawer({ data, loading, onClose, onApprove, onReject }) {
   const title = data.businessName || "Tiffin House";
   const documents = [
-    { label: "FSSAI Certificate", path: data.documents?.fssaiCertificate },
-    { label: "Owner ID Proof", path: data.documents?.ownerIdProof },
-    { label: "PAN Card", path: data.documents?.panCard },
+    { label: "Business License", path: data.kyc?.businessLicense },
+    { label: "PAN Card", path: data.kyc?.panImage },
+    { label: "Aadhaar Card", path: data.kyc?.aadhaarImage },
   ];
 
   return (
@@ -572,11 +566,11 @@ function DetailsDrawer({ data, loading, onClose, onApprove, onReject }) {
               label="Food Type"
               value={data.foodType?.replace(/_/g, " ")}
             />
-            <Detail label="FSSAI Number" value={data.fssaiNumber} />
-            <Detail label="PAN" value={data.panNumber} />
+            <Detail label="KYC Status" value={data.kyc?.status} />
+            <Detail label="GST Number" value={data.kyc?.gstNumber} />
             <Detail
-              label="Email Verified"
-              value={data.isEmailVerified ? "Yes" : "No"}
+              label="Phone Verified"
+              value={data.isPhoneVerified ? "Yes" : "No"}
             />
           </DetailSection>
 
@@ -812,19 +806,5 @@ function EmptyState() {
         All applications have been reviewed.
       </p>
     </motion.div>
-  );
-}
-
-function PaginationButton({ label, active = false }) {
-  return (
-    <button
-      className={`rounded-lg border px-2.5 py-0.5 text-[10px] font-bold transition-all duration-200 ${
-        active
-          ? "border-orange-500 bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-sm shadow-orange-500/30"
-          : "border-gray-200 bg-white text-gray-500 hover:bg-gray-50 hover:border-gray-300"
-      }`}
-    >
-      {label}
-    </button>
   );
 }

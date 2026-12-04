@@ -29,6 +29,22 @@ import {
 } from "../../src/api/adminApi";
 
 import { getApiError } from "../../src/api/getApiError";
+import {
+  AdminPageHeader,
+  AdminSurface,
+  AdminSearchInput,
+  AdminTableWrapper,
+  AdminBadge,
+  AdminLoadingState,
+  AdminEmptyState,
+  AdminErrorBanner,
+  AdminModal,
+  AdminConfirmDialog,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  fmBtnDanger,
+  fmInputClass,
+} from "../components/ui/AdminUI";
 
 const initialForm = {
   code: "",
@@ -79,6 +95,7 @@ export default function AdminCoupons() {
   const [error, setError] = useState("");
 
   const [success, setSuccess] = useState("");
+  const [deleteCoupon, setDeleteCoupon] = useState(null);
 
   /* ==========================================
      LOAD
@@ -263,51 +280,38 @@ export default function AdminCoupons() {
   ========================================== */
 
   const handleDelete = async (coupon) => {
-    const confirmed = window.confirm(`Delete coupon ${coupon.code}?`);
+    setDeleteCoupon(coupon);
+  };
 
-    if (!confirmed) {
-      return;
-    }
-
+  const confirmDelete = async () => {
+    if (!deleteCoupon) return;
     try {
-      await deleteAdminCoupon(coupon._id);
+      await deleteAdminCoupon(deleteCoupon._id);
 
       setCoupons((previous) =>
-        previous.filter((item) => item._id !== coupon._id),
+        previous.filter((item) => item._id !== deleteCoupon._id),
       );
+      setDeleteCoupon(null);
+      setSuccess("Coupon deleted successfully.");
     } catch (error) {
       setError(getApiError(error));
     }
   };
 
   return (
-    <div className="space-y-6">
-      {/* HEADER */}
-
-      <section className="rounded-[28px] border border-orange-100 bg-gradient-to-br from-white via-orange-50/50 to-red-50/30 p-6 shadow-sm">
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-orange-600">
-              <TicketPercent className="w-4 h-4" />
-              Marketing
-            </span>
-
-            <h1 className="mt-4 text-3xl font-black text-gray-950">Coupons</h1>
-
-            <p className="mt-2 text-sm text-gray-500">
-              Create and manage platform and vendor discount coupons.
-            </p>
-          </div>
-
-          <button
-            onClick={openCreate}
-            className="inline-flex items-center justify-center gap-2 px-5 text-sm font-bold text-white shadow-lg h-11 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 shadow-orange-100"
-          >
+    <div className="space-y-5">
+      <AdminPageHeader
+        badge="Marketing"
+        icon={TicketPercent}
+        title="Coupons"
+        subtitle="Create and manage platform and vendor discount coupons."
+        actions={
+          <button onClick={openCreate} className={fmBtnPrimary}>
             <Plus className="w-4 h-4" />
             Create Coupon
           </button>
-        </div>
-      </section>
+        }
+      />
 
       {/* FILTER */}
 
@@ -410,6 +414,15 @@ export default function AdminCoupons() {
           onSubmit={handleSubmit}
         />
       )}
+      <AdminConfirmDialog
+        open={Boolean(deleteCoupon)}
+        onClose={() => setDeleteCoupon(null)}
+        onConfirm={confirmDelete}
+        title="Delete coupon"
+        message={deleteCoupon ? `Delete coupon ${deleteCoupon.code}? This action cannot be undone.` : ""}
+        confirmLabel="Delete coupon"
+        tone="danger"
+      />
     </div>
   );
 }

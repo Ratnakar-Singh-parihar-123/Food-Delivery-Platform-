@@ -1,30 +1,39 @@
 import express from "express";
+
 import {
-  addCategory,
-  updateCategory,
-  deleteCategory,
-  getCategories,
-  getCategoryById,
+  getVendorAvailableGlobalCategories,
+  getVendorMyCategories,
+  addVendorMyCategories,
+  patchVendorMyCategoryStatus,
+  deleteVendorMyCategory,
+  reorderVendorCategories,
 } from "../controllers/vendorCategoryController.js";
-import {
+
+import { protectVendor } from "../middleware/vendorAuth.js";
+
+const router = express.Router();
+
+// Global categories
+router.get(
+  "/global-categories",
   protectVendor,
-  requireApprovedVendor,
-} from "../middleware/vendorAuth.js";
-import { uploadCategoryIcon } from "../middleware/upload.js";
+  getVendorAvailableGlobalCategories,
+);
 
-const router = express.Router({ mergeParams: true });
+// Vendor's assigned categories
+router.get("/my-categories", protectVendor, getVendorMyCategories);
 
-// ─── Public routes ──────────────────────────────────────────
-router.get("/", getCategories);
-router.get("/:categoryId", getCategoryById);
+router.post("/my-categories", protectVendor, addVendorMyCategories);
 
-// ─── Protected routes ──────────────────────────────────────
-router.use(protectVendor);
-router.use(requireApprovedVendor);
+router.put("/my-categories/reorder", protectVendor, reorderVendorCategories);
+router.patch("/my-categories/reorder", protectVendor, reorderVendorCategories);
 
-// ✅ Use uploadCategoryIcon for category icon uploads
-router.post("/", uploadCategoryIcon, addCategory);
-router.put("/:categoryId", uploadCategoryIcon, updateCategory);
-router.delete("/:categoryId", deleteCategory);
+router.patch(
+  "/my-categories/:id/status",
+  protectVendor,
+  patchVendorMyCategoryStatus,
+);
+
+router.delete("/my-categories/:id", protectVendor, deleteVendorMyCategory);
 
 export default router;

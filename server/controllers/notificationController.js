@@ -64,8 +64,12 @@ export const getMyNotifications = asyncHandler(async (req, res) => {
   }
 
   const now = new Date();
-
-  const notifications = await Notification.find({
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(
+    Math.max(Number.parseInt(req.query.limit, 10) || 20, 1),
+    100,
+  );
+  const notificationFilter = {
     isActive: true,
 
     $and: [
@@ -87,12 +91,15 @@ export const getMyNotifications = asyncHandler(async (req, res) => {
         ],
       },
     ],
-  })
-    .sort({
-      createdAt: -1,
-    })
-    .limit(100)
-    .lean();
+  };
+  const [notifications, total] = await Promise.all([
+    Notification.find(notificationFilter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Notification.countDocuments(notificationFilter),
+  ]);
 
   const ids = notifications.map((item) => item._id);
 
@@ -119,6 +126,12 @@ export const getMyNotifications = asyncHandler(async (req, res) => {
 
     data: {
       notifications: result,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
     },
   });
 });

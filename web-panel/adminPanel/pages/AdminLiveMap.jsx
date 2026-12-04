@@ -216,7 +216,9 @@ function StatusBadge({ status }) {
 // ─── Main Component ──────────────────────────────────────────
 
 export default function AdminLiveMap() {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1024,
+  );
   const [activeTab, setActiveTab] = useState("orders");
   const [riders, setRiders] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -349,29 +351,30 @@ export default function AdminLiveMap() {
   // ─── Loading ──────────────────────────────────────────────
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gradient-to-br from-orange-50 to-red-50">
-        <div className="relative">
-          <div className="w-16 h-16 border-4 border-orange-200 rounded-full animate-spin border-t-orange-500" />
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Navigation className="w-6 h-6 text-orange-500" />
-          </div>
+      <div className="flex h-[calc(100dvh-7.5rem)] min-h-[540px] flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#fdf6f0] text-[#e85d3a] ring-1 ring-[#e85d3a]/20">
+          <LoaderCircle className="h-6 w-6 animate-spin" />
         </div>
+        <p className="text-sm font-medium text-slate-500">
+          Loading live telemetry map...
+        </p>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-screen bg-gradient-to-br from-orange-50 to-red-50">
-        <div className="px-6 py-8 text-center border border-red-200 rounded-2xl bg-red-50/80 backdrop-blur-sm">
-          <AlertCircle className="w-12 h-12 mx-auto text-red-500" />
-          <p className="mt-3 text-lg font-bold text-red-700">
+      <div className="flex h-[calc(100dvh-7.5rem)] min-h-[540px] items-center justify-center rounded-2xl border border-slate-200 bg-white p-6">
+        <div className="max-w-md rounded-2xl border border-rose-200 bg-rose-50 px-6 py-8 text-center">
+          <AlertCircle className="mx-auto h-10 w-10 text-rose-500" />
+          <p className="mt-3 text-base font-bold text-rose-800">
             Failed to load live data
           </p>
-          <p className="mt-1 text-sm text-red-500">{error}</p>
+          <p className="mt-1 text-sm text-rose-600">{error}</p>
           <button
+            type="button"
             onClick={handleRefresh}
-            className="px-6 py-2 mt-4 text-sm font-bold text-white bg-red-500 rounded-xl hover:bg-red-600"
+            className="mt-4 rounded-xl bg-rose-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-rose-700"
           >
             Retry
           </button>
@@ -381,16 +384,18 @@ export default function AdminLiveMap() {
   }
 
   return (
-    <div className="relative flex h-screen max-h-screen overflow-hidden bg-gradient-to-br from-orange-50/50 via-white to-red-50/30">
+    <div className="relative flex h-[calc(100dvh-7.5rem)] min-h-[560px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       {/* ─── SIDEBAR TOGGLE ────────────────────────────────── */}
       <button
+        type="button"
         onClick={() => setSidebarOpen(!sidebarOpen)}
-        className="absolute top-4 left-4 z-20 p-2.5 bg-white/90 backdrop-blur-sm border border-gray-200/60 shadow-lg rounded-xl hover:bg-white transition-all duration-300"
+        aria-label={sidebarOpen ? "Hide dispatch panel" : "Show dispatch panel"}
+        className="absolute top-3.5 left-3.5 z-30 flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white/95 text-slate-700 shadow-md backdrop-blur-sm transition hover:bg-white"
       >
         {sidebarOpen ? (
-          <X className="w-5 h-5 text-gray-700" />
+          <X className="h-5 w-5" />
         ) : (
-          <Menu className="w-5 h-5 text-gray-700" />
+          <Menu className="h-5 w-5" />
         )}
       </button>
 
@@ -399,40 +404,44 @@ export default function AdminLiveMap() {
         initial={false}
         animate={{
           x: sidebarOpen ? 0 : -420,
-          opacity: sidebarOpen ? 1 : 0.5,
+          opacity: sidebarOpen ? 1 : 0,
         }}
-        transition={{ type: "spring", damping: 25, stiffness: 200 }}
-        className="absolute left-0 top-0 z-10 flex flex-col bg-white/95 backdrop-blur-md border-r border-gray-200/60 shadow-2xl shadow-gray-200/30 w-[420px] max-w-full h-full"
+        transition={{ type: "spring", damping: 28, stiffness: 240 }}
+        className={`absolute top-0 left-0 z-20 flex h-full w-[min(390px,100%)] flex-col border-r border-slate-200 bg-white/96 shadow-2xl backdrop-blur-md ${
+          sidebarOpen ? "pointer-events-auto" : "pointer-events-none"
+        }`}
       >
         {/* Header */}
-        <div className="flex-shrink-0 p-5 border-b border-gray-200/60 bg-gradient-to-r from-orange-50 to-amber-50/50">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="flex items-center gap-2 text-xl font-black text-gray-900">
-                <Navigation className="w-5 h-5 text-orange-500" />
-                Live Deliveries
+        <div className="shrink-0 border-b border-slate-200/80 bg-[#fdf6f0]/75 pt-4 pr-4 pb-4 pl-16 sm:pl-16">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 sm:text-lg">
+                <Navigation className="h-4.5 w-4.5 shrink-0 text-[#e85d3a]" />
+                <span className="truncate">Live Deliveries</span>
               </h2>
-              <p className="text-sm text-gray-400">
+              <p className="text-xs text-slate-500">
                 {stats.active} active · {stats.assigned} assigned ·{" "}
-                <span className="font-semibold text-orange-500">
+                <span className="font-semibold text-[#e85d3a]">
                   {stats.onRoad}
                 </span>{" "}
                 on road
               </p>
             </div>
             <button
+              type="button"
               onClick={handleRefresh}
               disabled={refreshing}
-              className="p-2.5 text-gray-500 transition rounded-xl hover:bg-white/80 disabled:opacity-50 shadow-sm hover:shadow"
+              aria-label="Refresh map data"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 shadow-xs transition hover:bg-slate-50 disabled:opacity-50"
             >
               <RefreshCw
-                className={`w-5 h-5 ${refreshing ? "animate-spin" : ""}`}
+                className={`h-4 w-4 ${refreshing ? "animate-spin text-[#e85d3a]" : ""}`}
               />
             </button>
           </div>
 
           {/* Stats Cards */}
-          <div className="grid grid-cols-4 gap-2 mt-4">
+          <div className="mt-3.5 grid grid-cols-4 gap-2">
             <StatChip
               label="Placed"
               value={orders.filter((o) => o.status === "placed").length}
@@ -452,7 +461,11 @@ export default function AdminLiveMap() {
           </div>
 
           {/* Tabs */}
-          <div className="flex gap-1 p-1 mt-4 border bg-white/60 rounded-xl border-gray-200/60">
+          <div
+            role="tablist"
+            aria-label="Live map panel tabs"
+            className="mt-3.5 flex gap-1 rounded-xl border border-slate-200 bg-white p-1"
+          >
             <TabButton
               active={activeTab === "orders"}
               onClick={() => setActiveTab("orders")}
@@ -850,107 +863,102 @@ export default function AdminLiveMap() {
         </div>
 
         {/* ─── TOP OVERLAY ────────────────────────────────────── */}
-        <div className="absolute z-10 -translate-x-1/2 pointer-events-none left-1/2 top-4">
-          <div className="px-5 py-2.5 bg-white/90 backdrop-blur-sm border border-gray-200/60 shadow-lg rounded-2xl flex items-center gap-3 pointer-events-auto">
-            <Navigation className="w-4 h-4 text-orange-500 animate-pulse" />
-            <span className="text-sm font-medium text-gray-700">
-              Live Tracking – {riders.filter((r) => r.isOnline).length} riders
-              online
+        <div className="pointer-events-none absolute top-3.5 right-16 left-16 z-10 flex justify-center sm:right-auto sm:left-1/2 sm:-translate-x-1/2">
+          <div className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white/95 px-3.5 py-2 shadow-md backdrop-blur-sm">
+            <Navigation className="h-4 w-4 shrink-0 animate-pulse text-[#e85d3a]" />
+            <span className="truncate text-xs font-semibold text-slate-800 sm:text-sm">
+              {riders.filter((r) => r.isOnline).length} riders online
             </span>
-            <span className="text-xs text-gray-400">
-              {new Date().toLocaleTimeString()}
+            <span className="hidden text-xs text-slate-400 sm:inline">
+              • {new Date().toLocaleTimeString()}
             </span>
           </div>
         </div>
 
         {/* ─── LEGEND ────────────────────────────────────────── */}
-        <div className="absolute z-10 flex flex-wrap gap-2 p-3 border shadow-lg bottom-4 left-4 bg-white/90 backdrop-blur-sm border-gray-200/60 rounded-xl max-w-[280px]">
+        <div className="absolute bottom-3.5 left-3.5 z-10 hidden max-w-[290px] flex-wrap gap-x-3 gap-y-1.5 rounded-xl border border-slate-200 bg-white/95 p-2.5 shadow-md backdrop-blur-sm sm:flex">
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-orange-500 rounded-full" />
-            <span className="text-xs text-gray-600">Rider</span>
+            <div className="h-2.5 w-2.5 rounded-full bg-[#e85d3a]" />
+            <span className="text-[11px] font-medium text-slate-600">Rider</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-blue-500 rounded-full" />
-            <span className="text-xs text-gray-600">Vendor</span>
+            <div className="h-2.5 w-2.5 rounded-full bg-blue-500" />
+            <span className="text-[11px] font-medium text-slate-600">Vendor</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-purple-500 rounded-full" />
-            <span className="text-xs text-gray-600">Tiffin</span>
+            <div className="h-2.5 w-2.5 rounded-full bg-purple-500" />
+            <span className="text-[11px] font-medium text-slate-600">Tiffin</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-gray-400 rounded-full" />
-            <span className="text-xs text-gray-600">Placed</span>
+            <div className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+            <span className="text-[11px] font-medium text-slate-600">Accepted</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-yellow-500 rounded-full" />
-            <span className="text-xs text-gray-600">Accepted</span>
+            <div className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            <span className="text-[11px] font-medium text-slate-600">Picked</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="w-3 h-3 bg-green-500 rounded-full" />
-            <span className="text-xs text-gray-600">Picked</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <div className="w-6 h-0.5 bg-orange-400" />
-            <span className="text-xs text-gray-600">Route</span>
+            <div className="h-0.5 w-5 bg-[#e85d3a]" />
+            <span className="text-[11px] font-medium text-slate-600">Route</span>
           </div>
         </div>
 
         {/* ─── SELECTED ORDER DETAILS ────────────────────────── */}
         {selectedOrderDetails && (
-          <div className="absolute z-10 bottom-4 right-4 max-w-sm w-full bg-white/95 backdrop-blur-md border border-gray-200/60 shadow-2xl rounded-2xl p-4 max-h-[60%] overflow-y-auto">
-            <div className="flex items-start justify-between">
-              <h4 className="text-sm font-bold text-gray-900">
+          <div className="fm-scrollbar absolute right-3 bottom-3 left-3 z-20 max-h-[58%] overflow-y-auto rounded-2xl border border-slate-200 bg-white/95 p-4 shadow-2xl backdrop-blur-md sm:left-auto sm:w-88">
+            <div className="flex items-start justify-between gap-2">
+              <h4 className="text-sm font-bold text-slate-900">
                 Order #
                 {selectedOrderDetails.orderNumber || selectedOrderDetails.id}
               </h4>
               <button
+                type="button"
                 onClick={clearSelection}
-                className="p-1 text-gray-400 hover:text-gray-600"
+                aria-label="Clear selected order"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
-                <XCircle className="w-4 h-4" />
+                <XCircle className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-2 space-y-2 text-sm">
+            <div className="mt-2.5 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-gray-500">Status</span>
+                <span className="text-slate-500">Status</span>
                 <StatusBadge status={selectedOrderDetails.status} />
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500">Vendor</span>
-                <span className="font-medium">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500">Vendor</span>
+                <span className="truncate font-semibold text-slate-900">
                   {selectedOrderDetails.vendor?.businessName}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-gray-500">Customer</span>
-                <span>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-500">Customer</span>
+                <span className="truncate text-slate-800">
                   {selectedOrderDetails.customer?.firstName}{" "}
                   {selectedOrderDetails.customer?.lastName}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-gray-500">Amount</span>
-                <span className="font-bold">
-                  ₹{selectedOrderDetails.totalAmount?.toLocaleString()}
+                <span className="text-slate-500">Amount</span>
+                <span className="fm-tabular font-bold text-slate-900">
+                  ₹{selectedOrderDetails.totalAmount?.toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-gray-500">Rider</span>
-                <span>
+                <span className="text-slate-500">Rider</span>
+                <span className="text-slate-800">
                   {selectedOrderDetails.rider?.firstName || "Not assigned"}
                 </span>
               </div>
-              <div className="flex items-center justify-between pt-2 mt-2 border-t border-gray-100">
-                <span className="text-xs text-gray-500">Pickup</span>
-                <span className="text-xs">
+              <div className="space-y-1 border-t border-slate-100 pt-2">
+                <p className="text-[11px] text-slate-500">
+                  <strong className="text-slate-700">Pickup:</strong>{" "}
                   {selectedOrderDetails.vendor?.address?.addressLine || "N/A"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-gray-500">Delivery</span>
-                <span className="text-xs">
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  <strong className="text-slate-700">Delivery:</strong>{" "}
                   {selectedOrderDetails.deliveryAddress?.addressLine || "N/A"}
-                </span>
+                </p>
               </div>
             </div>
           </div>

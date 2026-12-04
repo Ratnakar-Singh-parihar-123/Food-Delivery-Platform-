@@ -50,6 +50,7 @@ export default function DeliveryJourney() {
   return (
     <section
       ref={ref}
+      id="delivery-journey"
       className="relative py-20 overflow-hidden bg-white sm:py-24 lg:py-28"
     >
       {/* Background decoration */}
@@ -123,7 +124,7 @@ export default function DeliveryJourney() {
             </span>
 
             <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-gray-700 sm:text-xs">
-              Live delivery
+              Delivery journey preview
             </span>
           </div>
 
@@ -132,7 +133,7 @@ export default function DeliveryJourney() {
             <Clock3 className="w-4 h-4 text-orange-400" />
 
             <span className="text-[10px] font-bold sm:text-xs">
-              ETA: 12 min
+              Order status
             </span>
           </div>
 
@@ -257,13 +258,12 @@ export default function DeliveryJourney() {
             </div>
 
             <div className="absolute left-1/2 top-[62px] -translate-x-1/2 whitespace-nowrap rounded-full bg-gray-950 px-3 py-1.5 text-[9px] font-bold text-white shadow-lg">
-              Rahul is here
+              Delivery partner
             </div>
           </motion.div>
 
-          {/* Bottom distance */}
           <div className="absolute bottom-4 left-4 z-30 rounded-full border border-white/70 bg-white/90 px-3 py-2 text-[10px] font-bold text-gray-600 shadow-lg backdrop-blur sm:bottom-6 sm:left-6 sm:text-xs">
-            2.4 km remaining
+            Delivery journey preview
           </div>
         </motion.div>
       </div>

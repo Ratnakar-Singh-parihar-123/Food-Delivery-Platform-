@@ -13,40 +13,71 @@ const CART_VISIBILITY_KEY = '@khaoji/show-floating-cart';
 const CART_KEY = '@khaoji/cart'; // new
 const SAVED_PAYMENTS_KEY = '@khaoji/saved-payments';
 const ORDERS_KEY = '@khaoji/orders';
+const FAVOURITES_KEY = '@foodmitra/favourites';
+
+const sanitizePayment = payment => {
+  if (!payment || typeof payment !== 'object') {
+    return null;
+  }
+
+  const safePayment = { ...payment };
+  const fullCardNumber = safePayment.fullCardNumber;
+  delete safePayment.fullCardNumber;
+  delete safePayment.cvv;
+  if (safePayment.type !== 'card') {
+    return safePayment;
+  }
+
+  const cardNumber = String(
+    safePayment.cardNumber || fullCardNumber || '',
+  ).replace(/\D/g, '');
+
+  return {
+    ...safePayment,
+    cardNumber: cardNumber.slice(-4),
+  };
+};
+
+export const getCartItemIdentity = item => {
+  const itemId = item?.id || item?._id;
+  if (!itemId) return '';
+  const vendorType =
+    item.vendorType || item.vendor?.vendorType || (item.tiffinHouse ? 'tiffinHouse' : 'vendor');
+  const vendorId =
+    item.vendorId ||
+    (typeof item.vendor === 'object'
+      ? item.vendor?._id || item.vendor?.id
+      : item.vendor) ||
+    (typeof item.tiffinHouse === 'object'
+      ? item.tiffinHouse?._id || item.tiffinHouse?.id
+      : item.tiffinHouse) ||
+    '';
+  return `${vendorType}:${String(vendorId)}:${String(itemId)}`;
+};
+
+export const getFavouriteItemIdentity = item => getCartItemIdentity(item);
+
+const getUniqueFavourites = items => {
+  const seen = new Set();
+  return items.filter(item => {
+    const identity = getFavouriteItemIdentity(item);
+    if (!identity || seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+};
 
 const AppUIContext = createContext(null);
-
-const INITIAL_PAYMENTS = [
-  {
-    id: 'upi-1',
-    type: 'upi',
-    title: 'UPI',
-    upiId: 'ratnakar@upi',
-    holderName: 'Ratnakar Singh',
-    icon: 'phone-portrait-outline',
-    isPrimary: true,
-    isFixed: false,
-  },
-  {
-    id: 'card-1',
-    type: 'card',
-    title: 'HDFC Bank',
-    cardNumber: '4242',
-    fullCardNumber: '4242424242424242',
-    holderName: 'Ratnakar Singh',
-    expiry: '08/29',
-    icon: 'card-outline',
-    isPrimary: false,
-    isFixed: false,
-  },
-];
 
 export function AppUIProvider({ children }) {
   const [showFloatingCart, setShowFloatingCartState] = useState(true);
   const [cartItems, setCartItems] = useState([]);
-  const [savedPayments, setSavedPaymentsState] = useState(INITIAL_PAYMENTS);
+  const [savedPayments, setSavedPaymentsState] = useState([]);
   const [orders, setOrdersState] = useState([]);
+  const [favourites, setFavouritesState] = useState([]);
+  const [locationCoords, setLocationCoords] = useState(null);
   const [isReady, setIsReady] = useState(false);
+  const [isStorageHydrated, setIsStorageHydrated] = useState(false);
 
   // ─── Load all persisted data ──────────────────────────────
   useEffect(() => {
@@ -59,11 +90,13 @@ export function AppUIProvider({ children }) {
           cartValue,
           savedPaymentsValue,
           ordersValue,
+          favouritesValue,
         ] = await Promise.all([
           AsyncStorage.getItem(CART_VISIBILITY_KEY),
           AsyncStorage.getItem(CART_KEY),
           AsyncStorage.getItem(SAVED_PAYMENTS_KEY),
           AsyncStorage.getItem(ORDERS_KEY),
+          AsyncStorage.getItem(FAVOURITES_KEY),
         ]);
 
         if (!mounted) return;
@@ -82,7 +115,31 @@ export function AppUIProvider({ children }) {
         if (savedPaymentsValue) {
           const parsedPayments = JSON.parse(savedPaymentsValue);
           if (Array.isArray(parsedPayments)) {
-            setSavedPaymentsState(parsedPayments);
+            const containsSensitiveData = parsedPayments.some(
+              payment =>
+                payment?.fullCardNumber !== undefined ||
+                payment?.cvv !== undefined ||
+                (payment?.type === 'card' &&
+                  String(payment.cardNumber || '').replace(/\D/g, '').length >
+                    4),
+            );
+            const safePayments = parsedPayments
+              .map(sanitizePayment)
+              .filter(Boolean);
+            setSavedPaymentsState(safePayments);
+            if (containsSensitiveData) {
+              try {
+                await AsyncStorage.setItem(
+                  SAVED_PAYMENTS_KEY,
+                  JSON.stringify(safePayments),
+                );
+              } catch (error) {
+                console.warn(
+                  'Unable to remove sensitive payment details from storage:',
+                  error,
+                );
+              }
+            }
           }
         }
 
@@ -92,6 +149,13 @@ export function AppUIProvider({ children }) {
             setOrdersState(parsedOrders);
           }
         }
+        if (favouritesValue) {
+          const parsedFavourites = JSON.parse(favouritesValue);
+          if (Array.isArray(parsedFavourites)) {
+            setFavouritesState(getUniqueFavourites(parsedFavourites));
+          }
+        }
+        setIsStorageHydrated(true);
       } catch (error) {
         console.warn('Unable to load FoodMitra app data:', error);
       } finally {
@@ -110,10 +174,18 @@ export function AppUIProvider({ children }) {
 
   // ─── Persist cart items whenever they change ──────────────
   useEffect(() => {
+    if (!isStorageHydrated) return;
     AsyncStorage.setItem(CART_KEY, JSON.stringify(cartItems)).catch(error =>
       console.warn('Unable to save cart:', error),
     );
-  }, [cartItems]);
+  }, [cartItems, isStorageHydrated]);
+
+  useEffect(() => {
+    if (!isStorageHydrated) return;
+    AsyncStorage.setItem(FAVOURITES_KEY, JSON.stringify(favourites)).catch(
+      error => console.warn('Unable to save favourites:', error),
+    );
+  }, [favourites, isStorageHydrated]);
 
   // ─── Cart actions ──────────────────────────────────────────
 
@@ -130,10 +202,13 @@ export function AppUIProvider({ children }) {
   const addToCart = useCallback(item => {
     if (!item?.id) return;
     setCartItems(current => {
-      const existing = current.find(cartItem => cartItem.id === item.id);
+      const identity = getCartItemIdentity(item);
+      const existing = current.find(
+        cartItem => getCartItemIdentity(cartItem) === identity,
+      );
       if (existing) {
         return current.map(cartItem =>
-          cartItem.id === item.id
+          getCartItemIdentity(cartItem) === identity
             ? { ...cartItem, quantity: Number(cartItem.quantity || 0) + 1 }
             : cartItem,
         );
@@ -142,11 +217,15 @@ export function AppUIProvider({ children }) {
     });
   }, []);
 
-  const decreaseCartItem = useCallback(itemId => {
+  const decreaseCartItem = useCallback(itemOrId => {
+    const identity =
+      typeof itemOrId === 'object' ? getCartItemIdentity(itemOrId) : null;
     setCartItems(current =>
       current
         .map(item =>
-          item.id === itemId
+          (identity
+            ? getCartItemIdentity(item) === identity
+            : item.id === itemOrId)
             ? { ...item, quantity: Number(item.quantity || 0) - 1 }
             : item,
         )
@@ -154,21 +233,112 @@ export function AppUIProvider({ children }) {
     );
   }, []);
 
-  const removeFromCart = useCallback(itemId => {
-    setCartItems(current => current.filter(item => item.id !== itemId));
+  const removeFromCart = useCallback(itemOrId => {
+    const identity =
+      typeof itemOrId === 'object' ? getCartItemIdentity(itemOrId) : null;
+    setCartItems(current =>
+      current.filter(item =>
+        identity
+          ? getCartItemIdentity(item) !== identity
+          : item.id !== itemOrId,
+      ),
+    );
   }, []);
 
   const clearCart = useCallback(() => {
     setCartItems([]);
   }, []);
 
-  // ─── Payments and orders (unchanged) ──────────────────────
+  const setFavourites = useCallback(updater => {
+    setFavouritesState(current => {
+      const nextFavourites =
+        typeof updater === 'function' ? updater(current) : updater;
+      return Array.isArray(nextFavourites)
+        ? getUniqueFavourites(nextFavourites)
+        : current;
+    });
+  }, []);
+
+  const toggleFavourite = useCallback(
+    item => {
+      if (!item?.id && !item?._id) return;
+      const itemId = String(item.id || item._id);
+      const identity = getFavouriteItemIdentity({ ...item, id: itemId });
+      setFavourites(current => {
+        const exists = current.some(
+          favourite => {
+            const favouriteId = String(favourite.id || favourite._id || '');
+            const favouriteIdentity = getFavouriteItemIdentity(favourite);
+            return (
+              favouriteIdentity === identity ||
+              (favouriteId === itemId &&
+                !favourite.vendorId &&
+                !favourite.vendor &&
+                !favourite.tiffinHouse)
+            );
+          },
+        );
+        if (exists) {
+          return current.filter(
+            favourite => {
+              const favouriteId = String(favourite.id || favourite._id || '');
+              const favouriteIdentity = getFavouriteItemIdentity(favourite);
+              return !(
+                favouriteIdentity === identity ||
+                (favouriteId === itemId &&
+                  !favourite.vendorId &&
+                !favourite.vendor &&
+                !favourite.tiffinHouse)
+              );
+            },
+          );
+        }
+        return [
+          {
+            ...item,
+            id: itemId,
+            savedAt: new Date().toISOString(),
+          },
+          ...current,
+        ];
+      });
+    },
+    [setFavourites],
+  );
+
+  const isFavourite = useCallback(
+    itemOrId => {
+      if (typeof itemOrId === 'object' && itemOrId) {
+        const itemId = String(itemOrId.id || itemOrId._id || '');
+        const identity = getFavouriteItemIdentity(itemOrId);
+        return favourites.some(favourite => {
+          const favouriteId = String(favourite.id || favourite._id || '');
+          return (
+            getFavouriteItemIdentity(favourite) === identity ||
+            (favouriteId === itemId &&
+              !favourite.vendorId &&
+              !favourite.vendor &&
+              !favourite.tiffinHouse)
+          );
+        });
+      }
+      const itemId = String(itemOrId || '');
+      return favourites.some(
+        favourite => String(favourite.id || favourite._id || '') === itemId,
+      );
+    },
+    [favourites],
+  );
+
+  // ─── Payments and orders ──────────────────────────────────
 
   const setSavedPayments = useCallback(updater => {
     setSavedPaymentsState(current => {
       const nextPayments =
         typeof updater === 'function' ? updater(current) : updater;
-      const safePayments = Array.isArray(nextPayments) ? nextPayments : current;
+      const safePayments = Array.isArray(nextPayments)
+        ? nextPayments.map(sanitizePayment).filter(Boolean)
+        : current;
       AsyncStorage.setItem(
         SAVED_PAYMENTS_KEY,
         JSON.stringify(safePayments),
@@ -313,6 +483,8 @@ export function AppUIProvider({ children }) {
   const value = useMemo(
     () => ({
       isReady,
+      locationCoords,
+      setLocationCoords,
 
       showFloatingCart,
       setShowFloatingCart,
@@ -324,6 +496,11 @@ export function AppUIProvider({ children }) {
       decreaseCartItem,
       removeFromCart,
       clearCart,
+
+      favourites,
+      setFavourites,
+      toggleFavourite,
+      isFavourite,
 
       savedPayments,
       setSavedPayments,
@@ -341,6 +518,8 @@ export function AppUIProvider({ children }) {
     }),
     [
       isReady,
+      locationCoords,
+      setLocationCoords,
       showFloatingCart,
       setShowFloatingCart,
       cartItems,
@@ -350,6 +529,10 @@ export function AppUIProvider({ children }) {
       decreaseCartItem,
       removeFromCart,
       clearCart,
+      favourites,
+      setFavourites,
+      toggleFavourite,
+      isFavourite,
       savedPayments,
       setSavedPayments,
       addSavedPayment,

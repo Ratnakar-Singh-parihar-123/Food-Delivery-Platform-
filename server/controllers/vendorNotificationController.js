@@ -6,7 +6,10 @@ import asyncHandler from "../utils/asyncHandler.js";
 
 import { ApiError } from "../utils/ApiError.js";
 
-import { createAndSendNotification } from "../services/notificationService.js";
+import {
+  createAdminEventNotification,
+  createAndSendNotification,
+} from "../services/notificationService.js";
 
 /* =====================================================
    CREATE VENDOR NOTIFICATION
@@ -215,6 +218,18 @@ export const createVendorNotification = asyncHandler(async (req, res) => {
     },
 
     expiresAt: expiresAt || null,
+  });
+
+  await createAdminEventNotification({
+    dedupeKey: `vendor-notification:${notification._id}`,
+    senderId: vendor._id,
+    senderType: "vendor",
+    senderName: vendorName,
+    title: `Vendor notification: ${title.trim()}`,
+    message: message.trim(),
+    type: "vendor",
+    relatedEntityId: vendor._id,
+    relatedEntityType: "vendor",
   });
 
   /* =====================================================

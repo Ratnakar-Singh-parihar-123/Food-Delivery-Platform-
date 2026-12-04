@@ -1,9 +1,11 @@
 // src/api/axios.js
 import axios from 'axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { API_BASE } from '../config/api';
+import { getCustomerToken, removeCustomerToken } from '../utils/authStorage';
+import { disconnectCustomerSocket } from '../services/socket';
 
 const api = axios.create({
-  baseURL: 'https://food-delivery-platform-ypx6.onrender.com/api/2026',
+  baseURL: API_BASE,
   timeout: 10000,
   withCredentials: true,
   headers: {
@@ -15,15 +17,12 @@ const api = axios.create({
 api.interceptors.request.use(
   async config => {
     try {
-      const token = await AsyncStorage.getItem('token');
+      const token = await getCustomerToken();
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
-        console.log('✅ Token attached:', token.substring(0, 20) + '...');
-      } else {
-        console.warn('⚠️ No token found in AsyncStorage');
       }
     } catch (error) {
-      console.error('❌ Error reading token:', error);
+      return Promise.reject(error);
     }
     return config;
   },
@@ -38,9 +37,8 @@ api.interceptors.response.use(
   response => response,
   async error => {
     if (error.response?.status === 401) {
-      console.warn('🔒 401 Unauthorized – clearing token');
-      await AsyncStorage.removeItem('token');
-      // Optionally navigate to login screen (use navigation ref)
+      await removeCustomerToken();
+      disconnectCustomerSocket();
     }
     return Promise.reject(error);
   },

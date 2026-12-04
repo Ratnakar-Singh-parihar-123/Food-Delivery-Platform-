@@ -1,5 +1,5 @@
 // screens/partner/MenuScreen.js
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,147 +14,25 @@ import {
   Switch,
   Image,
   ScrollView,
-  Animated,
-  Dimensions,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
-
-const { width } = Dimensions.get('window');
-
-// ─── DUMMY DATA WITH SUB-ITEMS ──────────────────────────
-const DUMMY_MENU = [
-  {
-    id: '1',
-    name: 'Special Thali',
-    price: 180,
-    category: 'Lunch',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=200&q=80',
-    description:
-      'A complete meal with paneer, dal, rice, naan, raita, salad, and papad.',
-    subItems: [
-      { name: 'Paneer Butter Masala', qty: '1 bowl' },
-      { name: 'Dal Tadka', qty: '1 bowl' },
-      { name: 'Jeera Rice', qty: '1 plate' },
-      { name: 'Butter Naan', qty: '2 pcs' },
-      { name: 'Raita', qty: '1 bowl' },
-      { name: 'Salad', qty: '1 plate' },
-      { name: 'Papad', qty: '2 pcs' },
-    ],
-  },
-  {
-    id: '2',
-    name: 'Normal Thali',
-    price: 120,
-    category: 'Lunch',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=200&q=80',
-    description:
-      'Simple yet satisfying meal with mixed veg, dal, rice, chapati.',
-    subItems: [
-      { name: 'Mixed Veg', qty: '1 bowl' },
-      { name: 'Dal', qty: '1 bowl' },
-      { name: 'Steam Rice', qty: '1 plate' },
-      { name: 'Chapati', qty: '3 pcs' },
-      { name: 'Pickle', qty: '1 pkt' },
-    ],
-  },
-  {
-    id: '3',
-    name: 'Dal Rice Combo',
-    price: 80,
-    category: 'Lunch',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=200&q=80',
-    description: 'Classic comfort food with dal, rice, and papad.',
-    subItems: [
-      { name: 'Dal', qty: '1 bowl' },
-      { name: 'Steam Rice', qty: '1 plate' },
-      { name: 'Papad', qty: '1 pcs' },
-    ],
-  },
-  {
-    id: '4',
-    name: 'Paneer Sabzi',
-    price: 100,
-    category: 'Dinner',
-    available: false,
-    image:
-      'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=200&q=80',
-    description: 'Rich paneer curry with butter naan.',
-    subItems: [
-      { name: 'Paneer Butter Masala', qty: '1 bowl' },
-      { name: 'Butter Naan', qty: '2 pcs' },
-    ],
-  },
-  {
-    id: '5',
-    name: 'Veg Biryani',
-    price: 150,
-    category: 'Dinner',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=200&q=80',
-    description: 'Fragrant basmati rice layered with vegetables and spices.',
-    subItems: [
-      { name: 'Biryani Rice', qty: '1 plate' },
-      { name: 'Raita', qty: '1 bowl' },
-      { name: 'Salad', qty: '1 plate' },
-    ],
-  },
-  {
-    id: '6',
-    name: 'Samosa',
-    price: 30,
-    category: 'Snacks',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=200&q=80',
-    description: 'Crispy fried pastry filled with spiced potatoes.',
-    subItems: [
-      { name: 'Samosa', qty: '2 pcs' },
-      { name: 'Chutney', qty: '1 pkt' },
-    ],
-  },
-];
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const CATEGORIES = [
   { id: 'All', label: 'All', icon: 'grid-outline' },
-  { id: 'Lunch', label: 'Lunch', icon: 'sunny-outline' },
-  { id: 'Dinner', label: 'Dinner', icon: 'moon-outline' },
-  { id: 'Snacks', label: 'Snacks', icon: 'cafe-outline' },
+  { id: 'breakfast', label: 'Breakfast', icon: 'sunny-outline' },
+  { id: 'lunch', label: 'Lunch', icon: 'sunny-outline' },
+  { id: 'dinner', label: 'Dinner', icon: 'moon-outline' },
 ];
 
 // ─── MENU CARD ────────────────────────────────────────────
 const MenuCard = ({ item, onToggle, onEdit, onDelete, onPress }) => {
-  const [isAvailable, setIsAvailable] = useState(item.available);
-  const [expanded, setExpanded] = useState(false);
-  const rotateAnim = useRef(new Animated.Value(0)).current;
-
-  const handleToggle = () => {
-    setIsAvailable(!isAvailable);
-    onToggle(item.id);
-  };
-
-  const toggleExpand = () => {
-    setExpanded(!expanded);
-    Animated.timing(rotateAnim, {
-      toValue: expanded ? 0 : 1,
-      duration: 250,
-      useNativeDriver: true,
-    }).start();
-  };
-
-  const rotate = rotateAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '180deg'],
-  });
+  const isAvailable = item.available;
+  const handleToggle = () => onToggle(item.id);
 
   return (
     <Pressable style={styles.menuCardWrapper} onPress={onPress}>
@@ -176,7 +54,9 @@ const MenuCard = ({ item, onToggle, onEdit, onDelete, onPress }) => {
                 <Text style={styles.dishName}>{item.name}</Text>
                 <Text style={styles.dishPrice}>₹{item.price}</Text>
               </View>
-              <Text style={styles.dishCategory}>{item.category}</Text>
+              <Text style={styles.dishCategory}>
+                {item.mealType} · {item.category}
+              </Text>
               <View style={styles.cardFooter}>
                 <View style={styles.toggleContainer}>
                   <Text style={styles.toggleLabel}>
@@ -211,34 +91,6 @@ const MenuCard = ({ item, onToggle, onEdit, onDelete, onPress }) => {
             </View>
           </View>
 
-          {/* Expand/Collapse Button */}
-          {item.subItems && item.subItems.length > 0 && (
-            <Pressable style={styles.expandBtn} onPress={toggleExpand}>
-              <Text style={styles.expandBtnText}>
-                {expanded ? 'Hide Items' : `View ${item.subItems.length} Items`}
-              </Text>
-              <Animated.View style={{ transform: [{ rotate }] }}>
-                <Ionicons
-                  name="chevron-down"
-                  size={18}
-                  color={COLORS.primary}
-                />
-              </Animated.View>
-            </Pressable>
-          )}
-
-          {/* Sub-items list */}
-          {expanded && item.subItems && (
-            <View style={styles.subItemsContainer}>
-              {item.subItems.map((sub, idx) => (
-                <View key={idx} style={styles.subItemRow}>
-                  <Ionicons name="ellipse" size={6} color={COLORS.primary} />
-                  <Text style={styles.subItemName}>{sub.name}</Text>
-                  <Text style={styles.subItemQty}>{sub.qty}</Text>
-                </View>
-              ))}
-            </View>
-          )}
         </View>
       </View>
     </Pressable>
@@ -247,101 +99,155 @@ const MenuCard = ({ item, onToggle, onEdit, onDelete, onPress }) => {
 
 // ─── MAIN SCREEN ──────────────────────────────────────────
 const MenuScreen = ({ navigation }) => {
-  const [menu, setMenu] = useState(DUMMY_MENU);
-  const [filteredMenu, setFilteredMenu] = useState(DUMMY_MENU);
+  const [menu, setMenu] = useState([]);
+  const [filteredMenu, setFilteredMenu] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All');
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
     price: '',
-    category: 'Lunch',
+    mealType: 'lunch',
+    category: 'veg',
     image: '',
-    subItems: [],
     description: '',
   });
+
+  const loadMenu = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
+    try {
+      const response = await tiffinHouseApi.getTiffins();
+      const items = (response.data?.data || []).map(item => ({
+        ...item,
+        id: item._id,
+        available: Boolean(item.isAvailable),
+        mealType: item.mealType || 'all',
+      }));
+      setMenu(items);
+    } catch (error) {
+      Alert.alert('Menu unavailable', error.message || 'Unable to load meals');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadMenu();
+  }, []);
 
   // Filter menu
   useEffect(() => {
     if (activeCategory === 'All') {
       setFilteredMenu(menu);
     } else {
-      setFilteredMenu(menu.filter(item => item.category === activeCategory));
+      setFilteredMenu(menu.filter(item => item.mealType === activeCategory));
     }
   }, [activeCategory, menu]);
 
   // ─── CRUD ────────────────────────────────────────────────
   const addItem = () => {
-    if (!formData.name || !formData.price) {
+    if (
+      !formData.name.trim() ||
+      !formData.price ||
+      !Number.isFinite(Number(formData.price)) ||
+      Number(formData.price) <= 0
+    ) {
       Alert.alert('Error', 'Please fill name and price');
       return;
     }
-    const newItem = {
-      id: Date.now().toString(),
-      name: formData.name,
-      price: parseInt(formData.price),
-      category: formData.category || 'Lunch',
-      available: true,
-      image: formData.image || 'https://via.placeholder.com/200',
-      description: formData.description || '',
-      subItems: formData.subItems || [],
-    };
-    setMenu([...menu, newItem]);
-    resetForm();
-    setModalVisible(false);
+    saveItem();
   };
 
   const editItem = () => {
-    if (!formData.name || !formData.price) {
+    if (
+      !formData.name.trim() ||
+      !formData.price ||
+      !Number.isFinite(Number(formData.price)) ||
+      Number(formData.price) <= 0
+    ) {
       Alert.alert('Error', 'Please fill name and price');
       return;
     }
-    const updated = menu.map(item =>
-      item.id === editingItem.id
-        ? {
-            ...item,
-            name: formData.name,
-            price: parseInt(formData.price),
-            category: formData.category || item.category,
-            image: formData.image || item.image,
-            description: formData.description || '',
-            subItems: formData.subItems || [],
-          }
-        : item,
-    );
-    setMenu(updated);
-    resetForm();
-    setEditingItem(null);
-    setModalVisible(false);
+    saveItem();
+  };
+
+  const saveItem = async () => {
+    setSaving(true);
+    const payload = {
+      name: formData.name.trim(),
+      description: formData.description.trim(),
+      price: Number(formData.price),
+      image: formData.image.trim(),
+      category: formData.category,
+      mealType: formData.mealType,
+    };
+    try {
+      if (editingItem) {
+        await tiffinHouseApi.updateTiffin(editingItem.id, payload);
+      } else {
+        await tiffinHouseApi.createTiffin(payload);
+      }
+      await loadMenu(false);
+      resetForm();
+      setEditingItem(null);
+      setModalVisible(false);
+    } catch (error) {
+      Alert.alert('Save failed', error.message || 'Unable to save meal');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const deleteItem = id => {
-    Alert.alert('Delete Dish', 'Are you sure you want to delete this item?', [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert('Deactivate meal', 'Make this meal unavailable for ordering?', [
+      { text: 'Keep active', style: 'cancel' },
       {
-        text: 'Delete',
+        text: 'Deactivate',
         style: 'destructive',
-        onPress: () => setMenu(menu.filter(item => item.id !== id)),
+        onPress: async () => {
+          try {
+            await tiffinHouseApi.deleteTiffin(id);
+            await loadMenu(false);
+          } catch (error) {
+            Alert.alert('Unable to deactivate', error.message);
+          }
+        },
       },
     ]);
   };
 
-  const toggleAvailability = id => {
-    setMenu(
-      menu.map(item =>
+  const toggleAvailability = async id => {
+    const original = menu.find(item => item.id === id);
+    if (!original) return;
+    setMenu(items =>
+      items.map(item =>
         item.id === id ? { ...item, available: !item.available } : item,
       ),
     );
+    try {
+      await tiffinHouseApi.toggleTiffinAvailability(id);
+      await loadMenu(false);
+    } catch (error) {
+      setMenu(items =>
+        items.map(item =>
+          item.id === id ? { ...item, available: original.available } : item,
+        ),
+      );
+      Alert.alert('Availability update failed', error.message);
+    }
   };
 
   const resetForm = () => {
     setFormData({
       name: '',
       price: '',
-      category: 'Lunch',
+      mealType: 'lunch',
+      category: 'veg',
       image: '',
-      subItems: [],
       description: '',
     });
   };
@@ -356,22 +262,18 @@ const MenuScreen = ({ navigation }) => {
     setEditingItem(item);
     setFormData({
       name: item.name,
-      price: item.price.toString(),
-      category: item.category,
+      price: String(item.price),
+      mealType: item.mealType || 'all',
+      category: item.category || 'veg',
       image: item.image || '',
-      subItems: item.subItems || [],
       description: item.description || '',
     });
     setModalVisible(true);
   };
 
-  // ─── PULL-TO-REFRESH ─────────────────────────────────────
   const onRefresh = () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setMenu(DUMMY_MENU);
-      setRefreshing(false);
-    }, 1200);
+    loadMenu(false);
   };
 
   // ─── RENDER TABS (SLIM & SLEEK) ────────────────────────
@@ -384,7 +286,7 @@ const MenuScreen = ({ navigation }) => {
       {CATEGORIES.map(cat => {
         const isActive = activeCategory === cat.id;
         const count = menu.filter(
-          item => cat.id === 'All' || item.category === cat.id,
+          item => cat.id === 'All' || item.mealType === cat.id,
         ).length;
         return (
           <Pressable
@@ -455,9 +357,7 @@ const MenuScreen = ({ navigation }) => {
           <ScrollView showsVerticalScrollIndicator={false}>
             <Pressable
               style={styles.imageUpload}
-              onPress={() =>
-                Alert.alert('Upload Image', 'Pick an image from gallery')
-              }
+              onPress={() => Alert.alert('Meal image', 'Enter an image URL below.')}
             >
               {formData.image ? (
                 <Image
@@ -493,6 +393,15 @@ const MenuScreen = ({ navigation }) => {
             />
             <TextInput
               style={styles.input}
+              placeholder="Image URL (optional)"
+              placeholderTextColor="#9ca3af"
+              value={formData.image}
+              onChangeText={text => setFormData({ ...formData, image: text })}
+              autoCapitalize="none"
+              keyboardType="url"
+            />
+            <TextInput
+              style={styles.input}
               placeholder="Description (optional)"
               placeholderTextColor="#9ca3af"
               value={formData.description}
@@ -502,56 +411,62 @@ const MenuScreen = ({ navigation }) => {
             />
 
             <View style={styles.categorySelector}>
-              <Text style={styles.categoryLabel}>Category</Text>
+              <Text style={styles.categoryLabel}>Meal time</Text>
               <View style={styles.categoryOptions}>
-                {['Lunch', 'Dinner', 'Snacks'].map(cat => (
+                {['breakfast', 'lunch', 'dinner', 'all'].map(mealType => (
                   <Pressable
-                    key={cat}
+                    key={mealType}
                     style={[
                       styles.categoryChip,
-                      formData.category === cat && styles.categoryChipActive,
+                      formData.mealType === mealType &&
+                        styles.categoryChipActive,
                     ]}
-                    onPress={() => setFormData({ ...formData, category: cat })}
+                    onPress={() =>
+                      setFormData({ ...formData, mealType })
+                    }
                   >
                     <Text
                       style={[
                         styles.categoryChipText,
-                        formData.category === cat &&
+                        formData.mealType === mealType &&
                           styles.categoryChipTextActive,
                       ]}
                     >
-                      {cat}
+                      {mealType === 'all'
+                        ? 'All'
+                        : mealType.charAt(0).toUpperCase() +
+                          mealType.slice(1)}
                     </Text>
                   </Pressable>
                 ))}
               </View>
             </View>
 
-            <View style={styles.subItemsSection}>
-              <Text style={styles.subItemsLabel}>
-                Items included (comma separated)
-              </Text>
-              <TextInput
-                style={[styles.input, { marginBottom: 0 }]}
-                placeholder="e.g. Paneer-1 bowl, Rice-1 plate"
-                placeholderTextColor="#9ca3af"
-                value={formData.subItems
-                  .map(s => `${s.name}-${s.qty}`)
-                  .join(', ')}
-                onChangeText={text => {
-                  const pairs = text.split(',').map(s => s.trim());
-                  const subItems = pairs
-                    .filter(p => p.length > 0)
-                    .map(p => {
-                      const parts = p.split('-');
-                      return {
-                        name: parts[0]?.trim() || 'Item',
-                        qty: parts[1]?.trim() || '1',
-                      };
-                    });
-                  setFormData({ ...formData, subItems });
-                }}
-              />
+            <View style={styles.categorySelector}>
+              <Text style={styles.categoryLabel}>Food category</Text>
+              <View style={styles.categoryOptions}>
+                {['veg', 'non-veg', 'both'].map(category => (
+                  <Pressable
+                    key={category}
+                    style={[
+                      styles.categoryChip,
+                      formData.category === category &&
+                        styles.categoryChipActive,
+                    ]}
+                    onPress={() => setFormData({ ...formData, category })}
+                  >
+                    <Text
+                      style={[
+                        styles.categoryChipText,
+                        formData.category === category &&
+                          styles.categoryChipTextActive,
+                      ]}
+                    >
+                      {category}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
             </View>
 
             <View style={styles.modalActions}>
@@ -569,9 +484,10 @@ const MenuScreen = ({ navigation }) => {
               <Pressable
                 style={[styles.modalBtn, { backgroundColor: COLORS.primary }]}
                 onPress={editingItem ? editItem : addItem}
+                disabled={saving}
               >
                 <Text style={{ color: COLORS.white, fontWeight: '700' }}>
-                  {editingItem ? 'Update' : 'Add'}
+                  {saving ? 'Saving…' : editingItem ? 'Update' : 'Add'}
                 </Text>
               </Pressable>
             </View>
@@ -602,30 +518,34 @@ const MenuScreen = ({ navigation }) => {
         {renderTabs()}
 
         {/* Menu List */}
-        <FlatList
-          data={filteredMenu}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <MenuCard
-              item={item}
-              onToggle={toggleAvailability}
-              onEdit={openEditModal}
-              onDelete={deleteItem}
-              onPress={() => navigation.navigate('MenuItemDetail', { item })}
-            />
-          )}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={renderEmpty}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
-            />
-          }
-        />
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+        ) : (
+          <FlatList
+            data={filteredMenu}
+            keyExtractor={item => item.id}
+            renderItem={({ item }) => (
+              <MenuCard
+                item={item}
+                onToggle={toggleAvailability}
+                onEdit={openEditModal}
+                onDelete={deleteItem}
+                onPress={() => navigation.navigate('MenuItemDetail', { item })}
+              />
+            )}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={renderEmpty}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
+          />
+        )}
       </View>
 
       {/* Modal */}

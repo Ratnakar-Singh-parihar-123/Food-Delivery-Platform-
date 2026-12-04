@@ -33,6 +33,7 @@ import {
 } from "../../src/api/adminApi";
 
 import { getApiError } from "../../src/api/getApiError";
+import { AdminPageHeader, fmBtnPrimary } from "../components/ui/AdminUI";
 
 const audiences = [
   {
@@ -320,59 +321,21 @@ export default function AdminNotifications() {
   };
 
   return (
-    <div className="min-h-full pb-10 space-y-7">
-      {/* =========================================
-          HEADER
-      ========================================= */}
-
-      <section className="relative overflow-hidden rounded-[30px] border border-orange-100 bg-gradient-to-br from-white via-orange-50/60 to-red-50/40 p-6 shadow-sm sm:p-7">
-        {/* Decorative circles */}
-
-        <div className="absolute w-40 h-40 rounded-full -right-16 -top-16 bg-orange-200/20 blur-2xl" />
-
-        <div className="absolute w-32 h-32 rounded-full -bottom-20 right-20 bg-red-200/20 blur-2xl" />
-
-        <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div className="flex items-start gap-4">
-            <div className="flex items-center justify-center text-white shadow-lg w-14 h-14 shrink-0 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 shadow-orange-200">
-              <Bell className="w-6 h-6" />
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-orange-500" />
-
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-orange-500">
-                  Communication Center
-                </p>
-              </div>
-
-              <h1 className="mt-2 text-3xl font-black tracking-tight text-gray-950 sm:text-4xl">
-                Push Notifications
-              </h1>
-
-              <p className="max-w-2xl mt-2 text-sm leading-6 text-gray-500">
-                Create, manage and send real-time notifications to customers,
-                riders and business partners.
-              </p>
-            </div>
+    <div className="mx-auto max-w-[1600px] space-y-5 pb-10">
+      <AdminPageHeader
+        badge="Communication Center"
+        icon={Bell}
+        title="Push Notifications"
+        subtitle="Create, manage and send real-time notifications to customers, riders and business partners."
+        actions={
+          <div className="inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e85d3a]/10 text-[#e85d3a]">
+              <Send className="h-4 w-4" />
+            </span>
+            Real-time delivery
           </div>
-
-          <div className="flex items-center gap-3 px-4 py-3 bg-white border border-gray-100 shadow-sm rounded-2xl">
-            <div className="flex items-center justify-center text-orange-600 w-9 h-9 bg-orange-50 rounded-xl">
-              <Send className="w-4 h-4" />
-            </div>
-
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                Delivery
-              </p>
-
-              <p className="text-sm font-black text-gray-800">Real-time</p>
-            </div>
-          </div>
-        </div>
-      </section>
+        }
+      />
 
       {/* =========================================
           STATS

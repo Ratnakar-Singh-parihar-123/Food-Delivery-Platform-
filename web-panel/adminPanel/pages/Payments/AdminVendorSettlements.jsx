@@ -1,19 +1,20 @@
-import React, { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   RefreshCw,
   Store,
-  IndianRupee,
   Filter,
-  Eye,
   CheckCircle,
   XCircle,
-  Clock,
-  LoaderCircle,
 } from "lucide-react";
 import {
   getVendorSettlements,
   processVendorSettlement,
 } from "../../../src/api/adminApi";
+import {
+  AdminPageHeader,
+  fmBtnPrimary,
+  AdminConfirmDialog,
+} from "../../components/ui/AdminUI";
 
 const AdminVendorSettlements = () => {
   const [settlements, setSettlements] = useState([]);
@@ -21,6 +22,7 @@ const AdminVendorSettlements = () => {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [settlementConfirm, setSettlementConfirm] = useState(null);
 
   const loadSettlements = useCallback(async () => {
     try {
@@ -39,14 +41,23 @@ const AdminVendorSettlements = () => {
   }, [statusFilter]);
 
   useEffect(() => {
-    loadSettlements();
+    Promise.resolve().then(loadSettlements);
   }, [loadSettlements]);
 
   const handleProcess = async (settlementId) => {
-    if (!window.confirm("Process this settlement?")) return;
+    setSettlementConfirm(settlementId);
+  };
+
+  const confirmProcessSettlement = async () => {
+    if (!settlementConfirm) return;
+    const settlementId = settlementConfirm;
+    setSettlementConfirm(null);
     try {
-      await processVendorSettlement(settlementId);
-      setSuccess("Settlement processed successfully");
+      const response = await processVendorSettlement(settlementId);
+      setSuccess(
+        response?.message ||
+          "Settlement request submitted; provider confirmation is pending.",
+      );
       loadSettlements();
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
@@ -56,19 +67,11 @@ const AdminVendorSettlements = () => {
   };
 
   const formatCurrency = (value) => {
-    if (value === undefined || value === null) return "₹0";
-    return `₹${Number(value).toLocaleString("en-IN")}`;
-  };
-
-  const formatDate = (date) => {
-    if (!date) return "N/A";
-    return new Date(date).toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const amount = Number(value || 0);
+    return `₹${amount.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   };
 
   const statusColors = {
@@ -82,34 +85,20 @@ const AdminVendorSettlements = () => {
   };
 
   return (
-    <div className="p-4 mx-auto space-y-6 max-w-7xl sm:p-6">
+    <div className="mx-auto max-w-[1600px] space-y-5">
       {/* ─── HEADER ─────────────────────────────────────────── */}
-      <div className="relative p-6 overflow-hidden shadow-xl rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 shadow-orange-100/30 md:p-8">
-        <div className="absolute top-0 right-0 w-64 h-64 translate-x-1/2 -translate-y-1/2 opacity-10">
-          <Store className="w-full h-full text-white" />
-        </div>
-        <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-white uppercase bg-white/20 backdrop-blur-sm rounded-full">
-              <Store className="w-3.5 h-3.5" />
-              Vendor Settlements
-            </div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-white">
-              Vendor Settlements
-            </h1>
-            <p className="mt-1 text-orange-100">
-              Manage and process vendor settlements for completed orders.
-            </p>
-          </div>
-          <button
-            onClick={loadSettlements}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-orange-700 transition duration-200 bg-white rounded-lg shadow-md hover:shadow-lg hover:scale-105"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+      <AdminPageHeader
+        badge="Vendor Finance"
+        icon={Store}
+        title="Vendor Settlements"
+        subtitle="Manage and process settlements for completed orders."
+        actions={
+          <button onClick={loadSettlements} className={fmBtnPrimary}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* ─── ALERTS ──────────────────────────────────────────── */}
       {success && (
@@ -177,7 +166,7 @@ const AdminVendorSettlements = () => {
               <thead>
                 <tr className="border-b-2 border-gray-100 bg-gray-50/50">
                   <th className="px-5 py-4 text-xs font-bold tracking-wider text-left text-gray-500 uppercase">
-                    Vendor
+                    Vendor / Tiffin House
                   </th>
                   <th className="px-5 py-4 text-xs font-bold tracking-wider text-left text-gray-500 uppercase">
                     Order
@@ -207,6 +196,11 @@ const AdminVendorSettlements = () => {
                   >
                     <td className="px-5 py-4 font-medium text-gray-800">
                       {item.vendorId?.businessName || "N/A"}
+                      {item.vendorType === "tiffinHouse" && (
+                        <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Tiffin House
+                        </span>
+                      )}
                     </td>
                     <td className="px-5 py-4 text-gray-600">
                       <span className="font-mono text-xs">
@@ -230,12 +224,12 @@ const AdminVendorSettlements = () => {
                       </span>
                     </td>
                     <td className="px-5 py-4 text-right">
-                      {item.status === "eligible" ? (
+                      {["eligible", "failed"].includes(item.status) ? (
                         <button
                           onClick={() => handleProcess(item._id)}
                           className="px-4 py-1.5 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition"
                         >
-                          Process
+                          {item.status === "failed" ? "Retry" : "Process"}
                         </button>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
@@ -248,6 +242,15 @@ const AdminVendorSettlements = () => {
           </div>
         </div>
       )}
+      <AdminConfirmDialog
+        open={Boolean(settlementConfirm)}
+        onClose={() => setSettlementConfirm(null)}
+        onConfirm={confirmProcessSettlement}
+        title="Process settlement"
+        message="Submit this settlement for provider processing?"
+        confirmLabel="Process settlement"
+        tone="danger"
+      />
     </div>
   );
 };

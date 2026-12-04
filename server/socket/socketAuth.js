@@ -1,147 +1,139 @@
 import jwt from "jsonwebtoken";
-import * as cookie from "cookie";
+import { parseCookie } from "cookie";
 
 import Admin from "../models/admin.js";
 import Vendor from "../models/vendor.js";
 import Customer from "../models/customer.js";
 import Rider from "../models/rider.js";
+import TiffinHouse from "../models/TiffinHouse.js";
+
+const tokenTypes = {
+  admin: {
+    Model: Admin,
+    secret: () => process.env.JWT_ADMIN_SECRET,
+    audience: "admin-panel",
+  },
+  vendor: {
+    Model: Vendor,
+    secret: () => process.env.JWT_VENDOR_SECRET,
+    audience: "vendor-panel",
+  },
+  customer: {
+    Model: Customer,
+    secret: () => process.env.JWT_CUSTOMER_SECRET,
+    audience: "customer-app",
+  },
+  rider: {
+    Model: Rider,
+    secret: () => process.env.JWT_RIDER_SECRET,
+    audience: "rider-app",
+  },
+  houseTiffin: {
+    Model: TiffinHouse,
+    secret: () => process.env.JWT_HOUSE_TIFFIN_SECRET,
+  },
+};
+
+const createAuthError = (message, code) => {
+  const error = new Error(message);
+  error.data = { code };
+  return error;
+};
 
 export const socketAuth = async (socket, next) => {
   try {
-    /* ==============================
-       GET COOKIES
-    ============================== */
-
-    const cookieHeader = socket.handshake.headers.cookie;
-
-    const cookies = cookieHeader ? cookie.parse(cookieHeader) : {};
-
-    /* ==============================
-       GET TOKEN
-    ============================== */
-
-    const token =
-      cookies.adminToken ||
-      cookies.vendorToken ||
-      cookies.customerToken ||
-      cookies.riderToken ||
-      socket.handshake.auth?.token;
+    const suppliedToken = socket.handshake.auth?.token;
+    let token =
+      typeof suppliedToken === "string" && suppliedToken.trim()
+        ? suppliedToken.trim()
+        : null;
+    if (!token && socket.handshake.headers.cookie) {
+      const cookies = parseCookie(socket.handshake.headers.cookie);
+      token =
+        cookies.adminToken ||
+        cookies.vendorToken ||
+        cookies.customerToken ||
+        cookies.riderToken;
+    }
 
     if (!token) {
-      return next(new Error("Authentication required"));
+      return next(createAuthError("Authentication required", "AUTH_REQUIRED"));
     }
+
+    const tokenPayload = jwt.decode(token);
+    const tokenType =
+      tokenPayload && typeof tokenPayload === "object"
+        ? tokenPayload.type
+        : null;
+    if (!Object.hasOwn(tokenTypes, tokenType)) {
+      return next(
+        createAuthError(
+          "Invalid or expired authentication token",
+          "INVALID_TOKEN",
+        ),
+      );
+    }
+    const config = tokenTypes[tokenType];
 
     let decoded;
-    let user;
-
-    /* ==============================
-       DETECT TOKEN TYPE
-    ============================== */
-
     try {
-      // ADMIN
-      decoded = jwt.verify(token, process.env.JWT_ADMIN_SECRET, {
-        issuer: "food-delivery-platform",
-        audience: "admin-panel",
+      decoded = jwt.verify(token, config.secret(), {
+        ...(config.audience
+          ? {
+              issuer: "food-delivery-platform",
+              audience: config.audience,
+            }
+          : {}),
       });
-
-      if (decoded.type === "admin") {
-        user = await Admin.findById(decoded.id);
-
-        if (!user) {
-          return next(new Error("Admin not found"));
-        }
-
-        socket.user = user;
-        socket.userId = user._id.toString();
-        socket.userType = "admin";
-
-        return next();
-      }
-    } catch {
-      // Continue checking other token types
+    } catch (error) {
+      const expired = error.name === "TokenExpiredError";
+      return next(
+        createAuthError(
+          expired
+            ? "Authentication token expired"
+            : "Invalid or expired authentication token",
+          expired ? "TOKEN_EXPIRED" : "INVALID_TOKEN",
+        ),
+      );
     }
 
-    try {
-      // VENDOR
-      decoded = jwt.verify(token, process.env.JWT_VENDOR_SECRET, {
-        issuer: "food-delivery-platform",
-        audience: "vendor-panel",
-      });
-
-      if (decoded.type === "vendor") {
-        user = await Vendor.findById(decoded.id);
-
-        if (!user) {
-          return next(new Error("Vendor not found"));
-        }
-
-        if (user.isBlocked) {
-          return next(new Error("Vendor account blocked"));
-        }
-
-        socket.user = user;
-        socket.userId = user._id.toString();
-        socket.userType = "vendor";
-
-        return next();
-      }
-    } catch {
-      // Continue
+    const userId = decoded.id || decoded._id || decoded.vendorId;
+    if (!userId) {
+      return next(
+        createAuthError("Invalid authentication token payload", "INVALID_TOKEN"),
+      );
     }
 
-    try {
-      // CUSTOMER
-      decoded = jwt.verify(token, process.env.JWT_CUSTOMER_SECRET, {
-        issuer: "food-delivery-platform",
-        audience: "customer-app",
-      });
-
-      if (decoded.type === "customer") {
-        user = await Customer.findById(decoded.id);
-
-        if (!user) {
-          return next(new Error("Customer not found"));
-        }
-
-        socket.user = user;
-        socket.userId = user._id.toString();
-        socket.userType = "customer";
-
-        return next();
-      }
-    } catch {
-      // Continue
+    const user = await config.Model.findById(userId);
+    if (!user) {
+      return next(
+        createAuthError(`${tokenType} account not found`, "ACCOUNT_NOT_FOUND"),
+      );
     }
 
-    try {
-      // RIDER
-      decoded = jwt.verify(token, process.env.JWT_RIDER_SECRET, {
-        issuer: "food-delivery-platform",
-        audience: "rider-app",
-      });
-
-      if (decoded.type === "rider") {
-        user = await Rider.findById(decoded.id);
-
-        if (!user) {
-          return next(new Error("Rider not found"));
-        }
-
-        socket.user = user;
-        socket.userId = user._id.toString();
-        socket.userType = "rider";
-
-        return next();
-      }
-    } catch {
-      // Continue
+    if (user.isBlocked) {
+      return next(
+        createAuthError(`${tokenType} account blocked`, "ACCOUNT_BLOCKED"),
+      );
+    }
+    if (user.isActive === false) {
+      return next(
+        createAuthError(`${tokenType} account inactive`, "ACCOUNT_INACTIVE"),
+      );
     }
 
-    return next(new Error("Invalid or expired authentication token"));
+    socket.user = user;
+    socket.userId = user._id.toString();
+    socket.userType = tokenType;
+    return next();
   } catch (error) {
-    console.error("Socket authentication error:", error);
-
-    return next(new Error("Socket authentication failed"));
+    console.error("Socket authentication error:", {
+      name: error.name,
+      code: error.code,
+      message: error.message,
+    });
+    return next(
+      createAuthError("Socket authentication failed", "AUTHENTICATION_FAILED"),
+    );
   }
 };

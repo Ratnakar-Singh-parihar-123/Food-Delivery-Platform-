@@ -1,21 +1,15 @@
-import React, { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import {
   Calendar,
   RefreshCw,
   IndianRupee,
-  Users,
   Truck,
   CreditCard,
   CheckCircle,
   XCircle,
   Clock,
   TrendingUp,
-  TrendingDown,
-  Eye,
-  LoaderCircle,
   Store,
-  Package,
-  Filter,
   FileText,
 } from "lucide-react";
 import {
@@ -24,17 +18,24 @@ import {
   processVendorSettlement,
   getRiderEarnings,
   getRiderPayouts,
-  processRiderPayout,
   getRefunds,
+  approveRefund,
+  rejectRefund,
   getReconciliation,
   getPaymentAnalytics,
 } from "../../../src/api/adminApi";
+import {
+  AdminPageHeader,
+  fmBtnPrimary,
+  AdminConfirmDialog,
+} from "../../components/ui/AdminUI";
 
-const AdminPayments = () => {
-  const [activeTab, setActiveTab] = useState("overview");
+const AdminPayments = ({ initialTab = "overview" }) => {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [confirmAction, setConfirmAction] = useState(null);
 
   // Date filter for analytics
   const [startDate, setStartDate] = useState(() => {
@@ -46,6 +47,8 @@ const AdminPayments = () => {
     const d = new Date();
     return d.toISOString().split("T")[0];
   });
+  const [analyticsVendorId, setAnalyticsVendorId] = useState("");
+  const [analyticsStatus, setAnalyticsStatus] = useState("");
 
   // Data states
   const [overview, setOverview] = useState(null);
@@ -60,7 +63,7 @@ const AdminPayments = () => {
   const [settlementFilter, setSettlementFilter] = useState("");
 
   // Load data based on active tab
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ showRefreshMessage = true } = {}) => {
     try {
       setLoading(true);
       setError("");
@@ -69,7 +72,10 @@ const AdminPayments = () => {
       switch (activeTab) {
         case "overview":
           promises.overview = getPaymentOverview();
-          promises.analytics = getPaymentAnalytics(startDate, endDate);
+          promises.analytics = getPaymentAnalytics(startDate, endDate, {
+            vendorId: analyticsVendorId.trim(),
+            status: analyticsStatus,
+          });
           break;
         case "settlements":
           promises.settlements = getVendorSettlements({
@@ -94,6 +100,7 @@ const AdminPayments = () => {
 
       const results = await Promise.allSettled(Object.values(promises));
       const keys = Object.keys(promises);
+      let failedRequest = false;
       results.forEach((result, index) => {
         const key = keys[index];
         if (result.status === "fulfilled") {
@@ -110,53 +117,94 @@ const AdminPayments = () => {
           else if (key === "reconciliation")
             setReconciliation(result.value?.data);
         } else {
+          failedRequest = true;
           console.error(`Failed to load ${key}:`, result.reason);
           setError(`Failed to load ${key} data`);
         }
       });
 
-      setSuccess("Data refreshed");
-      setTimeout(() => setSuccess(""), 3000);
+      if (!failedRequest && showRefreshMessage) {
+        setSuccess("Data refreshed");
+        setTimeout(() => setSuccess(""), 3000);
+      }
     } catch (err) {
       setError(err?.message || "Failed to load data");
     } finally {
       setLoading(false);
     }
-  }, [activeTab, settlementFilter, startDate, endDate]);
+  }, [
+    activeTab,
+    settlementFilter,
+    startDate,
+    endDate,
+    analyticsVendorId,
+    analyticsStatus,
+  ]);
 
   useEffect(() => {
-    loadData();
+    Promise.resolve().then(() => loadData({ showRefreshMessage: false }));
   }, [loadData]);
 
   const handleRefresh = () => loadData();
 
   // Process settlement
   const handleProcessSettlement = async (settlementId) => {
-    if (!window.confirm("Process this settlement?")) return;
+    setConfirmAction({ type: "settlement", id: settlementId });
+  };
+
+  const confirmProcessSettlement = async (settlementId) => {
+    setConfirmAction(null);
     try {
-      await processVendorSettlement(settlementId);
-      setSuccess("Settlement processed successfully");
-      loadData();
+      const response = await processVendorSettlement(settlementId);
+      setSuccess(
+        response?.message ||
+          "Settlement request accepted; check the provider status before treating it as paid.",
+      );
+      await loadData({ showRefreshMessage: false });
     } catch (err) {
       setError(err?.response?.data?.message || "Failed to process settlement");
     }
   };
 
-  // Process payout
-  const handleProcessPayout = async (payoutId) => {
-    if (!window.confirm("Process this rider payout?")) return;
+  const handleApproveRefund = async (refundId) => {
+    setConfirmAction({ type: "refund", id: refundId });
+  };
+
+  const confirmApproveRefund = async (refundId) => {
+    setConfirmAction(null);
     try {
-      await processRiderPayout(payoutId);
-      setSuccess("Payout processed successfully");
-      loadData();
+      const response = await approveRefund(refundId);
+      setSuccess(
+        response?.message ||
+          "Refund request submitted; provider confirmation is still required.",
+      );
+      await loadData({ showRefreshMessage: false });
     } catch (err) {
-      setError(err?.response?.data?.message || "Failed to process payout");
+      setError(err?.response?.data?.message || "Failed to submit refund");
+    }
+  };
+
+  const handleRejectRefund = async (refundId) => {
+    setConfirmAction({ type: "reject-refund", id: refundId });
+  };
+
+  const confirmRejectRefund = async (refundId, reason) => {
+    setConfirmAction(null);
+    try {
+      await rejectRefund(refundId, reason.trim());
+      setSuccess("Refund request rejected.");
+      await loadData({ showRefreshMessage: false });
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to reject refund");
     }
   };
 
   const formatCurrency = (value) => {
-    if (value === undefined || value === null) return "₹0";
-    return `₹${Number(value).toLocaleString("en-IN")}`;
+    const amount = Number(value || 0);
+    return `₹${amount.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   };
 
   const formatNumber = (value) => {
@@ -176,34 +224,32 @@ const AdminPayments = () => {
   };
 
   return (
-    <div className="p-4 mx-auto space-y-6 max-w-7xl sm:p-6">
+    <div className="mx-auto max-w-[1600px] space-y-5">
       {/* ─── HEADER ─────────────────────────────────────────── */}
-      <div className="relative p-6 overflow-hidden shadow-xl rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 shadow-orange-100/30 md:p-8">
-        <div className="absolute top-0 right-0 w-64 h-64 translate-x-1/2 -translate-y-1/2 opacity-10">
-          <CreditCard className="w-full h-full text-white" />
-        </div>
-        <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-white uppercase bg-white/20 backdrop-blur-sm rounded-full">
-              <CreditCard className="w-3.5 h-3.5" />
-              Payment Management
-            </div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-white">
-              Payments
-            </h1>
-            <p className="mt-1 text-orange-100">
-              Manage payments, settlements, and rider payouts.
-            </p>
-          </div>
-          <button
-            onClick={handleRefresh}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-orange-700 transition duration-200 bg-white rounded-lg shadow-md hover:shadow-lg hover:scale-105"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+      <AdminPageHeader
+        badge="Payment Management"
+        icon={CreditCard}
+        title="Payments"
+        subtitle="Manage payments, settlements, rider payouts, refunds, and reconciliation."
+        actions={
+          <button onClick={handleRefresh} className={fmBtnPrimary}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
+        }
+      />
+
+      <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-[#252b33] text-white shadow-[0_14px_40px_rgba(15,23,42,0.10)]">
+        <div className="flex flex-col gap-4 px-5 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-white/45">Finance control</p>
+            <p className="mt-1 text-lg font-bold capitalize">{activeTab.replace("-", " ")}</p>
+          </div>
+          <p className="max-w-xl text-sm leading-6 text-white/55">
+            Review real provider-linked records, settlement eligibility, and refund decisions without replacing provider-confirmed status.
+          </p>
         </div>
-      </div>
+      </section>
 
       {/* ─── ALERTS ──────────────────────────────────────────── */}
       {success && (
@@ -267,6 +313,10 @@ const AdminPayments = () => {
               endDate={endDate}
               setStartDate={setStartDate}
               setEndDate={setEndDate}
+              analyticsVendorId={analyticsVendorId}
+              setAnalyticsVendorId={setAnalyticsVendorId}
+              analyticsStatus={analyticsStatus}
+              setAnalyticsStatus={setAnalyticsStatus}
               formatCurrency={formatCurrency}
               formatNumber={formatNumber}
             />
@@ -279,7 +329,6 @@ const AdminPayments = () => {
               setFilter={setSettlementFilter}
               onProcess={handleProcessSettlement}
               formatCurrency={formatCurrency}
-              formatDate={formatDate}
             />
           )}
 
@@ -294,7 +343,6 @@ const AdminPayments = () => {
           {activeTab === "rider-payouts" && (
             <RiderPayoutsTab
               payouts={riderPayouts}
-              onProcess={handleProcessPayout}
               formatCurrency={formatCurrency}
               formatDate={formatDate}
             />
@@ -303,6 +351,8 @@ const AdminPayments = () => {
           {activeTab === "refunds" && (
             <RefundsTab
               refunds={refunds}
+              onApprove={handleApproveRefund}
+              onReject={handleRejectRefund}
               formatCurrency={formatCurrency}
               formatDate={formatDate}
             />
@@ -316,6 +366,40 @@ const AdminPayments = () => {
           )}
         </>
       )}
+      <AdminConfirmDialog
+        open={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={(value) => {
+          if (confirmAction?.type === "settlement") confirmProcessSettlement(confirmAction.id);
+          if (confirmAction?.type === "refund") confirmApproveRefund(confirmAction.id);
+          if (confirmAction?.type === "reject-refund") confirmRejectRefund(confirmAction.id, value);
+        }}
+        title={
+          confirmAction?.type === "reject-refund"
+            ? "Reject refund"
+            : confirmAction?.type === "refund"
+              ? "Submit refund"
+              : "Process settlement"
+        }
+        message={
+          confirmAction?.type === "reject-refund"
+            ? "Provide a clear operational reason for rejecting this refund."
+            : confirmAction?.type === "refund"
+              ? "Submit this refund to the payment provider for processing?"
+              : "Submit this settlement for provider processing?"
+        }
+        confirmLabel={
+          confirmAction?.type === "reject-refund"
+            ? "Reject refund"
+            : confirmAction?.type === "refund"
+              ? "Submit refund"
+              : "Process settlement"
+        }
+        tone="danger"
+        requireInput={confirmAction?.type === "reject-refund"}
+        inputLabel="Rejection reason"
+        inputPlaceholder="Enter a reason with at least five characters"
+      />
     </div>
   );
 };
@@ -329,11 +413,18 @@ function OverviewTab({
   endDate,
   setStartDate,
   setEndDate,
+  analyticsVendorId,
+  setAnalyticsVendorId,
+  analyticsStatus,
+  setAnalyticsStatus,
   formatCurrency,
   formatNumber,
 }) {
   const data = overview || {};
-  const analyticsData = analytics || {};
+  const analyticsData = {
+    ...(analytics || {}),
+    ...(analytics?.summary || {}),
+  };
 
   return (
     <div className="space-y-6">
@@ -355,10 +446,28 @@ function OverviewTab({
             className="px-3 py-2 text-sm border border-gray-200 rounded-lg outline-none focus:border-orange-400"
           />
         </div>
+        <input
+          value={analyticsVendorId}
+          onChange={(event) => setAnalyticsVendorId(event.target.value)}
+          placeholder="Vendor ID"
+          className="w-48 rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
+        />
+        <select
+          value={analyticsStatus}
+          onChange={(event) => setAnalyticsStatus(event.target.value)}
+          className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-orange-400"
+        >
+          <option value="">All payment statuses</option>
+          <option value="captured">Captured</option>
+          <option value="partially_refunded">Partially refunded</option>
+          <option value="refunded">Refunded</option>
+          <option value="failed">Failed</option>
+          <option value="pending">Pending</option>
+        </select>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
         <KpiCard
           title="Total Collected"
           value={formatCurrency(data.totalCollected)}
@@ -378,10 +487,16 @@ function OverviewTab({
           color="green"
         />
         <KpiCard
-          title="Platform Commission"
+          title="Food Commission"
           value={formatCurrency(data.platformCommission)}
           icon={CreditCard}
           color="purple"
+        />
+        <KpiCard
+          title="Event Commission"
+          value={formatCurrency(data.eventBookings?.commission)}
+          icon={CreditCard}
+          color="orange"
         />
       </div>
 
@@ -408,7 +523,48 @@ function OverviewTab({
               label="Refunded"
               value={formatNumber(analyticsData.refunded)}
             />
+            <SummaryItem
+              label="Refund amount"
+              value={formatCurrency(analyticsData.refunds)}
+            />
+            <SummaryItem
+              label="Pending settlements"
+              value={formatCurrency(analyticsData.pendingSettlements)}
+            />
+            <SummaryItem
+              label="Completed settlements"
+              value={formatCurrency(analyticsData.completedSettlements)}
+            />
+            <SummaryItem
+              label="Failed settlements"
+              value={formatCurrency(analyticsData.failedSettlements)}
+            />
+            <SummaryItem
+              label="Platform fees"
+              value={formatCurrency(analyticsData.platformFees)}
+            />
+            <SummaryItem
+              label="Event booking gross"
+              value={formatCurrency(analyticsData.eventBookings?.grossAmount)}
+            />
+            <SummaryItem
+              label="Event vendor payable"
+              value={formatCurrency(analyticsData.eventBookings?.vendorPayable)}
+            />
+            <SummaryItem
+              label="Event settlement pending"
+              value={formatCurrency(
+                analyticsData.eventBookings?.pendingSettlement,
+              )}
+            />
           </div>
+          {Number(analyticsData.legacyUnclassifiedPlatformAmount || 0) > 0 && (
+            <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {formatCurrency(analyticsData.legacyUnclassifiedPlatformAmount)}{" "}
+              from older records has no separate commission/fee breakdown and
+              is excluded from commission totals.
+            </p>
+          )}
           {analyticsData.paymentMethodBreakdown &&
             analyticsData.paymentMethodBreakdown.length > 0 && (
               <div className="mt-4">
@@ -441,7 +597,6 @@ function SettlementsTab({
   setFilter,
   onProcess,
   formatCurrency,
-  formatDate,
 }) {
   const statusColors = {
     pending: "bg-yellow-100 text-yellow-700",
@@ -630,7 +785,7 @@ function RiderEarningsTab({ earnings, formatCurrency, formatDate }) {
 
 // ─── RIDER PAYOUTS TAB ──────────────────────────────────────
 
-function RiderPayoutsTab({ payouts, onProcess, formatCurrency, formatDate }) {
+function RiderPayoutsTab({ payouts, formatCurrency, formatDate }) {
   const statusColors = {
     pending: "bg-yellow-100 text-yellow-700",
     approved: "bg-blue-100 text-blue-700",
@@ -698,15 +853,10 @@ function RiderPayoutsTab({ payouts, onProcess, formatCurrency, formatDate }) {
                         {item.status?.toUpperCase()}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      {item.status === "approved" && (
-                        <button
-                          onClick={() => onProcess(item._id)}
-                          className="px-3 py-1.5 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition"
-                        >
-                          Process
-                        </button>
-                      )}
+                    <td className="px-4 py-3 text-right text-xs text-gray-500">
+                      {item.status === "approved"
+                        ? "Payout provider unavailable"
+                        : "—"}
                     </td>
                   </tr>
                 ))}
@@ -721,7 +871,13 @@ function RiderPayoutsTab({ payouts, onProcess, formatCurrency, formatDate }) {
 
 // ─── REFUNDS TAB ─────────────────────────────────────────────
 
-function RefundsTab({ refunds, formatCurrency, formatDate }) {
+function RefundsTab({
+  refunds,
+  onApprove,
+  onReject,
+  formatCurrency,
+  formatDate,
+}) {
   const statusColors = {
     requested: "bg-yellow-100 text-yellow-700",
     processing: "bg-blue-100 text-blue-700",
@@ -754,6 +910,9 @@ function RefundsTab({ refunds, formatCurrency, formatDate }) {
                   <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-gray-600 uppercase">
                     Created
                   </th>
+                  <th className="px-4 py-3 text-xs font-bold tracking-wider text-right text-gray-600 uppercase">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -780,6 +939,28 @@ function RefundsTab({ refunds, formatCurrency, formatDate }) {
                     </td>
                     <td className="px-4 py-3 text-xs text-right text-gray-500">
                       {formatDate(item.createdAt)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {item.status === "requested" ? (
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onApprove(item._id)}
+                            className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-700"
+                          >
+                            Submit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onReject(item._id)}
+                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))}

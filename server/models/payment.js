@@ -9,6 +9,12 @@ const paymentSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    parentOrderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ParentOrder",
+      default: null,
+      index: true,
+    },
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Customer",
@@ -20,8 +26,19 @@ const paymentSchema = new mongoose.Schema(
       required: true,
     },
     razorpayOrderId: { type: String, required: true, index: true },
-    razorpayPaymentId: { type: String, index: true, sparse: true },
+    razorpayPaymentId: { type: String },
     amount: { type: Number, required: true },
+    amountPaise: { type: Number, min: 0 },
+    vendorAllocations: [
+      {
+        subOrderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order" },
+        vendorId: { type: mongoose.Schema.Types.ObjectId },
+        vendorType: { type: String, enum: ["vendor", "tiffinHouse"] },
+        amountPaise: { type: Number, min: 0 },
+        vendorPayablePaise: { type: Number, min: 0 },
+        commissionPaise: { type: Number, min: 0 },
+      },
+    ],
     currency: { type: String, default: "INR" },
     paymentMethod: { type: String },
     status: {

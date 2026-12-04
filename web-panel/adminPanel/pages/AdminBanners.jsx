@@ -28,6 +28,18 @@ import {
 } from "../../src/api/adminApi";
 
 import { getApiError } from "../../src/api/getApiError";
+import {
+  AdminPageHeader,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  AdminSearchInput,
+  AdminErrorBanner,
+  AdminLoadingState,
+  AdminEmptyState,
+  AdminTableWrapper,
+  AdminModal,
+  AdminConfirmDialog,
+} from "../components/ui/AdminUI";
 
 const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
 
@@ -71,6 +83,7 @@ export default function AdminBanners() {
   const [error, setError] = useState("");
 
   const [success, setSuccess] = useState("");
+  const [deleteBanner, setDeleteBanner] = useState(null);
 
   /* ==========================================
      LOAD
@@ -214,16 +227,18 @@ export default function AdminBanners() {
   ========================================== */
 
   const handleDelete = async (banner) => {
-    const confirmed = window.confirm(`Delete "${banner.title}"?`);
+    setDeleteBanner(banner);
+  };
 
-    if (!confirmed) return;
-
+  const confirmDelete = async () => {
+    if (!deleteBanner) return;
     try {
-      await deleteAdminBanner(banner._id);
+      await deleteAdminBanner(deleteBanner._id);
 
       setBanners((previous) =>
-        previous.filter((item) => item._id !== banner._id),
+        previous.filter((item) => item._id !== deleteBanner._id),
       );
+      setDeleteBanner(null);
     } catch (error) {
       setError(getApiError(error, "Unable to delete banner."));
     }
@@ -263,37 +278,19 @@ export default function AdminBanners() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* HEADER */}
-
-      <section className="rounded-[28px] border border-orange-100 bg-gradient-to-br from-white via-orange-50/50 to-red-50/30 p-6 shadow-sm">
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div>
-            <span className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-orange-600">
-              <ImageIcon className="h-3.5 w-3.5" />
-              Banner Management
-            </span>
-
-            <h1 className="mt-4 text-3xl font-black tracking-tight text-gray-950">
-              App Banners
-            </h1>
-
-            <p className="mt-2 text-sm text-gray-500">
-              Manage promotional and informational banners for customer, rider,
-              and tiffin apps.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex items-center justify-center gap-2 px-5 text-sm font-bold text-white shadow-lg h-11 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 shadow-orange-100"
-          >
-            <Plus className="w-4 h-4" />
+    <div className="mx-auto max-w-[1600px] space-y-5">
+      <AdminPageHeader
+        badge="Banner Management"
+        icon={ImageIcon}
+        title="App Banners"
+        subtitle="Manage promotional and informational banners for customer, rider, and tiffin apps."
+        actions={
+          <button type="button" onClick={openCreate} className={fmBtnPrimary}>
+            <Plus className="h-4 w-4" />
             Create Banner
           </button>
-        </div>
-      </section>
+        }
+      />
 
       {/* TABS */}
 
@@ -401,6 +398,15 @@ export default function AdminBanners() {
           onSubmit={handleSubmit}
         />
       )}
+      <AdminConfirmDialog
+        open={Boolean(deleteBanner)}
+        onClose={() => setDeleteBanner(null)}
+        onConfirm={confirmDelete}
+        title="Delete banner"
+        message={deleteBanner ? `Delete "${deleteBanner.title}"? This removes the banner from every selected app target.` : ""}
+        confirmLabel="Delete banner"
+        tone="danger"
+      />
     </div>
   );
 }

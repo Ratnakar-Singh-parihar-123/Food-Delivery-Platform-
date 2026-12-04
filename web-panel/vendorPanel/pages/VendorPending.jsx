@@ -2,301 +2,200 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Store,
-  UtensilsCrossed,
-  ShoppingBag,
-  Users,
-  CreditCard,
-  Settings,
-  LogOut,
-  CheckCircle,
-  XCircle,
   Clock,
-  TrendingUp,
-  Package,
-  MapPin,
-  Bell,
-  User,
+  CheckCircle2,
+  RefreshCw,
+  Phone,
+  Mail,
+  ShieldCheck,
+  LogOut,
+  LoaderCircle,
+  AlertCircle,
+  Sparkles,
 } from "lucide-react";
+import toast from "react-hot-toast";
 
-// ─── Mock API – replace with real calls ──────────────
-import {
-  getVendorProfileApi,
-  getVendorDashboardApi,
-} from "../../src/api/vendorApi";
+import { getVendorProfileApi } from "../../src/api/vendorApi";
+import { useVendor } from "../../src/context/VendorContext";
 
 export default function VendorPending() {
   const navigate = useNavigate();
+  const { logout, fetchVendor } = useVendor();
 
-  const [vendor, setVendor] = useState(null);
-  const [stats, setStats] = useState(null);
+  const [vendorData, setVendorData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
 
-  // ─── Fetch vendor data ───────────────────────────────
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const profile = await getVendorProfileApi();
-        const dashboard = await getVendorDashboardApi();
+  const checkStatus = async (showToast = false) => {
+    try {
+      setChecking(true);
+      const res = await getVendorProfileApi();
+      const v = res?.data?.vendor || res?.vendor || res?.data;
 
-        setVendor(profile.data.vendor);
-        setStats(dashboard.data.stats);
-      } catch (error) {
-        console.error("Error fetching vendor data:", error);
-        // If token expired, redirect to login
-        if (error?.response?.status === 401) {
-          navigate("/vendor/login");
+      if (v) {
+        setVendorData(v);
+        if (v.approvalStatus === "approved") {
+          toast.success("Congratulations! Your merchant account is approved!");
+          await fetchVendor();
+          navigate("/vendor/dashboard", { replace: true });
+          return;
         }
-      } finally {
-        setLoading(false);
       }
-    };
 
-    fetchData();
-  }, [navigate]);
+      if (showToast) {
+        toast("Application is still under review by our onboarding team.", {
+          icon: "⏳",
+        });
+      }
+    } catch (err) {
+      console.error("Error checking vendor status:", err);
+      if (err?.response?.status === 401) {
+        navigate("/vendor/login");
+      }
+    } finally {
+      setLoading(false);
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    checkStatus(false);
+  }, []);
 
   const handleLogout = async () => {
-    // Call logout API and redirect
-    // await logoutVendorApi();
+    await logout();
     navigate("/vendor/login");
   };
 
-  // ─── Loading state ────────────────────────────────────
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#fffaf6]">
-        <div className="w-12 h-12 border-4 border-orange-500 rounded-full animate-spin border-t-transparent" />
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-3">
+          <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
+          <p className="text-sm font-semibold text-slate-500">Checking store approval status...</p>
+        </div>
       </div>
     );
   }
-
-  if (!vendor) {
-    return (
-      <div className="flex items-center justify-center min-h-screen bg-[#fffaf6]">
-        <p className="text-gray-500">
-          Unable to load vendor data. Please try again.
-        </p>
-      </div>
-    );
-  }
-
-  const { approvalStatus, businessName, profileImage, isActive } = vendor;
-
-  // ─── Status configuration ─────────────────────────────
-  const statusConfig = {
-    pending: {
-      icon: Clock,
-      color: "text-yellow-600",
-      bg: "bg-yellow-50",
-      border: "border-yellow-200",
-      title: "Awaiting Approval",
-      message:
-        "Your business is under review by the admin. You'll be notified once approved.",
-      showStats: false,
-    },
-    approved: {
-      icon: CheckCircle,
-      color: "text-green-600",
-      bg: "bg-green-50",
-      border: "border-green-200",
-      title: "✅ Approved",
-      message: "Your business is live and ready to accept orders!",
-      showStats: true,
-    },
-    rejected: {
-      icon: XCircle,
-      color: "text-red-600",
-      bg: "bg-red-50",
-      border: "border-red-200",
-      title: "❌ Rejected",
-      message:
-        vendor.rejectionReason ||
-        "Your application was not approved. Please contact support.",
-      showStats: false,
-    },
-  };
-
-  const status = statusConfig[approvalStatus] || statusConfig.pending;
-  const StatusIcon = status.icon;
-
-  // ─── Quick action cards ───────────────────────────────
-  const actions = [
-    { icon: ShoppingBag, label: "Orders", path: "/vendor/orders" },
-    { icon: UtensilsCrossed, label: "Menu", path: "/vendor/menu" },
-    { icon: Users, label: "Customers", path: "/vendor/customers" },
-    { icon: CreditCard, label: "Bank", path: "/vendor/bank" },
-    { icon: MapPin, label: "Location", path: "/vendor/location" },
-    { icon: Settings, label: "Settings", path: "/vendor/settings" },
-  ];
 
   return (
-    <div className="min-h-screen bg-[#fffaf6]">
-      {/* ─── Header ──────────────────────────────────────── */}
-      <header className="sticky top-0 z-50 border-b bg-white/85 backdrop-blur-xl border-gray-200/70">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[72px] flex items-center justify-between">
-          <Link to="/vendor/home" className="flex items-center gap-3">
-            <span className="relative flex items-center justify-center text-white shadow-lg h-11 w-11 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 shadow-orange-500/20">
-              <Store className="w-5 h-5" />
-            </span>
-            <span>
-              <span className="block font-extrabold tracking-tight text-gray-950">
-                {businessName || "My Store"}
-              </span>
-              <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-gray-400">
-                Vendor Dashboard
-              </span>
-            </span>
-          </Link>
-
-          <div className="flex items-center gap-4">
-            {/* Notification bell */}
-            <button className="relative p-2 text-gray-400 transition-colors hover:text-orange-500">
-              <Bell className="w-5 h-5" />
-              <span className="absolute w-2 h-2 bg-red-500 rounded-full top-1 right-1" />
-            </button>
-
-            {/* Profile */}
-            <div className="flex items-center gap-2">
-              {profileImage ? (
-                <img
-                  src={profileImage}
-                  alt="Profile"
-                  className="object-cover border-2 border-orange-200 rounded-full w-9 h-9"
-                />
-              ) : (
-                <div className="flex items-center justify-center text-orange-600 bg-orange-100 rounded-full w-9 h-9">
-                  <User className="w-5 h-5" />
-                </div>
-              )}
-              <button
-                onClick={handleLogout}
-                className="p-2 text-gray-400 transition-colors hover:text-red-500"
-                title="Logout"
-              >
-                <LogOut className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between p-4 sm:p-6 lg:p-8">
+      {/* Top Navbar */}
+      <header className="max-w-4xl w-full mx-auto flex items-center justify-between pb-4">
+        <div className="flex items-center gap-2">
+          <span className="text-xl font-black text-slate-900 tracking-tight">
+            Food<span className="text-orange-500">Mitra</span>
+          </span>
+          <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full uppercase">
+            Partner Onboarding
+          </span>
         </div>
+
+        <button
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-xl transition"
+        >
+          <LogOut className="w-4 h-4" /> Sign Out
+        </button>
       </header>
 
-      {/* ─── Main Content ────────────────────────────────── */}
-      <main className="px-4 py-8 mx-auto max-w-7xl sm:px-6 lg:px-8">
-        {/* Status Banner */}
-        <div
-          className={`p-6 rounded-2xl border ${status.bg} ${status.border} flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-8`}
-        >
-          <div
-            className={`p-3 rounded-xl ${status.bg} border ${status.border}`}
-          >
-            <StatusIcon className={`w-8 h-8 ${status.color}`} />
+      {/* Main Review Card */}
+      <main className="max-w-2xl w-full mx-auto my-auto py-8 space-y-6">
+        <div className="p-6 sm:p-8 bg-white border border-slate-100 shadow-xl rounded-3xl text-center space-y-6">
+          <div className="relative mx-auto w-20 h-20 rounded-3xl bg-amber-50 text-amber-500 flex items-center justify-center border border-amber-200 shadow-inner">
+            <Clock className="w-10 h-10 animate-pulse" />
           </div>
-          <div className="flex-1">
-            <h2 className={`text-xl font-extrabold ${status.color}`}>
-              {status.title}
-            </h2>
-            <p className="mt-1 text-sm text-gray-600">{status.message}</p>
-          </div>
-          {approvalStatus === "pending" && (
-            <span className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold uppercase tracking-wider text-yellow-700 bg-yellow-100 rounded-full">
-              <Clock className="w-4 h-4" />
-              Under Review
+
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
+              Application Under Review
             </span>
-          )}
-          {approvalStatus === "approved" && isActive && (
-            <span className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold uppercase tracking-wider text-green-700 bg-green-100 rounded-full">
-              <CheckCircle className="w-4 h-4" />
-              Live
-            </span>
-          )}
-        </div>
-
-        {/* Stats (only if approved and active) */}
-        {status.showStats && stats && (
-          <div className="grid grid-cols-2 gap-4 mb-8 sm:grid-cols-4">
-            <StatCard
-              label="Today's Orders"
-              value={stats.todayOrders || 0}
-              icon={ShoppingBag}
-              color="text-orange-500"
-            />
-            <StatCard
-              label="Revenue"
-              value={`₹${stats.todayRevenue || 0}`}
-              icon={TrendingUp}
-              color="text-green-500"
-            />
-            <StatCard
-              label="Pending Orders"
-              value={stats.pendingOrders || 0}
-              icon={Clock}
-              color="text-yellow-500"
-            />
-            <StatCard
-              label="Customers"
-              value={stats.totalCustomers || 0}
-              icon={Users}
-              color="text-blue-500"
-            />
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+              {vendorData?.businessName || "Your Restaurant"}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+              Thank you for registering with FoodMitra! Our merchant compliance team is verifying
+              your business details and kitchen guidelines. We typically review within 2 to 4 business hours.
+            </p>
           </div>
-        )}
 
-        {/* Quick Actions */}
-        <h3 className="mb-4 text-lg font-extrabold text-gray-800">
-          Quick Actions
-        </h3>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-          {actions.map((action) => (
-            <Link
-              key={action.path}
-              to={action.path}
-              className="flex flex-col items-center justify-center p-5 transition-all duration-200 bg-white border border-gray-200 shadow-sm group rounded-2xl hover:shadow-md hover:border-orange-300"
-            >
-              <action.icon className="text-gray-500 transition-colors w-7 h-7 group-hover:text-orange-500" />
-              <span className="mt-2 text-xs font-bold text-gray-600 group-hover:text-gray-900">
-                {action.label}
-              </span>
-            </Link>
-          ))}
-        </div>
-
-        {/* Recent Orders (if approved) */}
-        {status.showStats && (
-          <div className="mt-10">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-extrabold text-gray-800">
-                Recent Orders
-              </h3>
-              <Link
-                to="/vendor/orders"
-                className="text-sm font-bold text-orange-600 hover:text-orange-700"
-              >
-                View all →
-              </Link>
-            </div>
-            <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-2xl">
-              <div className="p-4 text-sm font-bold tracking-wider text-gray-500 uppercase border-b border-gray-100">
-                No recent orders yet
+          {/* Onboarding Steps Progress */}
+          <div className="p-4 bg-slate-50 border border-slate-100 rounded-2xl text-left space-y-3 text-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center font-bold text-[11px]">
+                ✓
               </div>
-              {/* You can map over recent orders here */}
+              <div>
+                <p className="font-bold text-slate-900">Partner Account Registered</p>
+                <p className="text-[11px] text-slate-400">Email and phone successfully verified</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="w-6 h-6 rounded-full bg-amber-500 text-white flex items-center justify-center font-bold text-[11px] animate-pulse">
+                2
+              </div>
+              <div>
+                <p className="font-bold text-amber-900">Document & KYC Verification</p>
+                <p className="text-[11px] text-slate-500">Currently being reviewed by FoodMitra team</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 opacity-60">
+              <div className="w-6 h-6 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center font-bold text-[11px]">
+                3
+              </div>
+              <div>
+                <p className="font-bold text-slate-700">Kitchen Go-Live</p>
+                <p className="text-[11px] text-slate-400">Add dishes and accept incoming live orders</p>
+              </div>
             </div>
           </div>
-        )}
-      </main>
-    </div>
-  );
-}
 
-// ─── StatCard Component ──────────────────────────────────
-function StatCard({ label, value, icon: Icon, color }) {
-  return (
-    <div className="flex items-center gap-4 p-4 bg-white border border-gray-200 shadow-sm rounded-2xl">
-      <div className={`p-3 rounded-xl bg-gray-50 ${color}`}>
-        <Icon className="w-5 h-5" />
-      </div>
-      <div>
-        <p className="text-sm font-bold text-gray-800">{value}</p>
-        <p className="text-xs text-gray-500">{label}</p>
-      </div>
+          {/* Store Details Snapshot */}
+          <div className="grid grid-cols-2 gap-3 text-left p-3.5 bg-slate-50/70 rounded-2xl text-xs">
+            <div>
+              <span className="text-[10px] font-bold text-slate-400 uppercase">Contact Email</span>
+              <p className="font-semibold text-slate-800 truncate">{vendorData?.email || "—"}</p>
+            </div>
+            <div>
+              <span className="text-[10px] font-bold text-slate-400 uppercase">Registered Phone</span>
+              <p className="font-semibold text-slate-800">{vendorData?.phone || "—"}</p>
+            </div>
+          </div>
+
+          {/* Refresh / Check Action */}
+          <div className="pt-2">
+            <button
+              onClick={() => checkStatus(true)}
+              disabled={checking}
+              className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3 text-xs font-bold text-white bg-gradient-to-r from-orange-500 to-amber-500 rounded-xl shadow-lg shadow-orange-500/20 hover:brightness-105 transition disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${checking ? "animate-spin" : ""}`} />
+              {checking ? "Checking Status..." : "Check Approval Status Now"}
+            </button>
+          </div>
+        </div>
+
+        {/* Contact help prompt */}
+        <div className="p-4 bg-white border border-slate-100 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 text-center sm:text-left">
+          <div>
+            <p className="font-bold text-slate-900">Need urgent verification assistance?</p>
+            <p className="text-[11px] text-slate-400">Reach out directly to partner onboarding desk</p>
+          </div>
+          <div className="flex items-center gap-3 font-bold text-orange-600">
+            <a href="mailto:partners@foodmitra.com" className="hover:underline">
+              partners@foodmitra.com
+            </a>
+          </div>
+        </div>
+      </main>
+
+      {/* Footer */}
+      <footer className="max-w-4xl w-full mx-auto text-center py-4 text-xs text-slate-400">
+        © 2026 FoodMitra Partner Network. All rights reserved.
+      </footer>
     </div>
   );
 }

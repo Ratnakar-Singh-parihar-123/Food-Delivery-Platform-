@@ -1,58 +1,40 @@
-import { useState, useEffect } from "react";
 import { MapPin, Bike, Home, Clock } from "lucide-react";
 
 const statuses = [
-  { label: "Order Confirmed", done: true },
-  { label: "Restaurant Preparing", done: true },
-  { label: "Rider Assigned", done: true },
-  { label: "On The Way", done: false },
-  { label: "Delivered", done: false },
+  "Order placed",
+  "Restaurant preparing",
+  "Delivery in progress",
+  "Delivered",
 ];
 
 export default function LiveTracking() {
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setProgress((prev) => (prev < 100 ? prev + 0.5 : 0));
-    }, 100);
-    return () => clearInterval(interval);
-  }, []);
-
   return (
-    <section className="py-20 bg-gray-50">
+    <section id="tracking" className="py-20 bg-gray-50">
       <div className="px-4 mx-auto max-w-7xl sm:px-6 lg:px-8">
         <div className="grid items-center gap-12 lg:grid-cols-2">
           <div>
             <h2 className="text-3xl font-bold text-brand-dark">
-              Live Order Tracking
+              Order updates, at every step.
             </h2>
             <p className="mt-4 text-gray-600">
-              See exactly where your order is, every step of the way.
+              Follow your order journey in the FoodMitra app, from confirmation
+              through delivery.
             </p>
             <div className="mt-8 space-y-4">
               {statuses.map((status, idx) => (
                 <div key={idx} className="flex items-center gap-4">
                   <div
-                    className={`w-6 h-6 rounded-full border-2 ${status.done ? "bg-green-500 border-green-500" : "border-gray-300"}`}
-                  >
-                    {status.done && (
-                      <span className="block w-full h-full text-xs text-center text-white">
-                        ✓
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`${status.done ? "text-gray-800" : "text-gray-400"}`}
-                  >
-                    {status.label}
-                  </span>
+                    className="grid h-7 w-7 place-items-center rounded-full border border-orange-200 bg-orange-50 text-[10px] font-bold text-orange-700"
+                  >{String(idx + 1).padStart(2, "0")}</div>
+                  <span className="text-sm font-medium text-gray-700">{status}</span>
                 </div>
               ))}
             </div>
-            <div className="flex items-center gap-4 p-4 mt-6 bg-white border border-gray-200 shadow-sm rounded-xl">
+            <div className="flex items-center gap-3 p-4 mt-6 bg-white border border-gray-200 shadow-sm rounded-xl">
               <Clock className="w-6 h-6 text-brand-primary" />
-              {/* <span className="font-medium">Rahul is on the way • 12 min</span> */}
+              <span className="text-sm font-medium text-gray-600">
+                Status updates appear as your order progresses.
+              </span>
             </div>
           </div>
           <div className="relative overflow-hidden bg-white border border-gray-200 shadow-xl h-80 rounded-2xl">
@@ -75,8 +57,8 @@ export default function LiveTracking() {
                     strokeDasharray="10 10"
                   />
                   <circle
-                    cx={`${25 + progress * 0.5}%`}
-                    cy={`${25 + progress * 0.5}%`}
+                    cx="50%"
+                    cy="50%"
                     r="6"
                     fill="#e85d3a"
                   />

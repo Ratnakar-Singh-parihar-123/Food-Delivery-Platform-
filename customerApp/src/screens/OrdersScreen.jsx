@@ -1,118 +1,246 @@
-// OrdersScreen.js
-import React, { useMemo, useState, useCallback } from 'react';
+import AppText from '../components/common/AppText';
+import React, { useMemo, useState, useCallback, useRef } from 'react';
 import {
-  Image,
   Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
   View,
   RefreshControl,
   ActivityIndicator,
   Alert,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useFocusEffect } from '@react-navigation/native';
-import LinearGradient from 'react-native-linear-gradient';
+import { format } from 'date-fns';
+
 import OrderDetailsModal from './OrderDetailsModal';
-import {
-  getCustomerOrders,
-  reorder,
-  cancelOrder,
-} from '../../src/api/customerApi';
-import { useAppUI } from '../context/AppUIContext';
-import { useOrderBadge } from '../context/OrderBadgeContext.jsx'; // ✅ import
+import { getCustomerOrders, reorder, cancelOrder } from '../api/customerApi';
+import { useOrderBadge } from '../context/OrderBadgeContext.jsx';
+import { useAppTheme } from '../theme/ThemeContext';
+import EmptyState from '../components/EmptyState';
+import ImageWithFallback from '../components/common/ImageWithFallback';
+import { getFoodItemImageUri, resolveFoodItemImage } from '../utils/foodImageHelper';
+import { getOrderCardSummary } from '../utils/orderSummary';
 
-const COLORS = {
-  primary: '#ff5a1f',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  text: '#374151',
-  muted: '#8b929f',
-  border: '#eee5df',
-  success: '#15803d',
-  danger: '#dc2626',
-  soft: '#fff0e9',
-};
+const ORDER_PAGE_SIZE = 20;
 
-const STATIC_BASE = 'https://food-delivery-platform-ypx6.onrender.com';
-
-const buildImageUrl = imagePath => {
-  if (!imagePath) return null;
-  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-    return imagePath;
+const formatMoney = value => {
+  if (value === null || value === undefined || value === '') {
+    return 'Amount unavailable';
   }
-  const path = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
-  return `${STATIC_BASE}${path}`;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `₹${amount.toFixed(2)}` : 'Amount unavailable';
 };
+
+// Safe date formatter — returns '' if invalid / missing
+const formatOrderDate = raw => {
+  if (!raw) return '';
+  try {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return '';
+    return format(d, 'dd MMM, hh:mm a');
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Resolves a food image from an order item, which may have different structure
+ * than menu items. Tries multiple paths including menuItemId (populated) and
+ * various image field names before falling back to resolveFoodItemImage.
+ */
+const getOrderItemImage = item => {
+  if (!item) return null;
+  // Try getFoodItemImageUri first (checks item.image, item.imageUrl, item.menuItem.image, etc.)
+  const direct = getFoodItemImageUri(item);
+  if (direct) return direct;
+
+  // Order items often have menuItemId as a populated object
+  if (item.menuItemId && typeof item.menuItemId === 'object') {
+    const fromMenuItemId = getFoodItemImageUri(item.menuItemId);
+    if (fromMenuItemId) return fromMenuItemId;
+  }
+
+  // Additional paths specific to order item structures
+  const extraPaths = [
+    item.menuItemId?.image,
+    item.menuItemId?.imageUrl,
+    item.menuItemId?.image_url,
+    item.menuItemId?.itemImage,
+    item.menuItemId?.photo,
+    item.food?.image,
+    item.food?.imageUrl,
+    item.itemImage,
+    item.foodImage,
+  ];
+  for (const path of extraPaths) {
+    if (typeof path === 'string' && path.trim()) {
+      const { buildImageUrl } = require('../utils/foodImageHelper');
+      return buildImageUrl(path.trim());
+    }
+  }
+
+  // Final fallback: use item name to get a category-appropriate image
+  return resolveFoodItemImage({
+    name: item.name || item.menuItemId?.name || '',
+    ...item,
+  });
+};
+
+// ─── Animated Order Card ────────────────────────────────────────────────────
+function AnimatedOrderCard({ children, index }) {
+  const translateY = useRef(new Animated.Value(24)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  React.useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 320,
+        delay: index * 60,
+        useNativeDriver: true,
+      }),
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration: 320,
+        delay: index * 60,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [index, opacity, translateY]);
+
+  return (
+    <Animated.View style={{ opacity, transform: [{ translateY }] }}>
+      {children}
+    </Animated.View>
+  );
+}
 
 export default function OrdersScreen({ navigation }) {
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const [ordersByType, setOrdersByType] = useState({ Current: [], Past: [] });
+  const [totalsByType, setTotalsByType] = useState({ Current: 0, Past: 0 });
+  const [pagesByType, setPagesByType] = useState({ Current: 0, Past: 0 });
+  const [hasMoreByType, setHasMoreByType] = useState({
+    Current: false,
+    Past: false,
+  });
+  const [loadingByType, setLoadingByType] = useState({
+    Current: true,
+    Past: true,
+  });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [errorByType, setErrorByType] = useState({ Current: '', Past: '' });
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [detailsVisible, setDetailsVisible] = useState(false);
-  const [selectedType, setSelectedType] = useState('Current');
+  const [selectedType, setSelectedType] = useState('Current'); // 'Current' | 'Past'
   const [refreshing, setRefreshing] = useState(false);
 
-  // ✅ Get badge updater
   const { fetchActiveOrdersCount } = useOrderBadge();
+  const requestSequence = useRef({ Current: 0, Past: 0 });
+  const loadingMoreType = useRef(null);
 
-  // ─── Fetch orders ──────────────────────────────────────
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (type, page = 1) => {
+    const requestId = ++requestSequence.current[type];
+    if (page === 1) {
+      if (loadingMoreType.current === type) {
+        loadingMoreType.current = null;
+        setLoadingMore(false);
+      }
+      setLoadingByType(previous => ({ ...previous, [type]: true }));
+      setErrorByType(previous => ({ ...previous, [type]: '' }));
+    } else {
+      loadingMoreType.current = type;
+      setLoadingMore(true);
+    }
     try {
-      setError('');
-      const response = await getCustomerOrders();
-      setOrders(response.data.orders || []);
-      // ✅ Update badge count after fetching orders
-      await fetchActiveOrdersCount();
+      const response = await getCustomerOrders({
+        page,
+        limit: ORDER_PAGE_SIZE,
+        type: type.toLowerCase(),
+      });
+      const orderList = response?.data?.orders || [];
+      if (requestId !== requestSequence.current[type]) return;
+      setOrdersByType(previous => {
+        const merged =
+          page === 1
+            ? orderList
+            : [
+                ...previous[type],
+                ...orderList.filter(
+                  order =>
+                    !previous[type].some(existing => existing._id === order._id),
+                ),
+              ];
+        return { ...previous, [type]: merged };
+      });
+      const pagination = response?.data?.pagination;
+      const total = pagination?.total ?? orderList.length;
+      const pages =
+        pagination?.pages ?? Math.ceil(total / ORDER_PAGE_SIZE);
+      setTotalsByType(previous => ({ ...previous, [type]: total }));
+      setPagesByType(previous => ({ ...previous, [type]: page }));
+      setHasMoreByType(previous => ({ ...previous, [type]: page < pages }));
+      if (type === 'Current' && page === 1) {
+        try {
+          await fetchActiveOrdersCount();
+        } catch (badgeError) {
+          console.error('Failed to refresh active order count:', badgeError);
+        }
+      }
     } catch (err) {
       console.error('Failed to fetch orders:', err);
-      setError(err?.response?.data?.message || 'Failed to load orders');
+      if (requestId === requestSequence.current[type]) {
+        setErrorByType(previous => ({
+          ...previous,
+          [type]: err?.response?.data?.message || 'Failed to load your orders.',
+        }));
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestSequence.current[type]) {
+        if (page === 1) {
+          setLoadingByType(previous => ({ ...previous, [type]: false }));
+        } else {
+          setLoadingMore(false);
+          loadingMoreType.current = null;
+        }
+      }
     }
   }, [fetchActiveOrdersCount]);
 
   useFocusEffect(
     useCallback(() => {
-      fetchOrders();
+      fetchOrders('Current');
+      fetchOrders('Past');
     }, [fetchOrders]),
   );
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    fetchOrders();
+    await Promise.all([fetchOrders('Current'), fetchOrders('Past')]);
+    setRefreshing(false);
   };
 
-  // ─── Filters ────────────────────────────────────────────
-  const currentOrders = useMemo(
-    () =>
-      orders.filter(
-        o =>
-          o.status !== 'delivered' &&
-          o.status !== 'cancelled' &&
-          o.status !== 'rejected',
-      ),
-    [orders],
-  );
-
-  const pastOrders = useMemo(
-    () =>
-      orders.filter(
-        o =>
-          o.status === 'delivered' ||
-          o.status === 'cancelled' ||
-          o.status === 'rejected',
-      ),
-    [orders],
-  );
-
+  const currentOrders = ordersByType.Current;
+  const pastOrders = ordersByType.Past;
   const visibleOrders = selectedType === 'Current' ? currentOrders : pastOrders;
+  const loading = loadingByType[selectedType];
+  const error = errorByType[selectedType];
+
+  const loadMore = () => {
+    if (
+      loadingMore ||
+      !hasMoreByType[selectedType] ||
+      loadingMoreType.current
+    ) {
+      return;
+    }
+    fetchOrders(selectedType, pagesByType[selectedType] + 1);
+  };
 
   const openOrderDetails = order => {
     setSelectedOrder(order);
@@ -127,50 +255,101 @@ export default function OrdersScreen({ navigation }) {
     navigation.navigate('TrackOrder', { order });
   };
 
-  // ─── Reorder ────────────────────────────────────────────
   const handleReorder = async orderId => {
     try {
       await reorder(orderId);
-      await fetchOrders();
+      await Promise.all([fetchOrders('Current'), fetchOrders('Past')]);
       closeOrderDetails();
-      Alert.alert('Success', 'Order placed again!');
+      Alert.alert('Order Placed', 'Your reorder has been placed successfully!');
     } catch (err) {
-      Alert.alert('Error', 'Failed to reorder. Please try again.');
+      Alert.alert('Error', 'Unable to reorder. Please try again.');
     }
   };
 
-  // ─── Cancel ─────────────────────────────────────────────
   const handleCancelOrder = async (orderId, reason) => {
     try {
       await cancelOrder(orderId, reason);
-      await fetchOrders();
+      await Promise.all([fetchOrders('Current'), fetchOrders('Past')]);
       closeOrderDetails();
+      Alert.alert('Order Cancelled', 'Your order was cancelled successfully.');
     } catch (err) {
-      Alert.alert('Error', 'Failed to cancel order. Please try again.');
+      Alert.alert('Error', 'Failed to cancel order.');
     }
   };
 
-  // ─── Loading ────────────────────────────────────────────
+  const getStatusBadge = (status, themeColors) => {
+    switch (status) {
+      case 'placed':
+        return {
+          label: 'Order Placed',
+          bg: themeColors.warningLight,
+          text: themeColors.warning,
+          icon: 'time-outline',
+        };
+      case 'confirmed':
+        return {
+          label: 'Confirmed',
+          bg: themeColors.infoLight,
+          text: themeColors.info,
+          icon: 'checkmark-circle-outline',
+        };
+      case 'preparing':
+        return {
+          label: 'Preparing',
+          bg: themeColors.primaryLight,
+          text: themeColors.primary,
+          icon: 'restaurant-outline',
+        };
+      case 'ready_for_pickup':
+        return {
+          label: 'Ready for Pickup',
+          bg: themeColors.successLight,
+          text: themeColors.success,
+          icon: 'cube-outline',
+        };
+      case 'on_the_way':
+      case 'picked_up':
+      case 'rider_assigned':
+        return {
+          label: 'Out for Delivery',
+          bg: themeColors.infoLight,
+          text: themeColors.info,
+          icon: 'bicycle-outline',
+        };
+      case 'delivered':
+        return {
+          label: 'Delivered',
+          bg: themeColors.successLight,
+          text: themeColors.success,
+          icon: 'checkmark-done-circle',
+        };
+      case 'cancelled':
+      case 'rejected':
+        return {
+          label: 'Cancelled',
+          bg: themeColors.dangerLight,
+          text: themeColors.danger,
+          icon: 'close-circle-outline',
+        };
+      default:
+        return {
+          label: status,
+          bg: themeColors.elevatedSurface,
+          text: themeColors.muted,
+          icon: 'ellipse-outline',
+        };
+    }
+  };
+
   if (loading && !refreshing) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.headerLabel}>YOUR FOOD JOURNEY</Text>
-              <Text style={styles.headerTitle}>My orders</Text>
-            </View>
-            <Pressable style={styles.helpButton}>
-              <Ionicons
-                name="headset-outline"
-                size={21}
-                color={COLORS.primary}
-              />
-            </Pressable>
-          </View>
-          <View style={styles.centerLoading}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
-          </View>
+        <View style={styles.header}>
+          <AppText style={styles.headerTitle}>My Orders</AppText>
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <AppText style={styles.loadingText}>Fetching your orders...</AppText>
         </View>
       </SafeAreaView>
     );
@@ -178,654 +357,671 @@ export default function OrdersScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
 
-      <View style={styles.container}>
-        {/* ─── Header ─── */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.headerLabel}>YOUR FOOD JOURNEY</Text>
-            <Text style={styles.headerTitle}>My orders</Text>
-          </View>
-          <Pressable style={styles.helpButton}>
-            <Ionicons name="headset-outline" size={21} color={COLORS.primary} />
-          </Pressable>
+      {/* ─── HEADER ────────────────────────────────────────── */}
+      <View style={styles.header}>
+        <View>
+          <AppText style={styles.headerLabel}>ORDER HISTORY & LIVE STATUS</AppText>
+          <AppText style={styles.headerTitle}>My Orders</AppText>
         </View>
+      </View>
 
-        {/* ─── Summary Card ─── */}
-        <View style={styles.summaryCard}>
-          <View>
-            <Text style={styles.summaryLabel}>THIS MONTH</Text>
-            <Text style={styles.summaryValue}>{orders.length} orders</Text>
-          </View>
-          <View style={styles.summaryDivider} />
-          <View>
-            <Text style={styles.summaryLabel}>YOU SAVED</Text>
-            <Text style={styles.summaryValue}>₹0</Text>
-          </View>
-          <View style={styles.summaryIcon}>
-            <Ionicons name="sparkles" size={20} color={COLORS.primary} />
-          </View>
-        </View>
-
-        {/* ─── Tabs ─── */}
-        <View style={styles.tabSwitcher}>
-          {['Current', 'Past orders'].map(type => {
-            const active = selectedType === type;
-            const count =
-              type === 'Current' ? currentOrders.length : pastOrders.length;
-            return (
-              <Pressable
-                key={type}
-                onPress={() => setSelectedType(type)}
-                style={[
-                  styles.switchButton,
-                  active && styles.switchButtonActive,
-                ]}
-              >
-                <Text
-                  style={[styles.switchText, active && styles.switchTextActive]}
-                >
-                  {type}
-                </Text>
-                {count > 0 && (
-                  <View
-                    style={[
-                      styles.switchBadge,
-                      active && styles.switchBadgeActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.switchBadgeText,
-                        active && styles.switchBadgeTextActive,
-                      ]}
-                    >
-                      {count}
-                    </Text>
-                  </View>
-                )}
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {/* ─── Orders List ─── */}
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-          }
+      {/* ─── TABS: CURRENT VS PAST — pill selector ──────────── */}
+      <View style={styles.tabsRow}>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: selectedType === 'Current' }}
+          onPress={() => setSelectedType('Current')}
+          style={[
+            styles.tabBtn,
+            selectedType === 'Current' && styles.tabBtnActive,
+          ]}
         >
-          {visibleOrders.length > 0 ? (
-            visibleOrders.map(order => (
-              <OrderCard
-                key={order._id}
-                order={order}
-                onViewDetails={() => openOrderDetails(order)}
-                onTrack={() => openTrackOrder(order)}
-                onReorder={() => handleReorder(order._id)}
-              />
-            ))
-          ) : (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIllustration}>
-                <Ionicons
-                  name="bag-handle-outline"
-                  size={54}
-                  color={COLORS.primary}
-                />
-              </View>
-              <Text style={styles.emptyTitle}>
-                No {selectedType.toLowerCase()} orders
-              </Text>
-              <Text style={styles.emptyText}>
-                {selectedType === 'Current'
-                  ? "You don't have any active orders right now."
-                  : 'Your past orders will appear here.'}
-              </Text>
-              <Pressable
-                onPress={() => navigation.navigate('Home')}
-                style={styles.exploreButton}
-              >
-                <Text style={styles.exploreButtonText}>
-                  Explore restaurants
-                </Text>
-                <Ionicons name="arrow-forward" size={16} color={COLORS.white} />
-              </Pressable>
+          <AppText
+            style={[
+              styles.tabBtnText,
+              selectedType === 'Current' && styles.tabBtnTextActive,
+            ]}
+          >
+            Active Orders
+          </AppText>
+          {totalsByType.Current > 0 && (
+            <View style={[
+              styles.tabBadge,
+              selectedType === 'Current' ? styles.tabBadgeActive : styles.tabBadgeInactive,
+            ]}>
+              <AppText style={[
+                styles.tabBadgeText,
+                selectedType === 'Current' && styles.tabBadgeTextActive,
+              ]}>
+                {totalsByType.Current}
+              </AppText>
             </View>
           )}
-        </ScrollView>
+        </Pressable>
 
-        {/* ─── Details Modal ─── */}
-        <OrderDetailsModal
-          visible={detailsVisible}
-          order={selectedOrder}
-          onClose={closeOrderDetails}
-          onTrack={() => {
-            closeOrderDetails();
-            if (selectedOrder) openTrackOrder(selectedOrder);
-          }}
-          onReorder={() => {
-            if (selectedOrder) handleReorder(selectedOrder._id);
-          }}
-          onCancel={handleCancelOrder}
-        />
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: selectedType === 'Past' }}
+          onPress={() => setSelectedType('Past')}
+          style={[
+            styles.tabBtn,
+            selectedType === 'Past' && styles.tabBtnActive,
+          ]}
+        >
+          <AppText
+            style={[
+              styles.tabBtnText,
+              selectedType === 'Past' && styles.tabBtnTextActive,
+            ]}
+          >
+            Past Orders
+          </AppText>
+          {totalsByType.Past > 0 && (
+            <View style={[
+              styles.tabBadge,
+              selectedType === 'Past' ? styles.tabBadgeActive : styles.tabBadgeInactive,
+            ]}>
+              <AppText style={[
+                styles.tabBadgeText,
+                selectedType === 'Past' && styles.tabBadgeTextActive,
+              ]}>
+                {totalsByType.Past}
+              </AppText>
+            </View>
+          )}
+        </Pressable>
       </View>
+
+      {/* ─── ORDERS LIST ───────────────────────────────────── */}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        }
+      >
+        {error ? (
+          <View style={styles.errorBox}>
+            <AppText style={styles.errorMsg}>{error}</AppText>
+            <Pressable onPress={onRefresh} style={styles.retryBtn}>
+              <AppText style={styles.retryText}>Retry</AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {visibleOrders.length > 0 ? (
+          visibleOrders.map((order, cardIndex) => {
+            const isActive =
+              order.status !== 'delivered' &&
+              order.status !== 'cancelled' &&
+              order.status !== 'rejected';
+            const badge = getStatusBadge(order.status, colors);
+            const orderSummary = getOrderCardSummary(order);
+            const primaryFood = orderSummary.items[0];
+
+            // ── FIX: use getOrderItemImage which probes menuItemId paths ──
+            const primaryFoodImage = getOrderItemImage(primaryFood);
+
+            const orderDate = formatOrderDate(
+              order.createdAt || order.placedAt || order.orderDate,
+            );
+
+            // Up to 3 thumbnails + "+N more" badge
+            const thumbItems = orderSummary.items.slice(0, 3);
+            const extraThumbCount = Math.max(orderSummary.items.length - 3, 0);
+
+            return (
+              <AnimatedOrderCard key={order._id} index={cardIndex}>
+                <View style={styles.orderCard}>
+                  {/* ── CARD HEADER: image + name + status pill ── */}
+                  <View style={styles.cardHeader}>
+                    <ImageWithFallback
+                      uri={primaryFoodImage}
+                      style={styles.vendorThumb}
+                      placeholderStyle={styles.imagePlaceholder}
+                      icon="restaurant-outline"
+                      iconColor={colors.primary}
+                      iconSize={19}
+                    />
+                    <View style={styles.cardHeaderInfo}>
+                      <AppText numberOfLines={1} style={styles.vendorName}>
+                        {orderSummary.primaryDishName}
+                        {orderSummary.extraItemsCount > 0
+                          ? ` +${orderSummary.extraItemsCount} more`
+                          : ''}
+                      </AppText>
+                      <AppText style={styles.orderDate}>
+                        {orderSummary.vendorName}
+                        {orderDate ? ` · ${orderDate}` : ''}
+                      </AppText>
+                    </View>
+                    <View
+                      style={[styles.statusPill, { backgroundColor: badge.bg }]}
+                    >
+                      <Ionicons
+                        name={badge.icon}
+                        size={12}
+                        color={badge.text}
+                        style={{ marginRight: 3 }}
+                      />
+                      <AppText style={[styles.statusText, { color: badge.text }]}>
+                        {badge.label}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  {/* ── FOOD THUMBNAILS ROW (up to 3 + badge) ── */}
+                  {orderSummary.items.length > 1 && (
+                    <View style={styles.foodThumbRow}>
+                      {thumbItems.map((dish, dIdx) => (
+                        <View key={dIdx} style={styles.foodThumbItem}>
+                          <ImageWithFallback
+                            uri={getOrderItemImage(dish)}
+                            style={styles.foodThumbMini}
+                            placeholderStyle={styles.imagePlaceholderMini}
+                            icon="restaurant-outline"
+                            iconColor={colors.primary}
+                            iconSize={15}
+                          />
+                          <View style={styles.foodThumbQtyBadge}>
+                            <AppText style={styles.foodThumbQtyText}>
+                              {dish.quantity || 1}x
+                            </AppText>
+                          </View>
+                        </View>
+                      ))}
+                      {extraThumbCount > 0 && (
+                        <View style={styles.foodThumbMore}>
+                          <AppText style={styles.foodThumbMoreText}>
+                            +{extraThumbCount}
+                          </AppText>
+                          <AppText style={styles.foodThumbMoreSub}>more</AppText>
+                        </View>
+                      )}
+                    </View>
+                  )}
+
+                  {/* ── ITEMS SUMMARY ── */}
+                  <View style={styles.itemsSummaryWrap}>
+                    <AppText numberOfLines={2} style={styles.itemsSummaryText}>
+                      {orderSummary.itemsSummary}
+                    </AppText>
+                  </View>
+
+                  <View style={styles.cardDivider} />
+
+                  {/* ── CARD FOOTER: price + action buttons ── */}
+                  <View style={styles.cardFooter}>
+                    <View>
+                      <AppText style={styles.totalPriceLabel}>TOTAL</AppText>
+                      <AppText style={styles.totalPriceText}>
+                        {formatMoney(orderSummary.totalAmount)}
+                      </AppText>
+                    </View>
+
+                    <View style={styles.cardActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => openOrderDetails(order)}
+                        style={styles.detailsBtn}
+                      >
+                        <AppText style={styles.detailsBtnText}>Details</AppText>
+                      </Pressable>
+
+                      {isActive ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => openTrackOrder(order)}
+                          style={styles.trackBtn}
+                        >
+                          <Ionicons
+                            name="location"
+                            size={14}
+                            color="#FFFFFF"
+                            style={{ marginRight: 4 }}
+                          />
+                          <AppText style={styles.trackBtnText}>Track Order</AppText>
+                        </Pressable>
+                      ) : (
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => handleReorder(order._id)}
+                          style={styles.reorderBtn}
+                        >
+                          <Ionicons
+                            name="refresh-outline"
+                            size={14}
+                            color={colors.primary}
+                            style={{ marginRight: 4 }}
+                          />
+                          <AppText style={styles.reorderBtnText}>Reorder</AppText>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </AnimatedOrderCard>
+            );
+          })
+        ) : (
+          <EmptyState
+            icon="bag-handle-outline"
+            title={`No ${selectedType.toLowerCase()} orders`}
+            subtitle={
+              selectedType === 'Current'
+                ? "You don't have any orders currently being prepared."
+                : 'Your delivered and past orders will be listed here.'
+            }
+            buttonText="Explore Kitchens"
+            onButtonPress={() => navigation.navigate('Home')}
+          />
+        )}
+
+        {hasMoreByType[selectedType] ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={loadMore}
+            disabled={loadingMore}
+            style={styles.loadMoreButton}
+          >
+            {loadingMore && loadingMoreType.current === selectedType ? (
+              <ActivityIndicator size="small" color={colors.primary} />
+            ) : null}
+            <AppText style={styles.loadMoreText}>
+              {loadingMore && loadingMoreType.current === selectedType
+                ? 'Loading more orders...'
+                : 'Load more orders'}
+            </AppText>
+          </Pressable>
+        ) : null}
+
+        <View style={{ height: 110 }} />
+      </ScrollView>
+
+      {/* ─── DETAILS MODAL ─────────────────────────────────── */}
+      <OrderDetailsModal
+        visible={detailsVisible}
+        order={selectedOrder}
+        onClose={closeOrderDetails}
+        onTrack={() => {
+          closeOrderDetails();
+          if (selectedOrder) openTrackOrder(selectedOrder);
+        }}
+        onReorder={() => {
+          if (selectedOrder) handleReorder(selectedOrder._id);
+        }}
+        onCancel={handleCancelOrder}
+      />
     </SafeAreaView>
   );
 }
 
-// ─── Order Card ────────────────────────────────────────────
-function OrderCard({ order, onViewDetails, onTrack, onReorder }) {
-  const isActive =
-    order.status !== 'delivered' &&
-    order.status !== 'cancelled' &&
-    order.status !== 'rejected';
-  const isDelivered = order.status === 'delivered';
-  const statusDisplay = order.status?.replace(/_/g, ' ') || order.status;
-  const statusColor = isActive
-    ? '#f59e0b'
-    : isDelivered
-    ? '#15803d'
-    : '#dc2626';
+const createStyles = (colors, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    header: {
+      paddingHorizontal: 20,
+      paddingTop: 16,
+      paddingBottom: 14,
+    },
+    headerLabel: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+      color: colors.primary,
+    },
+    headerTitle: {
+      fontSize: 25,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.4,
+      marginTop: 2,
+    },
 
-  const firstItem = order.items?.[0];
-  const itemImageUrl = firstItem?.image ? buildImageUrl(firstItem.image) : null;
-  const hasImage = itemImageUrl !== null;
+    // ─── TABS — pill selector ───────────────────────────────
+    tabsRow: {
+      flexDirection: 'row',
+      marginHorizontal: 18,
+      backgroundColor: colors.elevatedSurface,
+      borderRadius: 18,
+      padding: 4,
+      marginBottom: 14,
+      borderWidth: 0,
+    },
+    tabBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 10,
+      paddingHorizontal: 8,
+      borderRadius: 14,
+      gap: 6,
+    },
+    tabBtnActive: {
+      backgroundColor: colors.surface,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.08,
+      shadowRadius: 4,
+      elevation: 2,
+    },
+    tabBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.muted,
+    },
+    tabBtnTextActive: {
+      color: colors.title,
+    },
+    tabBadge: {
+      minWidth: 20,
+      height: 20,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 5,
+    },
+    tabBadgeActive: {
+      backgroundColor: colors.primary,
+    },
+    tabBadgeInactive: {
+      backgroundColor: colors.borderLight,
+    },
+    tabBadgeText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.muted,
+    },
+    tabBadgeTextActive: {
+      color: '#FFFFFF',
+    },
 
-  const itemsString =
-    order.items?.map(i => `${i.name} × ${i.quantity}`).join(', ') || '';
+    // ─── LIST ──────────────────────────────────────────────────
+    scrollContent: {
+      paddingHorizontal: 18,
+      paddingTop: 6,
+      paddingBottom: 28,
+    },
+    orderCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 22,
+      padding: 18,
+      marginBottom: 16,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.2 : 0.05,
+      shadowRadius: 12,
+      elevation: 2,
+    },
+    cardHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    vendorThumb: {
+      width: 58,
+      height: 58,
+      borderRadius: 18,
+      backgroundColor: colors.elevatedSurface,
+    },
+    imagePlaceholder: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+      borderRadius: 16,
+    },
+    imagePlaceholderMini: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+      borderRadius: 14,
+    },
+    vendorThumbFallback: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+    },
+    cardHeaderInfo: {
+      flex: 1,
+      marginLeft: 12,
+      marginRight: 8,
+    },
+    vendorName: {
+      fontSize: 16,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.2,
+    },
+    orderDate: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 3,
+    },
+    statusPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 9,
+      paddingVertical: 5,
+      borderRadius: 10,
+    },
+    statusText: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.2,
+    },
 
-  const date = new Date(order.createdAt);
-  const dateStr = date.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
+    // ─── FOOD THUMBNAILS ───────────────────────────────────────
+    foodThumbRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 14,
+      gap: 10,
+    },
+    foodThumbItem: {
+      position: 'relative',
+    },
+    foodThumbMini: {
+      width: 58,
+      height: 58,
+      borderRadius: 16,
+      backgroundColor: colors.elevatedSurface,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.2 : 0.07,
+      shadowRadius: 4,
+      elevation: 2,
+    },
+    foodThumbQtyBadge: {
+      position: 'absolute',
+      bottom: -4,
+      right: -4,
+      backgroundColor: colors.primary,
+      borderRadius: 7,
+      paddingHorizontal: 5,
+      paddingVertical: 2,
+      borderWidth: 1.5,
+      borderColor: colors.surface,
+    },
+    foodThumbQtyText: {
+      color: '#FFFFFF',
+      fontSize: 9,
+      fontWeight: '900',
+    },
+    foodThumbMore: {
+      width: 52,
+      height: 52,
+      borderRadius: 14,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    foodThumbMoreText: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '900',
+      lineHeight: 15,
+    },
+    foodThumbMoreSub: {
+      color: colors.primary,
+      fontSize: 9,
+      fontWeight: '600',
+      opacity: 0.7,
+    },
+
+    // ─── ITEMS SUMMARY ─────────────────────────────────────────
+    itemsSummaryWrap: {
+      marginTop: 12,
+    },
+    itemsSummaryText: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.text,
+      lineHeight: 19,
+    },
+    cardDivider: {
+      height: 1,
+      backgroundColor: colors.borderLight,
+      marginVertical: 12,
+    },
+
+    // ─── CARD FOOTER ───────────────────────────────────────────
+    cardFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    totalPriceLabel: {
+      fontSize: 9,
+      fontWeight: '800',
+      color: colors.muted,
+      letterSpacing: 0.6,
+    },
+    totalPriceText: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.title,
+      marginTop: 1,
+    },
+    cardActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    detailsBtn: {
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: colors.elevatedSurface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    detailsBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    trackBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: colors.primary,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      elevation: 4,
+    },
+    trackBtnText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: '#FFFFFF',
+    },
+    reorderBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      borderWidth: 1.5,
+      borderColor: colors.primaryBorder || colors.primary,
+    },
+    reorderBtnText: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+
+    // ─── ERROR & LOADING ───────────────────────────────────────
+    errorBox: {
+      padding: 16,
+      borderRadius: 14,
+      backgroundColor: colors.dangerLight,
+      alignItems: 'center',
+      marginBottom: 16,
+    },
+    errorMsg: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.danger,
+      textAlign: 'center',
+    },
+    retryBtn: {
+      marginTop: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 6,
+      borderRadius: 8,
+      backgroundColor: colors.danger,
+    },
+    retryText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    loadMoreButton: {
+      minHeight: 44,
+      marginTop: 16,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    loadMoreText: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    loadingContainer: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    loadingText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 12,
+    },
   });
-  const timeStr = date.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
-  return (
-    <View style={styles.orderCard}>
-      <View style={styles.imageWrapper}>
-        {hasImage ? (
-          <Image source={{ uri: itemImageUrl }} style={styles.coverImage} />
-        ) : (
-          <View style={styles.placeholderImage}>
-            <Text style={styles.placeholderText}>
-              {firstItem?.name?.charAt(0) || 'F'}
-            </Text>
-          </View>
-        )}
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.55)']}
-          style={styles.gradientOverlay}
-        />
-        <View
-          style={[styles.statusBadge, { backgroundColor: `${statusColor}E8` }]}
-        >
-          <View style={[styles.statusDot, { backgroundColor: COLORS.white }]} />
-          <Text style={styles.statusText}>{statusDisplay}</Text>
-        </View>
-        <View style={styles.orderIdBadge}>
-          <Text style={styles.orderIdText}>
-            #{order.orderNumber || order._id.slice(-6)}
-          </Text>
-        </View>
-        <View style={styles.vendorNameOverlay}>
-          <Text style={styles.vendorNameText}>
-            {order.vendor?.businessName || 'Restaurant'}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.orderBody}>
-        <View style={styles.orderHeader}>
-          <View style={styles.restaurantContent}>
-            <Text style={styles.orderItems} numberOfLines={1}>
-              {itemsString || `${order.items?.length || 0} items`}
-            </Text>
-          </View>
-          <Text style={styles.orderAmount}>
-            ₹{order.pricing?.grandTotal || 0}
-          </Text>
-        </View>
-
-        <View style={styles.orderMetaRow}>
-          <View style={styles.orderMetaItem}>
-            <Ionicons name="calendar-outline" size={14} color={COLORS.muted} />
-            <Text style={styles.orderMetaText}>
-              {dateStr}, {timeStr}
-            </Text>
-          </View>
-          {isActive && order.estimatedDeliveryAt && (
-            <View style={styles.etaBadge}>
-              <Ionicons name="time-outline" size={13} color={COLORS.primary} />
-              <Text style={styles.etaText}>
-                {new Date(order.estimatedDeliveryAt).toLocaleTimeString(
-                  'en-IN',
-                  { hour: '2-digit', minute: '2-digit' },
-                )}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {isActive && (
-          <View style={styles.progressContainer}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressBar, { width: '50%' }]} />
-            </View>
-            <Text style={styles.progressLabel}>{statusDisplay}</Text>
-          </View>
-        )}
-
-        <View style={styles.actionRow}>
-          <Pressable onPress={onViewDetails} style={styles.secondaryButton}>
-            <Ionicons name="receipt-outline" size={16} color={COLORS.primary} />
-            <Text style={styles.secondaryButtonText}>Details</Text>
-          </Pressable>
-
-          {isActive ? (
-            <Pressable onPress={onTrack} style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>Track</Text>
-              <Ionicons name="navigate" size={15} color={COLORS.white} />
-            </Pressable>
-          ) : isDelivered ? (
-            <Pressable onPress={onReorder} style={styles.primaryButton}>
-              <Text style={styles.primaryButtonText}>Reorder</Text>
-              <Ionicons name="refresh" size={15} color={COLORS.white} />
-            </Pressable>
-          ) : null}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-// ─── Styles ──────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  container: { flex: 1 },
-  centerLoading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-
-  header: {
-    paddingHorizontal: 18,
-    paddingTop: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerLabel: {
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1,
-  },
-  headerTitle: {
-    marginTop: 4,
-    color: COLORS.title,
-    fontSize: 28,
-    fontWeight: '900',
-  },
-  helpButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
-  },
-
-  summaryCard: {
-    marginTop: 20,
-    marginHorizontal: 18,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 22,
-    backgroundColor: '#171717',
-  },
-  summaryLabel: {
-    color: 'rgba(255,255,255,0.55)',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 0.8,
-  },
-  summaryValue: {
-    marginTop: 5,
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: '900',
-  },
-  summaryDivider: {
-    width: 1,
-    height: 36,
-    marginHorizontal: 20,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-  },
-  summaryIcon: {
-    width: 42,
-    height: 42,
-    marginLeft: 'auto',
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff0e9',
-  },
-
-  tabSwitcher: {
-    height: 51,
-    marginTop: 18,
-    marginHorizontal: 18,
-    padding: 5,
-    flexDirection: 'row',
-    borderRadius: 17,
-    backgroundColor: '#f4ebe6',
-  },
-  switchButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 13,
-  },
-  switchButtonActive: {
-    backgroundColor: COLORS.white,
-    shadowColor: '#7c2d12',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.08,
-    shadowRadius: 9,
-    elevation: 3,
-  },
-  switchText: {
-    color: COLORS.muted,
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  switchTextActive: {
-    color: COLORS.primary,
-  },
-  switchBadge: {
-    minWidth: 18,
-    height: 18,
-    marginLeft: 6,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9,
-    backgroundColor: '#ddd4cf',
-  },
-  switchBadgeActive: {
-    backgroundColor: '#fff0e9',
-  },
-  switchBadgeText: {
-    color: COLORS.muted,
-    fontSize: 8,
-    fontWeight: '900',
-  },
-  switchBadgeTextActive: {
-    color: COLORS.primary,
-  },
-
-  scrollContent: {
-    padding: 18,
-    paddingBottom: 125,
-    gap: 18,
-  },
-
-  orderCard: {
-    overflow: 'hidden',
-    borderRadius: 25,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
-    shadowColor: '#7c2d12',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.1,
-    shadowRadius: 18,
-    elevation: 6,
-  },
-
-  imageWrapper: {
-    height: 160,
-    position: 'relative',
-  },
-  coverImage: {
-    width: '100%',
-    height: '100%',
-  },
-  placeholderImage: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#f0e6e0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeholderText: {
-    fontSize: 48,
-    fontWeight: '900',
-    color: '#d4c4b8',
-  },
-  gradientOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '60%',
-  },
-  vendorNameOverlay: {
-    position: 'absolute',
-    bottom: 14,
-    left: 14,
-    right: 14,
-  },
-  vendorNameText: {
-    color: COLORS.white,
-    fontSize: 18,
-    fontWeight: '900',
-    textShadowColor: 'rgba(0,0,0,0.4)',
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 4,
-  },
-
-  statusBadge: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    marginRight: 5,
-    borderRadius: 3,
-  },
-  statusText: {
-    color: COLORS.white,
-    fontSize: 8.5,
-    fontWeight: '900',
-  },
-
-  orderIdBadge: {
-    position: 'absolute',
-    right: 12,
-    top: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 9,
-    backgroundColor: 'rgba(255,255,255,0.94)',
-  },
-  orderIdText: {
-    color: COLORS.title,
-    fontSize: 8.5,
-    fontWeight: '900',
-  },
-
-  orderBody: {
-    padding: 15,
-  },
-
-  orderHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  restaurantContent: {
-    flex: 1,
-    marginRight: 10,
-  },
-  orderItems: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  orderAmount: {
-    color: COLORS.primary,
-    fontSize: 17,
-    fontWeight: '900',
-  },
-
-  orderMetaRow: {
-    marginTop: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  orderMetaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  orderMetaText: {
-    marginLeft: 5,
-    color: COLORS.muted,
-    fontSize: 9,
-    fontWeight: '600',
-  },
-  etaBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-    backgroundColor: '#fff0e9',
-  },
-  etaText: {
-    marginLeft: 4,
-    color: COLORS.primary,
-    fontSize: 8.5,
-    fontWeight: '900',
-  },
-
-  progressContainer: {
-    marginTop: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  progressTrack: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#e5e7eb',
-  },
-  progressBar: {
-    height: '100%',
-    borderRadius: 2,
-    backgroundColor: COLORS.primary,
-  },
-  progressLabel: {
-    color: COLORS.muted,
-    fontSize: 9,
-    fontWeight: '700',
-  },
-
-  actionRow: {
-    marginTop: 14,
-    flexDirection: 'row',
-    gap: 9,
-  },
-  secondaryButton: {
-    flex: 1,
-    height: 43,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#ffd3bf',
-    backgroundColor: '#fff7f3',
-  },
-  secondaryButtonText: {
-    marginLeft: 5,
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: '900',
-  },
-  primaryButton: {
-    flex: 1,
-    height: 43,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 13,
-    backgroundColor: COLORS.primary,
-  },
-  primaryButtonText: {
-    marginRight: 5,
-    color: COLORS.white,
-    fontSize: 9,
-    fontWeight: '900',
-  },
-
-  emptyState: {
-    paddingTop: 85,
-    alignItems: 'center',
-  },
-  emptyIllustration: {
-    width: 120,
-    height: 120,
-    borderRadius: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff0e9',
-  },
-  emptyTitle: {
-    marginTop: 21,
-    color: COLORS.title,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-  emptyText: {
-    maxWidth: 260,
-    marginTop: 7,
-    color: COLORS.muted,
-    fontSize: 11,
-    lineHeight: 17,
-    textAlign: 'center',
-  },
-  exploreButton: {
-    marginTop: 20,
-    paddingHorizontal: 17,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 14,
-    backgroundColor: COLORS.primary,
-  },
-  exploreButtonText: {
-    marginRight: 7,
-    color: COLORS.white,
-    fontSize: 10.5,
-    fontWeight: '900',
-  },
-});

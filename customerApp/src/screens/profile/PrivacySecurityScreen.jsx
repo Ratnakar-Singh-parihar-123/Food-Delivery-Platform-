@@ -1,21 +1,65 @@
-import React from 'react';
-
-import { ScrollView, StatusBar, StyleSheet, View } from 'react-native';
-
+import React, { useMemo } from 'react';
+import { ScrollView, StatusBar, StyleSheet, View, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import ScreenHeader from '../../components/ScreenHeader';
 import SettingRow from '../../components/SettingRow';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
 
 export default function PrivacySecurityScreen({ navigation }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+
+  const handleChangePhone = () => {
+    Alert.alert(
+      'Update Phone Number',
+      'To change your registered mobile number, you will need to re-verify via OTP.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Proceed',
+          onPress: () => navigation.navigate('PersonalInformation'),
+        },
+      ],
+    );
+  };
+
+  const handleDownloadData = () => {
+    Alert.alert(
+      'Data Export Unavailable',
+      'Account data export is not configured on this app yet.',
+      [{ text: 'OK' }],
+    );
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Account Deletion Unavailable',
+      'Account deletion is not configured yet. Contact support before removing your account.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'View Help',
+          style: 'destructive',
+          onPress: () => navigation.navigate('HelpSupport'),
+        },
+      ],
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fffaf7" />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
-        title="Privacy & security"
-        subtitle="Account aur personal data controls"
+        title="Privacy & Security"
+        subtitle="Account safety and data controls"
       />
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -23,29 +67,22 @@ export default function PrivacySecurityScreen({ navigation }) {
           <SettingRow
             icon="key-outline"
             label="Change login number"
-            subtitle="Account ke registered mobile number ko update karein"
-            onPress={() => {}}
-          />
-          <View style={styles.divider} />
-          <SettingRow
-            icon="lock-closed-outline"
-            label="App lock"
-            subtitle="Biometric ya device lock enable karein"
-            onPress={() => {}}
+            subtitle="Update your registered phone number"
+            onPress={handleChangePhone}
           />
           <View style={styles.divider} />
           <SettingRow
             icon="document-text-outline"
             label="Download my data"
-            subtitle="FoodMitra account data ki copy request karein"
-            onPress={() => {}}
+            subtitle="Request a copy of your personal data & order history"
+            onPress={handleDownloadData}
           />
           <View style={styles.divider} />
           <SettingRow
             icon="trash-outline"
             label="Delete account"
-            subtitle="Account permanently delete karein"
-            onPress={() => {}}
+            subtitle="Permanently erase your account and history"
+            onPress={handleDeleteAccount}
             danger
           />
         </View>
@@ -54,18 +91,17 @@ export default function PrivacySecurityScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#fffaf7' },
-  content: { padding: 18 },
+const createStyles = COLORS => StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: COLORS.background },
+  content: { padding: 20, paddingBottom: 40 },
   card: {
     overflow: 'hidden',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#eee5df',
+    borderRadius: 24,
+    backgroundColor: COLORS.surface,
   },
   divider: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
     marginLeft: 68,
-    backgroundColor: '#f2eeeb',
+    backgroundColor: COLORS.borderLight,
   },
 });

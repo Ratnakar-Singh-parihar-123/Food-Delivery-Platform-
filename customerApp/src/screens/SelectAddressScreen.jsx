@@ -1,46 +1,37 @@
-// screens/SelectAddressScreen.jsx
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-  ActivityIndicator,
-  Image,
-} from 'react-native';
+import AppText from '../components/common/AppText';
+import React, { useMemo, useState, useEffect } from 'react';
+import { View, StyleSheet, TouchableOpacity, ScrollView, Alert, ActivityIndicator, Pressable } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
+
+import ScreenHeader from '../components/ScreenHeader';
 import { useAppUI } from '../context/AppUIContext';
 import { getAddresses } from '../api/customerApi';
+import { useAppTheme } from '../theme/ThemeContext';
 
-const COLORS = {
-  primary: '#FF5A1F',
-  background: '#F8F9FC',
-  white: '#FFFFFF',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  border: '#EAEAEF',
-  success: '#22C55E',
-  shadow: 'rgba(0,0,0,0.06)',
-};
-
-const STATIC_BASE = 'https://food-delivery-platform-ypx6.onrender.com';
-
-const buildImageUrl = path => {
-  if (!path) return null;
-  if (path.startsWith('http')) return path;
-  const clean = path.startsWith('/') ? path : `/${path}`;
-  return `${STATIC_BASE}${clean}`;
+const normalizeCoordinate = (axis, values) => {
+  const [minimum, maximum] = axis === 'latitude' ? [-90, 90] : [-180, 180];
+  for (const value of values) {
+    if (value === null || value === undefined || value === '') continue;
+    const coordinate = Number(value);
+    if (
+      Number.isFinite(coordinate) &&
+      coordinate >= minimum &&
+      coordinate <= maximum
+    ) {
+      return coordinate;
+    }
+  }
+  return null;
 };
 
 export default function SelectAddressScreen() {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const navigation = useNavigation();
   const route = useRoute();
-  const { item, directOrder } = route.params || {};
+  const { item, directOrder, vendorType, selectMode } = route.params || {};
   const { cartItems, cartTotal } = useAppUI();
 
   const [addresses, setAddresses] = useState([]);
@@ -85,10 +76,16 @@ export default function SelectAddressScreen() {
         state: addr.state || '',
         pincode: addr.pincode || addr.postalCode || '',
         phone: addr.phone || addr.phoneNumber || '',
-        latitude:
-          addr.latitude || addr.lat || addr.location?.coordinates?.[1] || 0,
-        longitude:
-          addr.longitude || addr.lng || addr.location?.coordinates?.[0] || 0,
+        latitude: normalizeCoordinate('latitude', [
+          addr.latitude,
+          addr.lat,
+          addr.location?.coordinates?.[1],
+        ]),
+        longitude: normalizeCoordinate('longitude', [
+          addr.longitude,
+          addr.lng,
+          addr.location?.coordinates?.[0],
+        ]),
         isDefault: addr.isDefault || false,
         label: addr.label || 'Home',
       }));
@@ -98,9 +95,9 @@ export default function SelectAddressScreen() {
         const defaultAddr = normalized.find(a => a.isDefault) || normalized[0];
         setSelectedAddress(defaultAddr);
       }
-    } catch (error) {
-      console.error('Fetch addresses error:', error);
-      setError('Could not load addresses. Please try again.');
+    } catch (err) {
+      console.error('Fetch addresses error:', err);
+      setError('Could not load saved addresses.');
     } finally {
       setLoading(false);
     }
@@ -108,15 +105,25 @@ export default function SelectAddressScreen() {
 
   const handleSelectAddress = address => {
     setSelectedAddress(address);
+    if (selectMode) {
+      const returnTarget = route.params?.returnTo || 'Cart';
+      navigation.navigate(returnTarget, { selectedAddress: address });
+    }
   };
 
   const handleAddNewAddress = () => {
     navigation.navigate('Addresses', { selectMode: false });
   };
 
-  const handleProceedToSummary = () => {
+  const handleProceed = () => {
     if (!selectedAddress) {
-      Alert.alert('Error', 'Please select a delivery address');
+      Alert.alert('Address Required', 'Please select a delivery address');
+      return;
+    }
+
+    if (selectMode) {
+      const returnTarget = route.params?.returnTo || 'Cart';
+      navigation.navigate(returnTarget, { selectedAddress });
       return;
     }
 
@@ -125,66 +132,27 @@ export default function SelectAddressScreen() {
       deliveryAddress: selectedAddress,
       directOrder,
       vendorId: directOrder ? item?.vendorId : cartItems[0]?.vendorId,
+      vendorType:
+        (directOrder ? item?.vendorType : cartItems[0]?.vendorType) ||
+        vendorType ||
+        'vendor',
     });
   };
 
-  const handleItemPress = item => {
-    navigation.navigate('ItemDetail', {
-      item,
-      vendorId: item.vendorId || cartItems[0]?.vendorId,
-    });
+  const getAddressIcon = label => {
+    const l = (label || '').toLowerCase();
+    if (l === 'work' || l === 'office') return 'briefcase-outline';
+    if (l === 'home') return 'home-outline';
+    return 'location-outline';
   };
-
-  const renderItemSummary = () => (
-    <View style={styles.summaryCard}>
-      <Text style={styles.summaryTitle}>
-        {directOrder ? 'Item' : 'Cart Items'}
-      </Text>
-      {orderItems.map((it, idx) => {
-        const imageUrl = buildImageUrl(it.image);
-        return (
-          <TouchableOpacity
-            key={idx}
-            style={styles.itemRow}
-            onPress={() => handleItemPress(it)}
-            activeOpacity={0.7}
-          >
-            <View style={styles.itemLeft}>
-              {imageUrl ? (
-                <Image source={{ uri: imageUrl }} style={styles.itemImage} />
-              ) : (
-                <View style={[styles.itemImage, styles.imagePlaceholder]}>
-                  <Ionicons name="fast-food" size={20} color="#ccc" />
-                </View>
-              )}
-              <View style={styles.itemInfo}>
-                <Text style={styles.itemName}>
-                  {it.quantity || 1}× {it.name}
-                </Text>
-                {it.vendorName && (
-                  <Text style={styles.itemVendor}>{it.vendorName}</Text>
-                )}
-              </View>
-            </View>
-            <Text style={styles.itemPrice}>
-              ₹{(it.price * (it.quantity || 1)).toFixed(0)}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-      <View style={styles.summaryDivider} />
-      <View style={styles.summaryTotalRow}>
-        <Text style={styles.summaryTotalLabel}>Total</Text>
-        <Text style={styles.summaryTotalValue}>₹{totalAmount.toFixed(0)}</Text>
-      </View>
-    </View>
-  );
 
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
+        <ScreenHeader navigation={navigation} title="Select Address" />
+        <View style={styles.centerContainer}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <AppText style={styles.loadingText}>Loading saved addresses...</AppText>
         </View>
       </SafeAreaView>
     );
@@ -192,257 +160,392 @@ export default function SelectAddressScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Select Address</Text>
-        <View style={{ width: 24 }} />
-      </View>
+      <ScreenHeader
+        navigation={navigation}
+        title="Select Address"
+        subtitle="Where should we deliver?"
+      />
 
-      <ScrollView contentContainerStyle={styles.content}>
-        {renderItemSummary()}
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        {/* Order items summary strip */}
+        {orderItems.length > 0 && !selectMode && (
+          <View style={styles.orderStrip}>
+            <View style={styles.stripLeft}>
+              <AppText style={styles.stripCount}>
+                {orderItems.length} {orderItems.length === 1 ? 'item' : 'items'}
+              </AppText>
+              <AppText numberOfLines={1} style={styles.stripNames}>
+                {orderItems.map(it => it.name).join(', ')}
+              </AppText>
+            </View>
+            <AppText style={styles.stripTotal}>₹{totalAmount.toFixed(0)}</AppText>
+          </View>
+        )}
 
-        <View style={styles.addressSection}>
-          <Text style={styles.sectionLabel}>Delivery Address</Text>
-          {error ? (
-            <View style={styles.errorContainer}>
-              <Text style={styles.errorText}>{error}</Text>
-              <TouchableOpacity
-                onPress={fetchAddresses}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryButtonText}>Retry</Text>
-              </TouchableOpacity>
-            </View>
-          ) : addresses.length === 0 ? (
-            <View style={styles.emptyAddress}>
-              <Text style={styles.emptyText}>No saved addresses</Text>
-            </View>
-          ) : (
-            addresses.map(addr => (
-              <TouchableOpacity
-                key={addr._id}
-                style={[
-                  styles.addressCard,
-                  selectedAddress?._id === addr._id &&
-                    styles.addressCardSelected,
-                ]}
-                onPress={() => handleSelectAddress(addr)}
-              >
-                <View style={styles.addressIcon}>
-                  <Ionicons
-                    name="location-outline"
-                    size={22}
-                    color={
-                      selectedAddress?._id === addr._id
-                        ? COLORS.success
-                        : COLORS.muted
-                    }
-                  />
-                </View>
-                <View style={styles.addressContent}>
-                  <Text style={styles.addressName}>
-                    {addr.fullName || 'Unknown'}
-                  </Text>
-                  <Text style={styles.addressText} numberOfLines={2}>
-                    {addr.addressLine}, {addr.city}, {addr.state} -{' '}
-                    {addr.pincode}
-                  </Text>
-                </View>
-                {selectedAddress?._id === addr._id && (
-                  <Ionicons
-                    name="checkmark-circle"
-                    size={20}
-                    color={COLORS.success}
-                  />
-                )}
-              </TouchableOpacity>
-            ))
-          )}
-          <TouchableOpacity
-            style={styles.addAddressButton}
-            onPress={handleAddNewAddress}
-          >
-            <Ionicons
-              name="add-circle-outline"
-              size={22}
-              color={COLORS.primary}
-            />
-            <Text style={styles.addAddressText}>Add new address</Text>
-          </TouchableOpacity>
+        {/* Addresses list */}
+        <View style={styles.sectionHeaderRow}>
+          <AppText style={styles.sectionHeaderTitle}>Saved Addresses</AppText>
         </View>
 
+        {error ? (
+          <View style={styles.errorBox}>
+            <AppText style={styles.errorText}>{error}</AppText>
+            <TouchableOpacity onPress={fetchAddresses} style={styles.retryBtn}>
+              <AppText style={styles.retryText}>Retry</AppText>
+            </TouchableOpacity>
+          </View>
+        ) : addresses.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="location-outline" size={38} color={colors.muted} />
+            <AppText style={styles.emptyTitle}>No saved addresses</AppText>
+            <AppText style={styles.emptySub}>
+              Add an address to deliver your order quickly.
+            </AppText>
+          </View>
+        ) : (
+          addresses.map(addr => {
+            const isSelected = selectedAddress?._id === addr._id;
+            return (
+              <Pressable
+                key={addr._id}
+                onPress={() => handleSelectAddress(addr)}
+                style={[
+                  styles.addressCard,
+                  isSelected && styles.addressCardSelected,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.iconCircle,
+                    isSelected && { backgroundColor: colors.primaryLight },
+                  ]}
+                >
+                  <Ionicons
+                    name={getAddressIcon(addr.label)}
+                    size={20}
+                    color={isSelected ? colors.primary : colors.muted}
+                  />
+                </View>
+
+                <View style={styles.addressInfo}>
+                  <View style={styles.labelRow}>
+                    <AppText style={styles.addressLabel}>
+                      {addr.label || 'Delivery Address'}
+                    </AppText>
+                    {addr.isDefault && (
+                      <View style={styles.defaultBadge}>
+                        <AppText style={styles.defaultText}>DEFAULT</AppText>
+                      </View>
+                    )}
+                  </View>
+
+                  <AppText style={styles.fullName}>{addr.fullName}</AppText>
+                  <AppText numberOfLines={2} style={styles.addressText}>
+                    {addr.addressLine}, {addr.city}, {addr.state} - {addr.pincode}
+                  </AppText>
+                  {addr.phone ? (
+                    <AppText style={styles.phoneText}>📞 {addr.phone}</AppText>
+                  ) : null}
+                </View>
+
+                <View
+                  style={[
+                    styles.radioCircle,
+                    isSelected && { borderColor: colors.primary },
+                  ]}
+                >
+                  {isSelected && (
+                    <View
+                      style={[
+                        styles.radioInner,
+                        { backgroundColor: colors.primary },
+                      ]}
+                    />
+                  )}
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+
+        {/* Add new address button */}
+        <Pressable
+          accessibilityRole="button"
+          onPress={handleAddNewAddress}
+          style={styles.addAddressCard}
+        >
+          <Ionicons name="add-circle" size={24} color={colors.primary} />
+          <AppText style={styles.addAddressText}>Add New Delivery Address</AppText>
+        </Pressable>
+
+        <View style={{ height: 100 }} />
+      </ScrollView>
+
+      {/* Floating Bottom Button */}
+      <View style={styles.footer}>
         <TouchableOpacity
           style={[
             styles.proceedButton,
             !selectedAddress && styles.proceedButtonDisabled,
           ]}
-          onPress={handleProceedToSummary}
+          onPress={handleProceed}
           disabled={!selectedAddress}
         >
-          <Text style={styles.proceedButtonText}>
-            Proceed to Summary • ₹{totalAmount.toFixed(0)}
-          </Text>
-          <Ionicons name="arrow-forward" size={20} color="#fff" />
+          <AppText style={styles.proceedButtonText}>
+            {selectMode
+              ? 'Deliver to this Address'
+              : `Proceed to Order Summary • ₹${totalAmount.toFixed(0)}`}
+          </AppText>
+          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
         </TouchableOpacity>
-      </ScrollView>
+      </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: COLORS.title },
-  content: { padding: 16, paddingBottom: 40 },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-
-  // ─── Item Summary Card ──────────────────────────────────
-  summaryCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  summaryTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginBottom: 10,
-  },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F5',
-  },
-  itemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
-  itemImage: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    marginRight: 10,
-    backgroundColor: '#f0f0f0',
-  },
-  imagePlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  itemInfo: { flex: 1 },
-  itemName: { fontSize: 13, fontWeight: '600', color: COLORS.title },
-  itemVendor: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
-  itemPrice: { fontSize: 13, fontWeight: '700', color: COLORS.title },
-  summaryDivider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 8,
-  },
-  summaryTotalRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  summaryTotalLabel: { fontSize: 15, fontWeight: '700', color: COLORS.title },
-  summaryTotalValue: { fontSize: 16, fontWeight: '900', color: COLORS.primary },
-
-  // ─── Address ──────────────────────────────────────────────
-  addressSection: { marginBottom: 20 },
-  sectionLabel: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginBottom: 12,
-  },
-  addressCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 8,
-  },
-  addressCardSelected: {
-    borderColor: COLORS.success,
-    backgroundColor: '#F0FDF4',
-  },
-  addressIcon: { marginRight: 12 },
-  addressContent: { flex: 1 },
-  addressName: { fontSize: 14, fontWeight: '700', color: COLORS.title },
-  addressText: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
-  emptyAddress: {
-    padding: 20,
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  emptyText: { color: COLORS.muted, fontSize: 14 },
-  addAddressButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    backgroundColor: COLORS.white,
-  },
-  addAddressText: {
-    color: COLORS.primary,
-    fontSize: 14,
-    fontWeight: '600',
-    marginLeft: 8,
-  },
-  errorContainer: {
-    padding: 20,
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    borderRadius: 12,
-    marginBottom: 8,
-  },
-  errorText: { color: '#DC2626', fontSize: 14, textAlign: 'center' },
-  retryButton: {
-    marginTop: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: COLORS.primary,
-    borderRadius: 8,
-  },
-  retryButtonText: { color: '#fff', fontWeight: '600' },
-
-  // ─── Proceed Button ──────────────────────────────────────
-  proceedButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    paddingVertical: 16,
-    borderRadius: 30,
-    marginTop: 10,
-  },
-  proceedButtonDisabled: { backgroundColor: '#D1D5DB' },
-  proceedButtonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '800',
-    marginRight: 8,
-  },
-});
+const createStyles = (colors, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      paddingHorizontal: 16,
+      paddingTop: 8,
+    },
+    centerContainer: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    loadingText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 12,
+    },
+    orderStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderRadius: 19,
+      padding: 16,
+      borderWidth: 0,
+      marginBottom: 16,
+    },
+    stripLeft: {
+      flex: 1,
+      marginRight: 10,
+    },
+    stripCount: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.primary,
+      letterSpacing: 0.4,
+    },
+    stripNames: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.title,
+      marginTop: 2,
+    },
+    stripTotal: {
+      fontSize: 16,
+      fontWeight: '900',
+      color: colors.title,
+    },
+    sectionHeaderRow: {
+      marginBottom: 10,
+    },
+    sectionHeaderTitle: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.2,
+    },
+    addressCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 21,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      padding: 16,
+      marginBottom: 12,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.18 : 0.045,
+      shadowRadius: 9,
+      elevation: 2,
+    },
+    addressCardSelected: {
+      borderColor: colors.primary,
+      backgroundColor: isDark ? colors.elevatedSurface : '#FFF9F4',
+    },
+    iconCircle: {
+      width: 46,
+      height: 46,
+      borderRadius: 16,
+      backgroundColor: colors.elevatedSurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    addressInfo: {
+      flex: 1,
+      marginLeft: 12,
+      marginRight: 10,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    addressLabel: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    defaultBadge: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 4,
+    },
+    defaultText: {
+      fontSize: 9,
+      fontWeight: '900',
+      color: colors.primary,
+    },
+    fullName: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.text,
+      marginTop: 2,
+    },
+    addressText: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 2,
+      lineHeight: 16,
+    },
+    phoneText: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 4,
+    },
+    radioCircle: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      borderWidth: 2,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    radioInner: {
+      width: 11,
+      height: 11,
+      borderRadius: 5.5,
+    },
+    addAddressCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      borderWidth: 1.5,
+      borderColor: colors.primaryBorder,
+      borderStyle: 'dashed',
+      padding: 14,
+      gap: 8,
+      marginTop: 4,
+    },
+    addAddressText: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    emptyCard: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 24,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      marginBottom: 12,
+    },
+    emptyTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.title,
+      marginTop: 8,
+    },
+    emptySub: {
+      fontSize: 12,
+      color: colors.muted,
+      marginTop: 4,
+      textAlign: 'center',
+    },
+    errorBox: {
+      padding: 14,
+      borderRadius: 12,
+      backgroundColor: colors.dangerLight,
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    errorText: {
+      fontSize: 13,
+      color: colors.danger,
+      fontWeight: '600',
+    },
+    retryBtn: {
+      marginTop: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 4,
+      backgroundColor: colors.danger,
+      borderRadius: 6,
+    },
+    retryText: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    footer: {
+      paddingHorizontal: 16,
+      paddingBottom: 16,
+      paddingTop: 8,
+      backgroundColor: colors.surface,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+    },
+    proceedButton: {
+      height: 52,
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 5,
+    },
+    proceedButtonDisabled: {
+      opacity: 0.5,
+    },
+    proceedButtonText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+      letterSpacing: 0.2,
+    },
+  });

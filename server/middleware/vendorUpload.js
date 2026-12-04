@@ -10,11 +10,12 @@ import { ApiError } from "../utils/ApiError.js";
 ===================================================== */
 
 const profileDirectory = path.resolve("uploads/vendors/profiles");
+const galleryDirectory = path.resolve("uploads/vendors/gallery");
 const documentDirectory = path.resolve("uploads/vendors/documents");
 const menuDirectory = path.resolve("uploads/vendors/menu");
 const categoryDirectory = path.resolve("uploads/categories"); // ✅ new
 
-[profileDirectory, documentDirectory, menuDirectory, categoryDirectory].forEach(
+[profileDirectory, galleryDirectory, documentDirectory, menuDirectory, categoryDirectory].forEach(
   (directory) => {
     if (!fs.existsSync(directory)) {
       fs.mkdirSync(directory, { recursive: true });
@@ -72,6 +73,25 @@ const profileStorage = multer.diskStorage({
       null,
       `vendor-${req.vendor?._id || "unknown"}-${Date.now()}${extension}`,
     );
+  },
+});
+
+const galleryStorage = multer.diskStorage({
+  destination(req, file, cb) {
+    cb(null, galleryDirectory);
+  },
+  filename(req, file, cb) {
+    const extension = {
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+    }[file.mimetype];
+    if (!extension) {
+      cb(new ApiError(400, "Only JPG, PNG and WEBP images are allowed"));
+      return;
+    }
+    const suffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    cb(null, `gallery-${req.vendor?._id || "unknown"}-${suffix}${extension}`);
   },
 });
 
@@ -139,6 +159,12 @@ export const uploadVendorProfile = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: imageFileFilter,
 }).single("profileImage");
+
+export const uploadVendorGallery = multer({
+  storage: galleryStorage,
+  limits: { fileSize: 8 * 1024 * 1024, files: 12 },
+  fileFilter: imageFileFilter,
+}).array("images", 12);
 
 // ─── Menu item image (single) ─────────────────────────────────
 export const uploadVendorMenu = multer({

@@ -11,10 +11,10 @@ import {
   Eye,
   EyeOff,
   Headphones,
+  Home,
   LoaderCircle,
   LockKeyhole,
   Mail,
-  PackageCheck,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -46,6 +46,12 @@ const businessFeatures = [
   },
 ];
 
+const partnerStats = [
+  { icon: Store, value: "Manage", label: "Store profile" },
+  { icon: ShoppingBag, value: "Live", label: "Order operations" },
+  { icon: TrendingUp, value: "Track", label: "Earnings & payouts" },
+];
+
 export default function VendorLogin() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -53,40 +59,34 @@ export default function VendorLogin() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
-
-  const [formData, setFormData] = useState({
-    identifier: "",
-    password: "",
-  });
-
+  const [formData, setFormData] = useState({ identifier: "", password: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [transition, setTransition] = useState(null); // { label }
 
   const verifiedMessage = location.state?.verified
     ? "Email verified successfully. You can login now."
     : "";
 
+  // 🔹 Navigate with a full-screen loading overlay
+  const goTo = (path, label, options = {}) => {
+    setTransition({ label });
+    setTimeout(() => navigate(path, options), 900);
+  };
+
   const handleChange = (event) => {
     const { name, value } = event.target;
     setError("");
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
 
     const identifier = formData.identifier.trim();
-    if (!identifier) {
-      setError("Please enter your email or mobile number.");
-      return;
-    }
-    if (!formData.password) {
-      setError("Please enter your password.");
-      return;
-    }
+    if (!identifier)
+      return setError("Please enter your email or mobile number.");
+    if (!formData.password) return setError("Please enter your password.");
 
     try {
       setLoading(true);
@@ -108,24 +108,24 @@ export default function VendorLogin() {
       login(vendor, token);
 
       if (vendor.approvalStatus === "pending") {
-        navigate("/vendor/pending", { replace: true });
+        goTo("/vendor/pending", "Opening account status...", { replace: true });
         return;
       }
       if (vendor.approvalStatus === "rejected") {
-        navigate("/vendor/pending", {
+        goTo("/vendor/pending", "Loading account details...", {
           replace: true,
           state: { rejected: true, reason: vendor.rejectionReason || "" },
         });
         return;
       }
 
-      navigate("/vendor/dashboard", { replace: true });
+      goTo("/vendor/dashboard", "Opening your dashboard...", { replace: true });
     } catch (error) {
       console.error("VENDOR LOGIN ERROR:", error?.response?.data || error);
 
       const data = error?.response?.data;
       if (data?.code === "EMAIL_NOT_VERIFIED") {
-        navigate("/vendor/verify/email", {
+        goTo("/vendor/verify/email", "Opening verification...", {
           state: { email: data?.data?.email || formData.identifier },
         });
         return;
@@ -149,46 +149,41 @@ export default function VendorLogin() {
       </div>
 
       <div className="relative grid min-h-screen lg:grid-cols-[1.05fr_0.95fr]">
-        {/* LEFT PANEL – Fixed layout */}
+        {/* ─── LEFT PANEL ─────────────────────────────── */}
         <section className="relative hidden min-h-screen overflow-hidden bg-gray-950 lg:flex lg:flex-col lg:justify-between lg:p-10 xl:p-14">
-          {/* Background Image */}
           <img
             src="https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1600&q=90"
             alt="Restaurant business partner"
             className="absolute inset-0 object-cover w-full h-full"
           />
-          {/* Overlays */}
-          <div className="absolute inset-0" />
-          {/* <div className="absolute inset-0 bg-gradient-to-br from-gray-950 via-gray-950/75 to-orange-950/60" /> */}
-          {/* <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-transparent to-gray-950/40" /> */}
-          {/* <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:48px_48px]" /> */}
-          {/* <div className="pointer-events-none absolute -left-48 top-1/4 h-[480px] w-[480px] rounded-full bg-orange-500/20 blur-[120px]" /> */}
-          {/* <div className="pointer-events-none absolute -bottom-40 right-0 h-[420px] w-[420px] rounded-full bg-red-500/20 blur-[110px]" /> */}
+          <div className="absolute inset-0 bg-gradient-to-br from-gray-950 via-gray-950/75 to-orange-950/60" />
+          <div className="absolute inset-0 bg-gradient-to-t from-gray-950 via-transparent to-gray-950/40" />
 
-          {/* Content */}
           <div className="relative z-10 flex flex-col justify-between h-full">
-            {/* Top: Logo */}
-            <motion.div
+            {/* Logo → home */}
+            <motion.button
+              type="button"
+              onClick={() => goTo("/", "Loading FoodMitra Home...")}
               initial={{ opacity: 0, y: -15 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.15 }}
-              className="flex items-center gap-2"
+              className="flex items-center gap-2 transition-opacity w-fit hover:opacity-85"
             >
               <img
                 src={brandlogo}
                 alt="Foodmitra"
                 className="object-contain w-auto h-40 drop-shadow-2xl"
               />
-            </motion.div>
+            </motion.button>
 
-            {/* Middle: Hero Content */}
+            {/* Hero */}
             <motion.div
               initial={{ opacity: 0, x: -35 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.7, delay: 0.1 }}
               className="flex flex-col justify-center flex-1 max-w-xl py-10"
             >
-              <span className="inline-flex items-center gap-2 rounded-full border border-orange-400/25 bg-orange-500/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] text-orange-300 backdrop-blur w-fit">
+              <span className="inline-flex w-fit items-center gap-2 rounded-full border border-orange-400/25 bg-orange-500/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.15em] text-orange-300 backdrop-blur">
                 <Sparkles className="w-4 h-4" />
                 Grow your food business
               </span>
@@ -206,7 +201,7 @@ export default function VendorLogin() {
                 settlements from one powerful partner dashboard.
               </p>
 
-              {/* Feature Grid */}
+              {/* Feature cards */}
               <div className="grid grid-cols-3 gap-3 mt-8">
                 {businessFeatures.map((feature, index) => {
                   const Icon = feature.icon;
@@ -231,9 +226,31 @@ export default function VendorLogin() {
                   );
                 })}
               </div>
+
+              {/* Stats strip */}
+              <motion.div
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.6 }}
+                className="flex items-center gap-8 pt-6 mt-8 border-t border-white/10"
+              >
+                {partnerStats.map(({ icon: Icon, value, label }) => (
+                  <div key={label}>
+                    <div className="flex items-center gap-1.5">
+                      <Icon className="h-3.5 w-3.5 text-orange-300" />
+                      <span className="text-lg font-black text-white">
+                        {value}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-medium text-white/40">
+                      {label}
+                    </p>
+                  </div>
+                ))}
+              </motion.div>
             </motion.div>
 
-            {/* Bottom: Footer */}
+            {/* Footer */}
             <motion.div
               initial={{ opacity: 0, y: 15 }}
               animate={{ opacity: 1, y: 0 }}
@@ -249,7 +266,7 @@ export default function VendorLogin() {
           </div>
         </section>
 
-        {/* RIGHT LOGIN */}
+        {/* ─── RIGHT LOGIN PANEL ──────────────────────── */}
         <section className="relative flex items-center justify-center min-h-screen px-5 py-12 sm:px-8 lg:px-12 xl:px-20">
           <motion.div
             initial={{ opacity: 0, x: 30, scale: 0.98 }}
@@ -257,21 +274,35 @@ export default function VendorLogin() {
             transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
             className="w-full max-w-[470px]"
           >
-            {/* Mobile brand */}
-            <div className="flex items-center justify-between mb-10 lg:hidden">
-              <div className="flex items-center gap-3">
+            {/* Top bar: mobile brand + back to home */}
+            <div className="flex items-center justify-between mb-10">
+              <button
+                type="button"
+                onClick={() => goTo("/", "Loading FoodMitra Home...")}
+                className="flex items-center gap-3 transition-opacity hover:opacity-80 lg:hidden"
+              >
                 <div className="flex items-center justify-center text-white shadow-lg h-11 w-11 rounded-2xl bg-gradient-to-br from-orange-500 to-red-500 shadow-orange-200">
                   <Store className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="text-left">
                   <p className="font-extrabold text-gray-900">FoodMitra</p>
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                     Business Partner
                   </p>
                 </div>
-              </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => goTo("/", "Loading FoodMitra Home...")}
+                className="group ml-auto flex items-center gap-2 rounded-full border border-gray-200 bg-white/80 px-4 py-2 text-xs font-bold text-gray-600 shadow-sm backdrop-blur transition-all hover:-translate-y-0.5 hover:border-orange-300 hover:text-orange-600 hover:shadow-md"
+              >
+                <Home className="h-3.5 w-3.5" />
+                Back to Home
+              </button>
             </div>
 
+            {/* Heading */}
             <div>
               <span className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-[0.16em] text-orange-600">
                 <UtensilsCrossed className="h-3.5 w-3.5" />
@@ -293,12 +324,17 @@ export default function VendorLogin() {
 
             <form onSubmit={handleSubmit} className="space-y-5 mt-9">
               {error && (
-                <div className="flex items-start gap-3 p-4 text-sm text-red-600 border border-red-200 rounded-2xl bg-red-50">
+                <motion.div
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex items-start gap-3 p-4 text-sm text-red-600 border border-red-200 rounded-2xl bg-red-50"
+                >
                   <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" />
                   <p>{error}</p>
-                </div>
+                </motion.div>
               )}
 
+              {/* Identifier */}
               <div>
                 <label
                   htmlFor="vendor-identifier"
@@ -307,7 +343,7 @@ export default function VendorLogin() {
                   Email or mobile number
                 </label>
                 <div className="relative group">
-                  <Mail className="absolute w-5 h-5 text-gray-400 -translate-y-1/2 left-4 top-1/2 group-focus-within:text-orange-500" />
+                  <Mail className="absolute w-5 h-5 text-gray-400 transition-colors -translate-y-1/2 left-4 top-1/2 group-focus-within:text-orange-500" />
                   <input
                     id="vendor-identifier"
                     name="identifier"
@@ -316,11 +352,13 @@ export default function VendorLogin() {
                     onChange={handleChange}
                     placeholder="Enter email or mobile number"
                     autoComplete="username"
-                    className="w-full pl-12 pr-4 text-sm text-gray-800 transition-all border border-gray-200 outline-none h-14 rounded-2xl bg-white/90 placeholder:text-gray-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-500/10"
+                    disabled={loading || !!transition}
+                    className="w-full pl-12 pr-4 text-sm text-gray-800 transition-all border border-gray-200 outline-none h-14 rounded-2xl bg-white/90 placeholder:text-gray-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-500/10 disabled:cursor-not-allowed disabled:bg-gray-50"
                   />
                 </div>
               </div>
 
+              {/* Password */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label
@@ -331,14 +369,19 @@ export default function VendorLogin() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => navigate("/vendor/forgot-password")}
-                    className="text-xs font-bold text-orange-600 hover:text-orange-700"
+                    onClick={() =>
+                      goTo(
+                        "/vendor/forgot-password",
+                        "Opening recovery options...",
+                      )
+                    }
+                    className="text-xs font-bold text-orange-600 transition-colors hover:text-orange-700"
                   >
                     Forgot password?
                   </button>
                 </div>
                 <div className="relative group">
-                  <LockKeyhole className="absolute w-5 h-5 text-gray-400 -translate-y-1/2 left-4 top-1/2 group-focus-within:text-orange-500" />
+                  <LockKeyhole className="absolute w-5 h-5 text-gray-400 transition-colors -translate-y-1/2 left-4 top-1/2 group-focus-within:text-orange-500" />
                   <input
                     id="vendor-password"
                     name="password"
@@ -347,12 +390,17 @@ export default function VendorLogin() {
                     onChange={handleChange}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full pl-12 pr-12 text-sm text-gray-800 transition-all border border-gray-200 outline-none h-14 rounded-2xl bg-white/90 placeholder:text-gray-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-500/10"
+                    disabled={loading || !!transition}
+                    className="w-full pl-12 pr-12 text-sm text-gray-800 transition-all border border-gray-200 outline-none h-14 rounded-2xl bg-white/90 placeholder:text-gray-400 focus:border-orange-400 focus:ring-4 focus:ring-orange-500/10 disabled:cursor-not-allowed disabled:bg-gray-50"
                   />
                   <button
                     type="button"
+                    disabled={loading || !!transition}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute text-gray-400 -translate-y-1/2 right-4 top-1/2 hover:text-orange-500"
+                    className="absolute text-gray-400 transition-colors -translate-y-1/2 right-4 top-1/2 hover:text-orange-500 disabled:cursor-not-allowed"
                   >
                     {showPassword ? (
                       <EyeOff className="w-5 h-5" />
@@ -363,14 +411,16 @@ export default function VendorLogin() {
                 </div>
               </div>
 
+              {/* Remember me */}
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={rememberMe}
+                  disabled={loading || !!transition}
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="sr-only peer"
                 />
-                <span className="flex items-center justify-center w-5 h-5 bg-white border-2 border-gray-300 rounded-md peer-checked:border-orange-500 peer-checked:bg-orange-500">
+                <span className="flex items-center justify-center w-5 h-5 transition-all bg-white border-2 border-gray-300 rounded-md peer-checked:border-orange-500 peer-checked:bg-orange-500 peer-disabled:opacity-60">
                   {rememberMe && (
                     <Check className="h-3.5 w-3.5 text-white" strokeWidth={4} />
                   )}
@@ -380,12 +430,13 @@ export default function VendorLogin() {
                 </span>
               </label>
 
+              {/* Submit */}
               <motion.button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !!transition}
                 whileHover={loading ? {} : { y: -2, scale: 1.01 }}
                 whileTap={loading ? {} : { scale: 0.98 }}
-                className="group flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 to-red-500 font-bold text-white shadow-[0_15px_35px_rgba(249,115,22,0.3)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="group flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-orange-500 to-red-500 font-bold text-white shadow-[0_15px_35px_rgba(249,115,22,0.3)] transition-all hover:shadow-[0_20px_45px_rgba(249,115,22,0.4)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {loading ? (
                   <>
@@ -401,6 +452,7 @@ export default function VendorLogin() {
               </motion.button>
             </form>
 
+            {/* Register CTA card */}
             <div className="p-4 border border-orange-100 mt-7 rounded-2xl bg-orange-50/70">
               <div className="flex items-center gap-3">
                 <span className="flex items-center justify-center w-10 h-10 text-orange-500 bg-white shadow-sm shrink-0 rounded-xl">
@@ -414,12 +466,16 @@ export default function VendorLogin() {
                     Register your business and start receiving orders.
                   </p>
                 </div>
-                <Link
-                  to="/vendor/register"
-                  className="flex items-center justify-center text-white bg-orange-500 rounded-full shadow-md h-9 w-9 shrink-0"
+                <button
+                  type="button"
+                  onClick={() =>
+                    goTo("/vendor/register", "Opening partner registration...")
+                  }
+                  className="flex items-center justify-center text-white transition-transform bg-orange-500 rounded-full shadow-md h-9 w-9 shrink-0 hover:scale-105"
+                  aria-label="Register your business"
                 >
                   <ChevronRight className="w-4 h-4" />
-                </Link>
+                </button>
               </div>
             </div>
 
@@ -427,14 +483,18 @@ export default function VendorLogin() {
               <span className="text-sm text-gray-500">
                 Don&apos;t have a partner account?
               </span>
-              <Link
-                to="/vendor/register"
+              <button
+                type="button"
+                onClick={() =>
+                  goTo("/vendor/register", "Opening partner registration...")
+                }
                 className="ml-1 text-sm font-bold text-orange-600 hover:text-orange-700"
               >
                 Register your business
-              </Link>
+              </button>
             </div>
 
+            {/* Trust row */}
             <div className="flex items-center justify-center gap-5 pt-6 border-t mt-7 border-gray-200/80">
               <span className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
                 <BadgeCheck className="w-4 h-4 text-green-500" />
@@ -452,6 +512,39 @@ export default function VendorLogin() {
           </motion.div>
         </section>
       </div>
+
+      {/* ─── FULL-SCREEN LOADING OVERLAY ─────────────── */}
+      {transition && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#fffaf6]/90 backdrop-blur-xl"
+        >
+          <motion.div
+            initial={{ scale: 0.8, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            transition={{ duration: 0.4 }}
+            className="relative flex items-center justify-center w-20 h-20"
+          >
+            <div className="absolute inset-0 border-4 border-orange-100 rounded-full" />
+            <div className="absolute inset-0 border-4 border-transparent rounded-full animate-spin border-t-orange-500 border-r-red-400" />
+            <img
+              src={brandlogo}
+              alt="Loading"
+              className="object-contain w-auto h-8"
+            />
+          </motion.div>
+          <motion.p
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15 }}
+            className="mt-6 text-sm font-bold tracking-wide text-gray-700"
+          >
+            {transition.label}
+          </motion.p>
+          <p className="mt-1 text-xs text-gray-400">Please wait a moment...</p>
+        </motion.div>
+      )}
     </main>
   );
 }

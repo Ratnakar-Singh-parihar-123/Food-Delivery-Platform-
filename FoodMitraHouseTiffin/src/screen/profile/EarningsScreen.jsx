@@ -1,103 +1,134 @@
-// screens/partner/EarningsScreen.js
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
+  ActivityIndicator,
+  Alert,
   Pressable,
+  RefreshControl,
+  ScrollView,
   StatusBar,
-  FlatList,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
-// ─── DUMMY DATA ────────────────────────────────────────────
-const EARNINGS_SUMMARY = {
-  total: '₹45,240',
-  today: '₹1,245',
-  week: '₹8,430',
-  month: '₹32,180',
-};
-
-const TRANSACTIONS = [
-  {
-    id: '1',
-    order: 'ORD-007',
-    customer: 'Priya Sharma',
-    amount: '₹240',
-    date: 'Today, 2:30 PM',
-    status: 'completed',
-  },
-  {
-    id: '2',
-    order: 'ORD-006',
-    customer: 'Rajesh Kumar',
-    amount: '₹180',
-    date: 'Today, 1:00 PM',
-    status: 'completed',
-  },
-  {
-    id: '3',
-    order: 'ORD-005',
-    customer: 'Amit Singh',
-    amount: '₹450',
-    date: 'Yesterday, 8:00 PM',
-    status: 'pending',
-  },
-  {
-    id: '4',
-    order: 'ORD-004',
-    customer: 'Kavita Patel',
-    amount: '₹320',
-    date: 'Yesterday, 7:30 PM',
-    status: 'completed',
-  },
-  {
-    id: '5',
-    order: 'ORD-003',
-    customer: 'Suresh Yadav',
-    amount: '₹160',
-    date: '2 days ago',
-    status: 'completed',
-  },
-  {
-    id: '6',
-    order: 'ORD-002',
-    customer: 'Mohan Verma',
-    amount: '₹220',
-    date: '3 days ago',
-    status: 'refunded',
-  },
-];
+const formatRupees = amount => `₹${Number(amount || 0).toFixed(2)}`;
+const formatPaise = amount => `₹${(Number(amount || 0) / 100).toFixed(2)}`;
+const formatDate = value =>
+  value && !Number.isNaN(new Date(value).getTime())
+    ? new Date(value).toLocaleString()
+    : 'Date unavailable';
 
 const EarningsScreen = ({ navigation }) => {
-  const renderTransaction = ({ item }) => {
-    const statusColor =
-      item.status === 'completed'
-        ? COLORS.success
-        : item.status === 'pending'
-        ? '#f59e0b'
-        : '#ef4444';
+  const [summary, setSummary] = useState({
+    today: 0,
+    week: 0,
+    month: 0,
+    total: 0,
+  });
+  const [transactions, setTransactions] = useState([]);
+  const [settlements, setSettlements] = useState([]);
+  const [payouts, setPayouts] = useState([]);
+  const [bankDetails, setBankDetails] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
+  const loadFinance = useCallback(async () => {
+    try {
+      const [
+        earningsResponses,
+        transactionResponse,
+        settlementResponse,
+        payoutResponse,
+        bankResponse,
+      ] = await Promise.all([
+        tiffinHouseApi.getEarnings(),
+        tiffinHouseApi.getTransactions({ limit: 50 }),
+        tiffinHouseApi.getSettlements(),
+        tiffinHouseApi.getPayouts(),
+        tiffinHouseApi.getBankDetails(),
+      ]);
+      const [today, week, month, total] = earningsResponses.map(
+        response => response.data?.data || {},
+      );
+      setSummary({
+        today: today.todayEarnings || 0,
+        week: week.weeklyEarnings || 0,
+        month: month.monthlyEarnings || 0,
+        total: total.totalEarnings || 0,
+      });
+      setTransactions(transactionResponse.data?.data || []);
+      setSettlements(settlementResponse.data?.data || []);
+      setPayouts(payoutResponse.data?.data || []);
+      setBankDetails(bankResponse.data?.data || null);
+    } catch (error) {
+      Alert.alert('Financial data unavailable', error.message || 'Unable to load earnings');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadFinance();
+  }, [loadFinance]);
+
+  const renderTransaction = item => {
+    const amountPaise =
+      item.amountPaise ?? Math.round(Number(item.amount || 0) * 100);
     return (
-      <View style={styles.transactionCard}>
-        <View style={styles.transLeft}>
-          <Text style={styles.transOrder}>{item.order}</Text>
-          <Text style={styles.transCustomer}>{item.customer}</Text>
-          <Text style={styles.transDate}>{item.date}</Text>
+      <View key={item._id} style={styles.listCard}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.itemTitle}>
+            {item.order?.orderNumber || item.description || item.type}
+          </Text>
+          <Text style={styles.amount}>{formatPaise(amountPaise)}</Text>
         </View>
-        <View style={styles.transRight}>
-          <Text style={styles.transAmount}>{item.amount}</Text>
-          <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
-            <Text style={styles.statusText}>{item.status}</Text>
-          </View>
-        </View>
+        <Text style={styles.mutedText}>{item.type} · {item.status}</Text>
+        <Text style={styles.mutedText}>{formatDate(item.createdAt)}</Text>
       </View>
     );
   };
+
+  const renderSettlement = item => (
+    <View key={item._id} style={styles.listCard}>
+      <View style={styles.rowBetween}>
+        <Text style={styles.itemTitle}>
+          {item.orderId?.orderNumber || 'Order settlement'}
+        </Text>
+        <Text style={styles.status}>{item.status}</Text>
+      </View>
+      <Text style={styles.mutedText}>
+        Gross {formatPaise(item.grossAmountPaise)} · Commission {formatPaise(item.commissionPaise)}
+      </Text>
+      <Text style={styles.mutedText}>
+        Refund {formatPaise(item.refundAmountPaise)} · Vendor deduction {formatPaise(item.vendorRefundAmountPaise)}
+      </Text>
+      <Text style={styles.mutedText}>
+        Net payable {formatPaise(item.netPayablePaise)}
+      </Text>
+      <Text style={styles.mutedText}>{formatDate(item.createdAt)}</Text>
+    </View>
+  );
+
+  const renderPayout = item => (
+    <View key={item._id} style={styles.listCard}>
+      <View style={styles.rowBetween}>
+        <Text style={styles.itemTitle}>Payout request</Text>
+        <Text style={styles.amount}>
+          {formatPaise(item.amountPaise ?? Math.round(Number(item.amount || 0) * 100))}
+        </Text>
+      </View>
+      <Text style={styles.mutedText}>
+        Status: {item.status === 'processed' ? 'Processed (provider confirmation not exposed)' : item.status}
+      </Text>
+      <Text style={styles.mutedText}>{formatDate(item.requestDate)}</Text>
+    </View>
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -106,145 +137,124 @@ const EarningsScreen = ({ navigation }) => {
         <Pressable onPress={() => navigation.goBack()} style={styles.backBtn}>
           <Ionicons name="arrow-back" size={24} color={COLORS.title} />
         </Pressable>
-        <Text style={styles.headerTitle}>Total Earnings</Text>
-        <View style={{ width: 40 }} />
+        <Text style={styles.headerTitle}>Earnings & settlements</Text>
+        <View style={styles.headerSpacer} />
       </View>
 
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-        {/* Total Earnings Card */}
-        <LinearGradient
-          colors={[COLORS.primary, COLORS.primaryDark]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.totalCard}
+      {loading ? (
+        <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+      ) : (
+        <ScrollView
+          style={styles.container}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => {
+                setRefreshing(true);
+                loadFinance();
+              }}
+              colors={[COLORS.primary]}
+            />
+          }
         >
-          <Text style={styles.totalLabel}>Total Earnings</Text>
-          <Text style={styles.totalAmount}>{EARNINGS_SUMMARY.total}</Text>
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryValue}>{EARNINGS_SUMMARY.today}</Text>
-              <Text style={styles.summaryLabel}>Today</Text>
+          <LinearGradient
+            colors={[COLORS.primary, COLORS.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.totalCard}
+          >
+            <Text style={styles.totalLabel}>Net earnings</Text>
+            <Text style={styles.totalAmount}>{formatRupees(summary.total)}</Text>
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryValue}>{formatRupees(summary.today)}</Text>
+                <Text style={styles.summaryLabel}>Today</Text>
+              </View>
+              <View style={styles.summaryDivider} />
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryValue}>{formatRupees(summary.week)}</Text>
+                <Text style={styles.summaryLabel}>7 days</Text>
+              </View>
+              <View style={styles.summaryDivider} />
+              <View style={styles.summaryItem}>
+                <Text style={styles.summaryValue}>{formatRupees(summary.month)}</Text>
+                <Text style={styles.summaryLabel}>This month</Text>
+              </View>
             </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryValue}>{EARNINGS_SUMMARY.week}</Text>
-              <Text style={styles.summaryLabel}>This Week</Text>
-            </View>
-            <View style={styles.summaryDivider} />
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryValue}>{EARNINGS_SUMMARY.month}</Text>
-              <Text style={styles.summaryLabel}>This Month</Text>
-            </View>
-          </View>
-        </LinearGradient>
+          </LinearGradient>
 
-        {/* Transaction History */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Transaction History</Text>
-          <FlatList
-            data={TRANSACTIONS}
-            keyExtractor={item => item.id}
-            renderItem={renderTransaction}
-            scrollEnabled={false}
-            contentContainerStyle={{ paddingBottom: 20 }}
-          />
-        </View>
-      </ScrollView>
+          <View style={styles.payoutCard}>
+            <Text style={styles.sectionTitle}>Bank account for payouts</Text>
+            <Text style={styles.mutedText}>
+              {bankDetails?.accountNumber
+                ? `Bank account ending ${String(bankDetails.accountNumber).slice(-4)}`
+                : 'No bank account on file'}
+            </Text>
+            <Pressable
+              style={styles.linkButton}
+              onPress={() => navigation.navigate('BankDetails')}
+            >
+              <Text style={styles.linkText}>Manage bank details</Text>
+            </Pressable>
+            <Text style={styles.disclaimer}>
+              Payouts are not initiated here. Their recorded status is shown in payout history; provider confirmation is not inferred.
+            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Settlement history</Text>
+            {settlements.length
+              ? settlements.map(renderSettlement)
+              : <Text style={styles.emptyText}>No settlements recorded.</Text>}
+          </View>
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Payout history</Text>
+            {payouts.length
+              ? payouts.map(renderPayout)
+              : <Text style={styles.emptyText}>No payout requests.</Text>}
+          </View>
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Transactions</Text>
+            {transactions.length
+              ? transactions.map(renderTransaction)
+              : <Text style={styles.emptyText}>No financial transactions recorded.</Text>}
+          </View>
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12 },
   backBtn: { padding: 4 },
-  headerTitle: { fontSize: 20, fontWeight: '900', color: COLORS.title },
+  headerTitle: { fontSize: 18, fontWeight: '900', color: COLORS.title },
+  headerSpacer: { width: 32 },
   container: { flex: 1, paddingHorizontal: 16 },
-
-  // ─── TOTAL EARNINGS CARD ──────────────────────────────
-  totalCard: {
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 20,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  totalLabel: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  totalAmount: {
-    color: COLORS.white,
-    fontSize: 32,
-    fontWeight: '900',
-    marginTop: 4,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.15)',
-  },
+  loader: { flex: 1, marginTop: 40 },
+  totalCard: { borderRadius: 16, padding: 20, marginBottom: 14 },
+  totalLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 14, fontWeight: '500' },
+  totalAmount: { color: COLORS.white, fontSize: 32, fontWeight: '900', marginTop: 4 },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 16, paddingTop: 16, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.15)' },
   summaryItem: { alignItems: 'center' },
-  summaryValue: { color: COLORS.white, fontSize: 18, fontWeight: '700' },
+  summaryValue: { color: COLORS.white, fontSize: 16, fontWeight: '700' },
   summaryLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 11, marginTop: 2 },
   summaryDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.2)' },
-
-  // ─── SECTION ──────────────────────────────────────────────
-  section: { flex: 1 },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.title,
-    marginBottom: 12,
-  },
-
-  // ─── TRANSACTION CARD ────────────────────────────────────
-  transactionCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.white,
-    borderRadius: 12,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
-  },
-  transLeft: { flex: 1 },
-  transOrder: { fontSize: 14, fontWeight: '700', color: COLORS.title },
-  transCustomer: { fontSize: 13, color: COLORS.text, marginTop: 2 },
-  transDate: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
-  transRight: { alignItems: 'flex-end' },
-  transAmount: { fontSize: 16, fontWeight: '800', color: COLORS.primary },
-  statusBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 12,
-    marginTop: 4,
-  },
-  statusText: {
-    color: COLORS.white,
-    fontSize: 9,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
+  payoutCard: { backgroundColor: COLORS.white, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: COLORS.border, marginBottom: 20 },
+  section: { marginBottom: 18 },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: COLORS.title, marginBottom: 10 },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  amount: { fontSize: 15, fontWeight: '800', color: COLORS.primary },
+  mutedText: { color: COLORS.muted, fontSize: 11, marginTop: 4 },
+  linkButton: { alignSelf: 'flex-start', marginTop: 8 },
+  linkText: { color: COLORS.primary, fontSize: 12, fontWeight: '700' },
+  disclaimer: { color: COLORS.muted, fontSize: 10, marginTop: 8 },
+  listCard: { backgroundColor: COLORS.white, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: COLORS.border, marginBottom: 8 },
+  itemTitle: { color: COLORS.title, fontSize: 13, fontWeight: '700', flexShrink: 1 },
+  status: { color: COLORS.text, fontSize: 11, textTransform: 'capitalize' },
+  emptyText: { color: COLORS.muted, textAlign: 'center', paddingVertical: 16, fontSize: 12 },
 });
 
 export default EarningsScreen;

@@ -68,10 +68,10 @@
 // export default api;
 
 import axios from "axios";
+import { API_BASE_URL } from "../config/serverUrls";
 
 const api = axios.create({
-  baseURL:
-    import.meta.env.VITE_API_BASE_URL || "http://localhost:9000/api/2026",
+  baseURL: API_BASE_URL,
 
   withCredentials: true,
 

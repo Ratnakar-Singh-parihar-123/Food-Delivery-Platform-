@@ -1,79 +1,81 @@
-import React from 'react';
+import AppText from '../../components/common/AppText';
+import React, { useMemo } from 'react';
 
-import { ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, Share, StatusBar, StyleSheet, View } from "react-native";
 
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import ScreenHeader from '../../components/ScreenHeader';
 import SettingRow from '../../components/SettingRow';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
 
 export default function AboutKhaoJiScreen({ navigation }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+
+  const handleShare = async () => {
+    try {
+      await Share.share({
+        title: 'FoodMitra',
+        message: 'Discover FoodMitra for local restaurants and homely tiffins.',
+      });
+    } catch {
+      Alert.alert('Share unavailable', 'Could not open the share sheet.');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fffaf7" />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
         title="About FoodMitra"
-        subtitle="Dil se desi, doorstep tak"
+        subtitle="Fresh, Hot, Delivered to Your Doorstep"
       />
 
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.hero}>
           <View style={styles.logo}>
-            <Ionicons name="restaurant" size={36} color="#ffffff" />
+            <Ionicons name="restaurant" size={36} color={COLORS.onPrimary} />
           </View>
-          <Text style={styles.brand}>FoodMitra.in</Text>
-          <Text style={styles.version}>Version 1.0.0</Text>
-          <Text style={styles.description}>
-            FoodMitra aapko nearby restaurants, local flavours aur fast delivery
-            ke saath connect karta hai.
-          </Text>
+          <AppText style={styles.brand}>FoodMitra</AppText>
+          <AppText style={styles.version}>FoodMitra customer app</AppText>
+          <AppText style={styles.description}>
+            FoodMitra connects you with top nearby restaurants, homely tiffin services, and superfast door-to-door delivery.
+          </AppText>
         </View>
 
         <View style={styles.card}>
           <SettingRow
-            icon="document-text-outline"
-            label="Terms & conditions"
-            onPress={() => {}}
-          />
-          <View style={styles.divider} />
-          <SettingRow
-            icon="shield-checkmark-outline"
-            label="Privacy policy"
-            onPress={() => {}}
-          />
-          <View style={styles.divider} />
-          <SettingRow
-            icon="star-outline"
-            label="Rate FoodMitra"
-            onPress={() => {}}
-          />
-          <View style={styles.divider} />
-          <SettingRow
             icon="share-social-outline"
             label="Share FoodMitra"
-            onPress={() => {}}
+            onPress={handleShare}
           />
         </View>
 
-        <Text style={styles.footer}>
+        <AppText style={styles.footer}>
           Made with ❤️ for food lovers in India.
-        </Text>
+        </AppText>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#fffaf7' },
+const createStyles = COLORS => StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: COLORS.background },
   content: { padding: 18, paddingBottom: 100 },
   hero: {
-    padding: 24,
+    padding: 28,
     alignItems: 'center',
-    borderRadius: 28,
-    backgroundColor: '#171717',
+    borderRadius: 30,
+    backgroundColor: COLORS.primaryDark,
   },
   logo: {
     width: 76,
@@ -81,43 +83,45 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ff5a1f',
+    backgroundColor: COLORS.primary,
   },
   brand: {
     marginTop: 16,
-    color: '#ffffff',
+    color: COLORS.onPrimary,
     fontSize: 24,
     fontWeight: '900',
   },
   version: {
     marginTop: 5,
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 9,
+    color: COLORS.onImage,
+    fontSize: 12,
+    fontWeight: '600',
   },
   description: {
     maxWidth: 290,
     marginTop: 14,
-    color: 'rgba(255,255,255,0.68)',
-    fontSize: 10.5,
-    lineHeight: 17,
+    color: COLORS.onImage,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
+    fontWeight: '500',
   },
   card: {
     marginTop: 18,
     overflow: 'hidden',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#eee5df',
+    borderRadius: 24,
+    backgroundColor: COLORS.surface,
   },
   divider: {
-    height: 1,
+    height: StyleSheet.hairlineWidth,
     marginLeft: 68,
-    backgroundColor: '#f2eeeb',
+    backgroundColor: COLORS.borderLight,
   },
   footer: {
     marginTop: 24,
-    color: '#8f8f98',
-    fontSize: 9.5,
+    color: COLORS.muted,
+    fontSize: 12,
     textAlign: 'center',
+    fontWeight: '500',
   },
 });

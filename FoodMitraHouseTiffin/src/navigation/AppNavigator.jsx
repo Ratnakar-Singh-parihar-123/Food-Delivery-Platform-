@@ -27,7 +27,6 @@ import OrdersScreen from '../screen/orders/OrdersScreen';
 import MenuScreen from '../screen/orders/MenuScreen';
 import TiffinScreen from '../screen/orders/TiffinScreen';
 import ProfileScreen from '../screen/profile/ProfileScreen';
-import SubscriptionDetailScreen from '../screen/orders/SubscriptionDetailScreen';
 
 // ─── DETAIL SCREENS (PUSH) ───────────────────────────────
 import OrderDetailScreen from '../screen/orders/OrderDetailScreen';
@@ -66,7 +65,7 @@ const CustomTabBar = ({ state, descriptors, navigation }) => {
       tension: 60,
       friction: 12,
     }).start();
-  }, [state.index, itemWidth, pillLeftOffset]);
+  }, [state.index, itemWidth, pillLeftOffset, translateX]);
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.tabContainer}>
@@ -261,10 +260,25 @@ const AppNavigator = () => {
         if (token) {
           const user = await getUserData();
           const approved = await getApproved();
-          if (user && approved) {
+          const hasProfile = Boolean(
+            user &&
+              (user.hasProfile ||
+                user.businessName ||
+                user.ownerFirstName ||
+                user.name),
+          );
+
+          if (
+            user &&
+            hasProfile &&
+            user.approvalStatus === 'approved' &&
+            approved === true
+          ) {
             setInitialRoute('PartnerTabs');
-          } else if (user && !approved) {
+          } else if (user && hasProfile) {
             setInitialRoute('PendingApproval');
+          } else if (user) {
+            setInitialRoute('CreateProfile');
           } else {
             setInitialRoute('Auth');
           }
@@ -301,10 +315,6 @@ const AppNavigator = () => {
       <Stack.Screen name="OrderDetail" component={OrderDetailScreen} />
       <Stack.Screen name="AllOrders" component={AllOrdersScreen} />
       <Stack.Screen name="MenuItemDetail" component={MenuItemDetailScreen} />
-      <Stack.Screen
-        name="SubscriptionDetail"
-        component={SubscriptionDetailScreen}
-      />
 
       {/* Profile-related screens */}
       <Stack.Screen name="KitchenProfile" component={KitchenProfileScreen} />

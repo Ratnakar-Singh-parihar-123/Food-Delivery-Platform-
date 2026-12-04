@@ -1,59 +1,105 @@
-// components/admin/VendorListByType.jsx
-import React, { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import toast from "react-hot-toast";
 import {
-  Table,
-  TableHead,
-  TableRow,
-  TableCell,
-  TableBody,
-  TablePagination,
-  Chip,
-  Avatar,
-  IconButton,
-  Tooltip,
-  TextField,
-  InputAdornment,
-  Box,
-  Typography,
-  Paper,
-  Alert,
-  Dialog,
-  DialogContent,
-  DialogActions,
-  Button,
-  Grid,
-  Stack,
-  Skeleton,
-  useTheme,
-  alpha,
-  Fade,
-  Badge,
-} from "@mui/material";
+  Ban,
+  CheckCircle2,
+  Eye,
+  Mail,
+  MapPin,
+  Phone,
+  RefreshCw,
+  Star,
+  Store,
+  Wifi,
+} from "lucide-react";
 import {
-  Search as SearchIcon,
-  Block as BlockIcon,
-  CheckCircle as UnblockIcon,
-  Visibility as ViewIcon,
-  Close as CloseIcon,
-  Phone as PhoneIcon,
-  Email as EmailIcon,
-  LocationOn as LocationIcon,
-  Person as PersonIcon,
-  TrendingUp as TrendingUpIcon,
-  Store as StoreIcon2,
-  Circle as CircleIcon,
-} from "@mui/icons-material";
-import {
-  getAllVendorsApi,
   blockVendorApi,
+  getAllVendorsApi,
   unblockVendorApi,
 } from "../../src/api/adminApi";
-import { toast } from "react-hot-toast";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  AdminBadge,
+  AdminEmptyState,
+  AdminErrorBanner,
+  AdminLoadingState,
+  AdminModal,
+  AdminPageHeader,
+  AdminPagination,
+  AdminSearchInput,
+  AdminStatCard,
+  AdminSurface,
+  AdminTableWrapper,
+  fmBtnDanger,
+  fmBtnPrimary,
+  fmBtnSecondary,
+} from "./ui/AdminUI";
 
-// ─── Image URL Helper ──────────────────────────────────────
 const STATIC_BASE =
   import.meta.env?.VITE_STATIC_BASE || "http://localhost:9000";
+
+/* ─── Springs (shared with rest of app) ───────────────── */
+const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
+const springSoft = { type: "spring", stiffness: 260, damping: 26 };
+const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
+
+/* ─── Modal stagger variants ──────────────────────────── */
+const modalContainer = {
+  hidden: { opacity: 0, scale: 0.97, y: 10 },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: {
+      type: "spring",
+      stiffness: 300,
+      damping: 28,
+      staggerChildren: 0.055,
+      delayChildren: 0.04,
+    },
+  },
+};
+
+const modalItem = {
+  hidden: { opacity: 0, y: 12 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { type: "spring", stiffness: 300, damping: 26 },
+  },
+};
+
+/* ─── Stat cards config ───────────────────────────────── */
+const STAT_CARDS = [
+  {
+    key: "total",
+    label: "Listed Vendors",
+    icon: Store,
+    tone: "orange",
+    subtitleKey: "categorySubtitle",
+  },
+  {
+    key: "online",
+    label: "Online Now",
+    icon: Wifi,
+    tone: "emerald",
+    subtitle: "Accepting orders",
+  },
+  {
+    key: "active",
+    label: "Active Accounts",
+    icon: CheckCircle2,
+    tone: "blue",
+    subtitle: "Enabled on page",
+  },
+  {
+    key: "blocked",
+    label: "Blocked",
+    icon: Ban,
+    tone: "rose",
+    subtitle: "Inactive on page",
+  },
+];
 
 const buildImageUrl = (path) => {
   if (!path) return null;
@@ -62,243 +108,213 @@ const buildImageUrl = (path) => {
   return `${STATIC_BASE}${clean}`;
 };
 
-// ─── Vendor Detail Modal ──────────────────────────────────
-const VendorDetailModal = ({ open, vendor, onClose, onBlock, onUnblock }) => {
-  const theme = useTheme();
-  if (!vendor) return null;
-
+/* ═══════════════════════════════════════════════════════
+   VENDOR DETAIL MODAL
+   ═══════════════════════════════════════════════════════ */
+function VendorDetailModal({ open, vendor, onClose, onBlock, onUnblock }) {
+  if (!open || !vendor) return null;
   const imageUrl = buildImageUrl(vendor.profileImage);
 
   return (
-    <Dialog
+    <AdminModal
       open={open}
       onClose={onClose}
-      maxWidth="md"
-      fullWidth
-      TransitionComponent={Fade}
-      PaperProps={{
-        sx: {
-          borderRadius: 4,
-          overflow: "hidden",
-          bgcolor: alpha(theme.palette.background.paper, 0.92),
-          backdropFilter: "blur(16px)",
-          border: `1px solid ${alpha(theme.palette.common.white, 0.15)}`,
-          boxShadow: `0 24px 80px ${alpha(theme.palette.common.black, 0.2)}`,
-        },
-      }}
-    >
-      {/* Gradient Header */}
-      <Box
-        sx={{
-          background: `linear-gradient(135deg, ${theme.palette.primary.main}, ${theme.palette.secondary.main})`,
-          p: 3,
-          pb: 2,
-          position: "relative",
-          overflow: "hidden",
-          "&::after": {
-            content: '""',
-            position: "absolute",
-            top: -60,
-            right: -60,
-            width: 200,
-            height: 200,
-            borderRadius: "50%",
-            background: alpha(theme.palette.common.white, 0.08),
-          },
-        }}
-      >
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Box display="flex" alignItems="center" gap={2}>
-            <Badge
-              overlap="circular"
-              anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-              badgeContent={
-                vendor.isOnline ? (
-                  <CircleIcon sx={{ color: "#4caf50", fontSize: 18 }} />
-                ) : (
-                  <CircleIcon sx={{ color: "#9e9e9e", fontSize: 18 }} />
-                )
-              }
+      title={vendor.businessName}
+      subtitle={`${vendor.businessType || "Vendor"} • ${vendor.ownerFirstName || ""} ${vendor.ownerLastName || ""}`.trim()}
+      icon={Store}
+      size="lg"
+      footer={
+        <>
+          <motion.div
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.97 }}
+            transition={springSnappy}
+          >
+            <button type="button" onClick={onClose} className={fmBtnSecondary}>
+              Close
+            </button>
+          </motion.div>
+          {vendor.isActive ? (
+            <motion.div
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
+              transition={springSnappy}
             >
-              <Avatar
-                src={imageUrl}
-                alt={vendor.businessName}
-                sx={{
-                  width: 64,
-                  height: 64,
-                  border: "3px solid rgba(255,255,255,0.3)",
-                  boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
-                  bgcolor: alpha(theme.palette.common.white, 0.2),
-                }}
+              <button
+                type="button"
+                onClick={() => onBlock(vendor._id)}
+                className={fmBtnDanger}
               >
-                {vendor.businessName?.charAt(0)}
-              </Avatar>
-            </Badge>
-            <Box>
-              <Typography variant="h6" fontWeight="bold" color="white">
-                {vendor.businessName}
-              </Typography>
-              <Typography variant="caption" color="rgba(255,255,255,0.85)">
-                {vendor.businessType} • {vendor.ownerFirstName}{" "}
-                {vendor.ownerLastName}
-              </Typography>
-            </Box>
-          </Box>
-          <IconButton onClick={onClose} sx={{ color: "rgba(255,255,255,0.8)" }}>
-            <CloseIcon />
-          </IconButton>
-        </Box>
-      </Box>
-
-      <DialogContent dividers sx={{ pt: 3, pb: 2 }}>
-        <Grid container spacing={3}>
-          <Grid item xs={12} md={6}>
-            <Typography
-              variant="subtitle2"
-              color="text.secondary"
-              gutterBottom
-              sx={{ fontWeight: 700, letterSpacing: 0.5 }}
+                <Ban className="w-4 h-4" />
+                Block Vendor
+              </button>
+            </motion.div>
+          ) : (
+            <motion.div
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.97 }}
+              transition={springSnappy}
             >
-              Contact Information
-            </Typography>
-            <Stack spacing={1.5}>
-              <Box display="flex" alignItems="center" gap={1.5}>
-                <EmailIcon fontSize="small" color="action" />
-                <Typography variant="body2">{vendor.email}</Typography>
-              </Box>
-              <Box display="flex" alignItems="center" gap={1.5}>
-                <PhoneIcon fontSize="small" color="action" />
-                <Typography variant="body2">{vendor.phone}</Typography>
-              </Box>
-              {vendor.address && (
-                <Box display="flex" alignItems="flex-start" gap={1.5}>
-                  <LocationIcon
-                    fontSize="small"
-                    color="action"
-                    sx={{ mt: 0.5 }}
-                  />
-                  <Typography variant="body2">
-                    {vendor.address.addressLine}
-                    {vendor.address.landmark && `, ${vendor.address.landmark}`}
-                    {vendor.address.city && `, ${vendor.address.city}`}
-                    {vendor.address.state && `, ${vendor.address.state}`}
-                    {vendor.address.pincode && ` - ${vendor.address.pincode}`}
-                  </Typography>
-                </Box>
-              )}
-            </Stack>
-          </Grid>
-
-          <Grid item xs={12} md={6}>
-            <Typography
-              variant="subtitle2"
-              color="text.secondary"
-              gutterBottom
-              sx={{ fontWeight: 700, letterSpacing: 0.5 }}
-            >
-              Performance
-            </Typography>
-            <Stack spacing={1.5}>
-              <Box display="flex" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  Total Orders
-                </Typography>
-                <Typography variant="body2" fontWeight="bold">
-                  {vendor.totalOrders || 0}
-                </Typography>
-              </Box>
-              <Box display="flex" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  Total Earnings
-                </Typography>
-                <Typography variant="body2" fontWeight="bold">
-                  ₹{vendor.totalEarnings || 0}
-                </Typography>
-              </Box>
-              <Box display="flex" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  Rating
-                </Typography>
-                <Typography variant="body2" fontWeight="bold">
-                  {vendor.rating ? `${vendor.rating} ⭐` : "N/A"}
-                </Typography>
-              </Box>
-              <Box display="flex" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  Commission
-                </Typography>
-                <Typography variant="body2" fontWeight="bold">
-                  {vendor.commissionPercentage || 0}%
-                </Typography>
-              </Box>
-              <Box display="flex" justifyContent="space-between">
-                <Typography variant="body2" color="text.secondary">
-                  Status
-                </Typography>
-                <Chip
-                  label={vendor.isActive ? "Active" : "Blocked"}
-                  color={vendor.isActive ? "success" : "error"}
-                  size="small"
-                  sx={{ fontWeight: 600 }}
-                />
-              </Box>
-            </Stack>
-          </Grid>
-
-          {vendor.description && (
-            <Grid item xs={12}>
-              <Typography
-                variant="subtitle2"
-                color="text.secondary"
-                gutterBottom
-                sx={{ fontWeight: 700, letterSpacing: 0.5 }}
+              <button
+                type="button"
+                onClick={() => onUnblock(vendor._id)}
+                className={fmBtnPrimary}
               >
-                About
-              </Typography>
-              <Typography variant="body2">{vendor.description}</Typography>
-            </Grid>
+                <CheckCircle2 className="w-4 h-4" />
+                Unblock Vendor
+              </button>
+            </motion.div>
           )}
-        </Grid>
-      </DialogContent>
+        </>
+      }
+    >
+      <motion.div
+        variants={modalContainer}
+        initial="hidden"
+        animate="visible"
+        className="space-y-5"
+      >
+        {/* Hero row */}
+        <motion.div
+          variants={modalItem}
+          className="flex flex-wrap items-center gap-4 p-4 border rounded-2xl border-slate-200 bg-gradient-to-br from-slate-50/90 to-white"
+        >
+          {imageUrl ? (
+            <img
+              src={imageUrl}
+              alt={vendor.businessName}
+              className="h-16 w-16 rounded-2xl object-cover ring-2 ring-[#e85d3a]/20"
+            />
+          ) : (
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#fdf6f0] text-xl font-bold text-[#e85d3a] ring-1 ring-[#e85d3a]/20">
+              {vendor.businessName?.charAt(0)?.toUpperCase() || "V"}
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <h3 className="text-lg font-bold truncate text-slate-900">
+              {vendor.businessName}
+            </h3>
+            <p className="text-xs capitalize text-slate-500">
+              {vendor.businessType} • Owner: {vendor.ownerFirstName}{" "}
+              {vendor.ownerLastName}
+            </p>
+            <div className="flex flex-wrap gap-2 mt-2">
+              <AdminBadge status={vendor.isOnline ? "Online" : "Offline"} />
+              <AdminBadge status={vendor.isActive ? "Active" : "Blocked"} />
+            </div>
+          </div>
+        </motion.div>
 
-      <DialogActions sx={{ p: 3, gap: 1 }}>
-        <Button onClick={onClose} variant="outlined" startIcon={<CloseIcon />}>
-          Close
-        </Button>
-        {vendor.isActive ? (
-          <Button
-            variant="contained"
-            color="error"
-            startIcon={<BlockIcon />}
-            onClick={() => onBlock(vendor._id)}
-            sx={{ borderRadius: 2, textTransform: "none" }}
+        {/* Contact + Performance */}
+        <motion.div
+          variants={modalItem}
+          className="grid grid-cols-1 gap-4 md:grid-cols-2"
+        >
+          <div className="p-4 space-y-3 bg-white border rounded-2xl border-slate-200">
+            <h4 className="text-xs font-bold tracking-wider uppercase text-slate-400">
+              Contact Information
+            </h4>
+            <div className="space-y-2.5 text-sm">
+              <motion.div
+                whileHover={{ x: 2 }}
+                transition={springSnappy}
+                className="flex items-center gap-2.5 text-slate-700"
+              >
+                <Mail className="w-4 h-4 shrink-0 text-slate-400" />
+                <span className="truncate">{vendor.email || "—"}</span>
+              </motion.div>
+              <motion.div
+                whileHover={{ x: 2 }}
+                transition={springSnappy}
+                className="flex items-center gap-2.5 text-slate-700"
+              >
+                <Phone className="w-4 h-4 shrink-0 text-slate-400" />
+                <span>{vendor.phone || "—"}</span>
+              </motion.div>
+              {vendor.address && (
+                <motion.div
+                  whileHover={{ x: 2 }}
+                  transition={springSnappy}
+                  className="flex items-start gap-2.5 text-slate-600"
+                >
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                  <span>
+                    {[
+                      vendor.address.addressLine,
+                      vendor.address.landmark,
+                      vendor.address.city,
+                      vendor.address.state,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                    {vendor.address.pincode
+                      ? ` - ${vendor.address.pincode}`
+                      : ""}
+                  </span>
+                </motion.div>
+              )}
+            </div>
+          </div>
+
+          <div className="p-4 space-y-3 bg-white border rounded-2xl border-slate-200">
+            <h4 className="text-xs font-bold tracking-wider uppercase text-slate-400">
+              Performance
+            </h4>
+            <div className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total Orders</span>
+                <span className="font-bold fm-tabular text-slate-900">
+                  {vendor.totalOrders || 0}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total Earnings</span>
+                <span className="font-bold fm-tabular text-slate-900">
+                  ₹{Number(vendor.totalEarnings || 0).toLocaleString("en-IN")}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Rating</span>
+                <span className="inline-flex items-center gap-1 font-bold text-amber-600">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  {vendor.rating || "N/A"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Commission</span>
+                <span className="font-bold fm-tabular text-slate-900">
+                  {vendor.commissionPercentage || 0}%
+                </span>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* About */}
+        {vendor.description && (
+          <motion.div
+            variants={modalItem}
+            className="p-4 border rounded-2xl border-slate-200 bg-slate-50/70"
           >
-            Block Vendor
-          </Button>
-        ) : (
-          <Button
-            variant="contained"
-            color="success"
-            startIcon={<UnblockIcon />}
-            onClick={() => onUnblock(vendor._id)}
-            sx={{ borderRadius: 2, textTransform: "none" }}
-          >
-            Unblock Vendor
-          </Button>
+            <h4 className="mb-1 text-xs font-bold tracking-wider uppercase text-slate-400">
+              About
+            </h4>
+            <p className="text-sm text-slate-700">{vendor.description}</p>
+          </motion.div>
         )}
-      </DialogActions>
-    </Dialog>
+      </motion.div>
+    </AdminModal>
   );
-};
+}
 
-// ─── Main Component ──────────────────────────────────────────
+/* ═══════════════════════════════════════════════════════
+   VENDOR LIST BY TYPE
+   ═══════════════════════════════════════════════════════ */
 const VendorListByType = ({ businessType, title, subtitle }) => {
-  const theme = useTheme();
-
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [total, setTotal] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
@@ -306,11 +322,11 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
   const [selectedVendor, setSelectedVendor] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
 
-  // Debounce search
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchTerm);
-    }, 500);
+      setPage(1);
+    }, 400);
     return () => clearTimeout(timer);
   }, [searchTerm]);
 
@@ -320,13 +336,19 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
     try {
       const params = {
         businessType,
-        page: page + 1,
+        page,
         limit: rowsPerPage,
         ...(debouncedSearch && { search: debouncedSearch }),
       };
       const res = await getAllVendorsApi(params);
-      setVendors(res.data?.vendors || res.vendors || []);
-      setTotal(res.data?.total || res.total || 0);
+      const list = res.data?.vendors || res.vendors || [];
+      setVendors(list);
+      setTotal(
+        res.data?.pagination?.total ??
+          res.data?.total ??
+          res.total ??
+          list.length,
+      );
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load vendors");
       setVendors([]);
@@ -345,8 +367,8 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
       toast.success("Vendor blocked successfully");
       fetchVendors();
       setModalOpen(false);
-    } catch (error) {
-      toast.error(error.response?.data?.message || "Failed to block vendor");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to block vendor");
     }
   };
 
@@ -356,8 +378,8 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
       toast.success("Vendor unblocked successfully");
       fetchVendors();
       setModalOpen(false);
-    } catch (error) {
-      toast.error(error.response?.data?.message || "Failed to unblock vendor");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to unblock vendor");
     }
   };
 
@@ -366,25 +388,6 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
     setModalOpen(true);
   };
 
-  const handleCloseModal = () => {
-    setModalOpen(false);
-    setSelectedVendor(null);
-  };
-
-  const handleRowClick = (vendor) => {
-    handleView(vendor);
-  };
-
-  const handleChangePage = (event, newPage) => {
-    setPage(newPage);
-  };
-
-  const handleChangeRowsPerPage = (event) => {
-    setRowsPerPage(parseInt(event.target.value, 10));
-    setPage(0);
-  };
-
-  // ─── Stats ─────────────────────────────────────────────────
   const stats = {
     total: vendors.length,
     active: vendors.filter((v) => v.isActive).length,
@@ -392,377 +395,306 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
     blocked: vendors.filter((v) => !v.isActive).length,
   };
 
-  // ─── Skeleton ──────────────────────────────────────────────
-  const SkeletonRow = () => (
-    <TableRow>
-      {[...Array(6)].map((_, i) => (
-        <TableCell key={i}>
-          <Skeleton variant="text" height={30} />
-        </TableCell>
-      ))}
-    </TableRow>
-  );
+  const statValues = {
+    total: total || stats.total,
+    online: stats.online,
+    active: stats.active,
+    blocked: stats.blocked,
+  };
+
+  const totalPages = Math.max(1, Math.ceil(total / rowsPerPage));
 
   return (
-    <>
-      <Paper
-        elevation={0}
-        sx={{
-          p: 3,
-          borderRadius: 4,
-          border: `1px solid ${alpha(theme.palette.divider, 0.5)}`,
-          bgcolor: alpha(theme.palette.background.paper, 0.7),
-          backdropFilter: "blur(12px)",
-          boxShadow: `0 8px 40px ${alpha(theme.palette.common.black, 0.05)}`,
-          overflow: "hidden",
-          transition: "box-shadow 0.2s",
-          "&:hover": {
-            boxShadow: `0 12px 60px ${alpha(theme.palette.common.black, 0.08)}`,
-          },
-        }}
+    <div className="mx-auto max-w-[1440px] space-y-6">
+      {/* ─── Header ─────────────────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={springSoft}
       >
-        {/* ─── Stats Bar ────────────────────────────────────── */}
-        <Box
-          display="flex"
-          flexWrap="wrap"
-          gap={2}
-          sx={{
-            mb: 3,
-            pb: 2,
-            borderBottom: `1px solid ${alpha(theme.palette.divider, 0.4)}`,
-          }}
-        >
-          <Box display="flex" alignItems="center" gap={1}>
-            <StoreIcon2 color="primary" fontSize="small" />
-            <Typography variant="body2" fontWeight="600">
-              {stats.total} {businessType} vendors
-            </Typography>
-          </Box>
-          <Box display="flex" alignItems="center" gap={1}>
-            <TrendingUpIcon color="success" fontSize="small" />
-            <Typography variant="body2" fontWeight="500" color="success.main">
-              {stats.online} online
-            </Typography>
-          </Box>
-          <Box display="flex" alignItems="center" gap={1} ml="auto">
-            <Chip
-              label={`${stats.active} active`}
-              size="small"
-              sx={{
-                bgcolor: alpha(theme.palette.success.main, 0.1),
-                color: theme.palette.success.main,
-                fontWeight: 600,
-              }}
-            />
-            <Chip
-              label={`${stats.blocked} blocked`}
-              size="small"
-              sx={{
-                bgcolor: alpha(theme.palette.error.main, 0.1),
-                color: theme.palette.error.main,
-                fontWeight: 600,
-              }}
-            />
-          </Box>
-        </Box>
+        <AdminPageHeader
+          badge="Partner Directory"
+          icon={Store}
+          title={title}
+          subtitle={subtitle}
+          actions={
+            <motion.button
+              type="button"
+              onClick={fetchVendors}
+              disabled={loading}
+              whileHover={loading ? {} : { y: -1, scale: 1.02 }}
+              whileTap={loading ? {} : { scale: 0.97 }}
+              transition={springSnappy}
+              className={fmBtnSecondary}
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${loading ? "animate-spin text-[#e85d3a]" : ""}`}
+              />
+              Refresh
+            </motion.button>
+          }
+        />
+      </motion.div>
 
-        {/* ─── Header ────────────────────────────────────────── */}
-        <Box
-          display="flex"
-          flexDirection={{ xs: "column", sm: "row" }}
-          justifyContent="space-between"
-          alignItems={{ xs: "stretch", sm: "center" }}
-          gap={2}
-          sx={{ mb: 3 }}
-        >
-          <Box>
-            <Typography variant="h5" fontWeight="bold" color="text.primary">
-              {title}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {subtitle || `All ${businessType} vendors`}
-            </Typography>
-          </Box>
-          <TextField
-            size="small"
-            placeholder="Search by name, phone, email..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <SearchIcon fontSize="small" />
-                </InputAdornment>
-              ),
-              sx: {
-                borderRadius: 3,
-                bgcolor: alpha(theme.palette.common.white, 0.8),
-                backdropFilter: "blur(4px)",
-                width: { xs: "100%", sm: 260 },
-              },
-            }}
-          />
-        </Box>
+      {/* ─── Error ──────────────────────────────── */}
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={springSoft}
+          >
+            <AdminErrorBanner message={error} onRetry={fetchVendors} />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-        {/* ─── Table ─────────────────────────────────────────── */}
-        {loading ? (
-          <Box sx={{ overflowX: "auto" }}>
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <TableCell>#</TableCell>
-                  <TableCell>Business</TableCell>
-                  <TableCell>Owner</TableCell>
-                  <TableCell>Contact</TableCell>
-                  <TableCell>Status</TableCell>
-                  <TableCell align="right">Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {[...Array(rowsPerPage)].map((_, i) => (
-                  <SkeletonRow key={i} />
+      {/* ─── Stat Cards ─────────────────────────── */}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {STAT_CARDS.map((card, idx) => {
+          const Icon = card.icon;
+          return (
+            <motion.div
+              key={card.key}
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{
+                delay: idx * 0.045,
+                type: "spring",
+                stiffness: 300,
+                damping: 24,
+              }}
+            >
+              <AdminStatCard
+                label={card.label}
+                value={statValues[card.key]}
+                subtitle={
+                  card.subtitleKey === "categorySubtitle"
+                    ? `${businessType} category`
+                    : card.subtitle
+                }
+                icon={Icon}
+                tone={card.tone}
+              />
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* ─── Filters ────────────────────────────── */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...springSoft, delay: 0.2 }}
+      >
+        <AdminSurface>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <AdminSearchInput
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onClear={() => setSearchTerm("")}
+              placeholder={`Search ${title.toLowerCase()} by name, owner, email or phone...`}
+              ariaLabel={`Search ${title}`}
+            />
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span>Rows:</span>
+              <select
+                aria-label="Rows per page"
+                value={rowsPerPage}
+                onChange={(e) => {
+                  setRowsPerPage(parseInt(e.target.value, 10));
+                  setPage(1);
+                }}
+                className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-[#e85d3a] focus:ring-4 focus:ring-[#e85d3a]/10"
+              >
+                {[5, 10, 25, 50].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
                 ))}
-              </TableBody>
-            </Table>
-          </Box>
-        ) : error ? (
-          <Alert severity="error" sx={{ my: 2, borderRadius: 3 }}>
-            {error}
-          </Alert>
-        ) : vendors.length === 0 ? (
-          <Box textAlign="center" py={6}>
-            <Typography variant="h6" color="text.secondary">
-              No {businessType} vendors found.
-            </Typography>
-          </Box>
-        ) : (
-          <>
-            <Box sx={{ overflowX: "auto" }}>
-              <Table>
-                <TableHead
-                  sx={{
-                    bgcolor: alpha(theme.palette.primary.light, 0.06),
-                    "& th": {
-                      fontWeight: 700,
-                      color: theme.palette.text.secondary,
-                      borderBottom: `2px solid ${theme.palette.divider}`,
-                    },
-                  }}
-                >
-                  <TableRow>
-                    <TableCell>#</TableCell>
-                    <TableCell>Business</TableCell>
-                    <TableCell>Owner</TableCell>
-                    <TableCell>Contact</TableCell>
-                    <TableCell>Status</TableCell>
-                    <TableCell align="right">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  <AnimatePresence>
-                    {vendors.map((vendor, index) => {
-                      const imageUrl = buildImageUrl(vendor.profileImage);
-                      const rowNumber = page * rowsPerPage + index + 1;
-                      return (
-                        <motion.tr
-                          key={vendor._id}
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.25, delay: index * 0.04 }}
-                          style={{
-                            display: "table-row",
-                            transition: "background 0.2s",
-                            cursor: "pointer",
-                          }}
-                          onClick={() => handleRowClick(vendor)}
-                          onMouseEnter={(e) =>
-                            (e.currentTarget.style.backgroundColor = alpha(
-                              theme.palette.primary.light,
-                              0.08,
-                            ))
-                          }
-                          onMouseLeave={(e) =>
-                            (e.currentTarget.style.backgroundColor =
-                              "transparent")
-                          }
-                        >
-                          <TableCell sx={{ fontWeight: 500 }}>
-                            {rowNumber}
-                          </TableCell>
-                          <TableCell>
-                            <Box display="flex" alignItems="center" gap={1.5}>
-                              <Avatar
+              </select>
+            </div>
+          </div>
+        </AdminSurface>
+      </motion.div>
+
+      {/* ─── Table ──────────────────────────────── */}
+      {loading && vendors.length === 0 ? (
+        <AdminLoadingState label={`Loading ${title.toLowerCase()}...`} />
+      ) : (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...springSoft, delay: 0.25 }}
+        >
+          <AdminTableWrapper ariaLabel={`${title} table`}>
+            <table className="w-full text-sm text-left border-collapse">
+              <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold tracking-wider text-slate-500 uppercase backdrop-blur-xs">
+                <tr>
+                  <th className="px-4 py-3.5">#</th>
+                  <th className="px-4 py-3.5">Business</th>
+                  <th className="px-4 py-3.5">Owner</th>
+                  <th className="px-4 py-3.5">Contact</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {vendors.length === 0 ? (
+                  <tr>
+                    <td colSpan={6}>
+                      <AdminEmptyState
+                        icon={Store}
+                        title={`No ${title.toLowerCase()} found`}
+                        description="Try clearing your search filter."
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  vendors.map((vendor, idx) => {
+                    const rowNumber = (page - 1) * rowsPerPage + idx + 1;
+                    const imageUrl = buildImageUrl(vendor.profileImage);
+                    return (
+                      <motion.tr
+                        key={vendor._id}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          delay: Math.min(idx * 0.02, 0.25),
+                          duration: 0.32,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        onClick={() => handleView(vendor)}
+                        className="group cursor-pointer transition-colors duration-150 hover:bg-[#fdf6f0]/60 active:bg-[#fdf6f0]"
+                      >
+                        <td className="fm-tabular px-4 py-3.5 text-xs font-semibold text-slate-500">
+                          {rowNumber}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-3">
+                            {imageUrl ? (
+                              <img
                                 src={imageUrl}
                                 alt={vendor.businessName}
-                                sx={{
-                                  width: 40,
-                                  height: 40,
-                                  bgcolor: alpha(
-                                    theme.palette.primary.main,
-                                    0.1,
-                                  ),
-                                  border: `2px solid ${alpha(
-                                    theme.palette.primary.main,
-                                    0.15,
-                                  )}`,
-                                }}
-                              >
-                                {vendor.businessName?.charAt(0)}
-                              </Avatar>
-                              <Box>
-                                <Typography variant="body2" fontWeight="600">
-                                  {vendor.businessName}
-                                </Typography>
-                                <Typography
-                                  variant="caption"
-                                  color="text.secondary"
-                                >
-                                  {vendor.businessType}
-                                </Typography>
-                              </Box>
-                            </Box>
-                          </TableCell>
-                          <TableCell>
-                            {vendor.ownerFirstName} {vendor.ownerLastName}
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2">
-                              {vendor.email}
-                            </Typography>
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              {vendor.phone}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Stack
-                              direction="row"
-                              spacing={0.5}
-                              alignItems="center"
-                              flexWrap="wrap"
-                            >
-                              <Chip
-                                label={vendor.isOnline ? "Online" : "Offline"}
-                                color={vendor.isOnline ? "success" : "default"}
-                                size="small"
-                                sx={{ fontWeight: 600, borderRadius: 1.5 }}
+                                className="object-cover w-10 h-10 transition-transform duration-200 shrink-0 rounded-xl ring-1 ring-slate-200 group-hover:scale-105"
                               />
-                              {!vendor.isActive && (
-                                <Chip
-                                  label="Blocked"
-                                  color="error"
-                                  size="small"
-                                  sx={{ fontWeight: 600, borderRadius: 1.5 }}
-                                />
-                              )}
-                            </Stack>
-                          </TableCell>
-                          <TableCell align="right">
-                            <Tooltip title="View Details">
-                              <IconButton
-                                size="small"
+                            ) : (
+                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#fdf6f0] text-sm font-bold text-[#e85d3a] ring-1 ring-[#e85d3a]/15 transition-colors group-hover:bg-[#e85d3a]/10">
+                                {vendor.businessName
+                                  ?.charAt(0)
+                                  ?.toUpperCase() || "V"}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-slate-900 transition-colors group-hover:text-[#d44d2b]">
+                                {vendor.businessName}
+                              </p>
+                              <p className="text-xs capitalize text-slate-500">
+                                {vendor.businessType}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5 text-slate-700">
+                          {vendor.ownerFirstName} {vendor.ownerLastName}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="text-xs font-medium text-slate-800">
+                            {vendor.email}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {vendor.phone}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <AdminBadge
+                              status={vendor.isOnline ? "Online" : "Offline"}
+                            />
+                            {!vendor.isActive && (
+                              <AdminBadge status="Blocked" />
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <motion.button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleView(vendor);
+                              }}
+                              whileHover={{ scale: 1.12, y: -1 }}
+                              whileTap={{ scale: 0.9 }}
+                              transition={springSnappy}
+                              title="View details"
+                              className="flex items-center justify-center w-8 h-8 transition-colors bg-white border rounded-lg border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </motion.button>
+                            {vendor.isActive ? (
+                              <motion.button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleView(vendor);
+                                  handleBlock(vendor._id);
                                 }}
-                                sx={{
-                                  color: theme.palette.info.main,
-                                  "&:hover": {
-                                    bgcolor: alpha(
-                                      theme.palette.info.main,
-                                      0.1,
-                                    ),
-                                  },
-                                }}
+                                whileHover={{ scale: 1.12, y: -1 }}
+                                whileTap={{ scale: 0.9 }}
+                                transition={springSnappy}
+                                title="Block vendor"
+                                className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white"
                               >
-                                <ViewIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                            {vendor.isActive ? (
-                              <Tooltip title="Block Vendor">
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleBlock(vendor._id);
-                                  }}
-                                  sx={{
-                                    "&:hover": {
-                                      bgcolor: alpha(
-                                        theme.palette.error.main,
-                                        0.1,
-                                      ),
-                                    },
-                                  }}
-                                >
-                                  <BlockIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
+                                <Ban className="w-4 h-4" />
+                              </motion.button>
                             ) : (
-                              <Tooltip title="Unblock Vendor">
-                                <IconButton
-                                  size="small"
-                                  color="success"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleUnblock(vendor._id);
-                                  }}
-                                  sx={{
-                                    "&:hover": {
-                                      bgcolor: alpha(
-                                        theme.palette.success.main,
-                                        0.1,
-                                      ),
-                                    },
-                                  }}
-                                >
-                                  <UnblockIcon fontSize="small" />
-                                </IconButton>
-                              </Tooltip>
+                              <motion.button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleUnblock(vendor._id);
+                                }}
+                                whileHover={{ scale: 1.12, y: -1 }}
+                                whileTap={{ scale: 0.9 }}
+                                transition={springSnappy}
+                                title="Unblock vendor"
+                                className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                              </motion.button>
                             )}
-                          </TableCell>
-                        </motion.tr>
-                      );
-                    })}
-                  </AnimatePresence>
-                </TableBody>
-              </Table>
-            </Box>
-            <TablePagination
-              rowsPerPageOptions={[5, 10, 25, 50]}
-              component="div"
-              count={total}
-              rowsPerPage={rowsPerPage}
-              page={page}
-              onPageChange={handleChangePage}
-              onRowsPerPageChange={handleChangeRowsPerPage}
-              sx={{
-                borderTop: `1px solid ${alpha(theme.palette.divider, 0.5)}`,
-                mt: 1,
-                "& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows":
-                  {
-                    fontWeight: 500,
-                    color: theme.palette.text.secondary,
-                  },
-              }}
-            />
-          </>
-        )}
-      </Paper>
+                          </div>
+                        </td>
+                      </motion.tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
 
-      {/* ─── Vendor Detail Modal ────────────────────────────── */}
+            <AdminPagination
+              page={page}
+              totalPages={totalPages}
+              total={total}
+              onPageChange={setPage}
+              itemLabel="vendors"
+            />
+          </AdminTableWrapper>
+        </motion.div>
+      )}
+
       <VendorDetailModal
         open={modalOpen}
         vendor={selectedVendor}
-        onClose={handleCloseModal}
+        onClose={() => {
+          setModalOpen(false);
+          setSelectedVendor(null);
+        }}
         onBlock={handleBlock}
         onUnblock={handleUnblock}
       />
-    </>
+    </div>
   );
 };
 

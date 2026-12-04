@@ -1,21 +1,33 @@
 // src/utils/helpers.js
 
+import { API_BASE_URL } from "../config/serverUrls";
+
 // ─── Static base URL for images ────────────────────────────
-// This should match your backend static file serving URL.
-// In production, you might use an environment variable.
+const apiOrigin = new URL(API_BASE_URL, window.location.origin).origin;
+const configuredStaticBase = import.meta.env?.VITE_STATIC_BASE;
+const configuredStaticUrl = configuredStaticBase
+  ? new URL(configuredStaticBase, window.location.origin)
+  : null;
+const isLoopbackHost = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(
+  configuredStaticUrl?.hostname,
+);
 const STATIC_BASE =
-  import.meta.env?.VITE_STATIC_BASE ||
-  "https://food-delivery-platform-ypx6.onrender.com";
+  configuredStaticUrl && !(import.meta.env.PROD && isLoopbackHost)
+    ? configuredStaticUrl.origin
+    : apiOrigin;
 
 // ─── Build a full image URL from a relative path ──────────
 export const buildImageUrl = (imagePath) => {
-  if (!imagePath) return null;
+  if (typeof imagePath !== "string" || !imagePath.trim()) return null;
+  const normalizedPath = imagePath.trim();
   // If it's already a full URL, return as is
-  if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
-    return imagePath;
+  if (/^https?:\/\//i.test(normalizedPath)) {
+    return normalizedPath;
   }
   // Remove leading slash if present to avoid double slashes
-  const cleanPath = imagePath.startsWith("/") ? imagePath : `/${imagePath}`;
+  const cleanPath = normalizedPath.startsWith("/")
+    ? normalizedPath
+    : `/${normalizedPath}`;
   return `${STATIC_BASE}${cleanPath}`;
 };
 

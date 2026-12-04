@@ -29,6 +29,10 @@ export const formatNotification = (notification) => ({
 
   audience: notification.audience,
 
+  relatedEntityId: notification.relatedEntityId,
+
+  relatedEntityType: notification.relatedEntityType,
+
   createdAt: notification.createdAt,
 
   updatedAt: notification.updatedAt,
@@ -41,7 +45,8 @@ export const formatNotification = (notification) => ({
 ===================================================== */
 
 export const emitNotification = (notification) => {
-  const io = getIO();
+  const io = getIO({ optional: true });
+  if (!io) return;
 
   const payload = formatNotification(notification);
 
@@ -112,5 +117,53 @@ export const createAndSendNotification = async (data) => {
 
   emitNotification(notification);
 
+  return notification;
+};
+
+export const createAdminEventNotification = async ({
+  dedupeKey,
+  senderId,
+  senderType,
+  senderName = "",
+  title,
+  message,
+  type,
+  relatedEntityId,
+  relatedEntityType,
+}) => {
+  const notificationData = {
+    dedupeKey,
+    sender: {
+      id: senderId,
+      type: senderType,
+      name: senderName,
+    },
+    title,
+    message,
+    type,
+    audience: {
+      type: "role",
+      roles: ["admin"],
+    },
+    relatedEntityId,
+    relatedEntityType,
+  };
+
+  let result;
+  try {
+    result = await Notification.updateOne(
+      { dedupeKey },
+      { $setOnInsert: notificationData },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+  }
+
+  const notification = await Notification.findOne({ dedupeKey });
+  if (!notification) {
+    throw new Error("Admin event notification could not be persisted");
+  }
+  if (result?.upsertedCount) emitNotification(notification);
   return notification;
 };

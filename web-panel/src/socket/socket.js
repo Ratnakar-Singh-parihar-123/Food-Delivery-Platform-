@@ -1,8 +1,5 @@
 import { io } from "socket.io-client";
-
-const SOCKET_URL =
-  import.meta.env.VITE_SOCKET_URL ||
-  "https://food-delivery-platform-ypx6.onrender.com";
+import { SOCKET_URL } from "../config/serverUrls";
 
 export const socket = io(SOCKET_URL, {
   autoConnect: false,
@@ -10,4 +7,5 @@ export const socket = io(SOCKET_URL, {
   withCredentials: true,
 
   transports: ["websocket", "polling"],
+  tryAllTransports: true,
 });

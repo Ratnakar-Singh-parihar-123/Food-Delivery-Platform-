@@ -34,8 +34,6 @@ export const protectUser = asyncHandler(async (req, res, next) => {
     throw new ApiError(401, "Authentication required");
   }
 
-  console.log(`🔑 Token received: ${token.substring(0, 15)}...`);
-
   // ✅ Added "houseTiffin" role
   const roles = [
     {
@@ -115,6 +113,16 @@ export const protectAdmin = asyncHandler(async (req, res, next) => {
     // ✅ use req.userType
     throw new ApiError(403, "Admin access required");
   }
+  next();
+});
+// Vendor-only middleware
+export const protectVendor = asyncHandler(async (req, res, next) => {
+  await protectUser(req, res, () => {});
+
+  if (req.userType !== "vendor") {
+    throw new ApiError(403, "Vendor access required");
+  }
+
   next();
 });
 

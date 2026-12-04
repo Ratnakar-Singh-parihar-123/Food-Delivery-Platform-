@@ -35,4 +35,9 @@ const riderPayoutSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now },
 });
 
+riderPayoutSchema.index(
+  { riderId: 1, periodStart: 1, periodEnd: 1 },
+  { unique: true },
+);
+
 export default mongoose.model("RiderPayout", riderPayoutSchema);

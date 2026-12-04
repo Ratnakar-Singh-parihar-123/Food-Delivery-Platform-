@@ -8,12 +8,12 @@ import { VendorProvider } from "./context/VendorContext";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <SocketProvider>
-      <AdminProvider>
-        <VendorProvider>
+    <AdminProvider>
+      <VendorProvider>
+        <SocketProvider>
           <App />
-        </VendorProvider>
-      </AdminProvider>
-    </SocketProvider>
+        </SocketProvider>
+      </VendorProvider>
+    </AdminProvider>
   </React.StrictMode>,
 );

@@ -59,7 +59,6 @@ const deliverySchema = new mongoose.Schema(
 );
 
 deliverySchema.index({ riderId: 1, status: 1 });
-deliverySchema.index({ orderId: 1 });
 deliverySchema.index({ currentLocation: "2dsphere" });
 
 const Delivery =

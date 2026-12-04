@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
+import { useAppTheme } from '../theme/ThemeContext';
 
 const BRAND_LETTERS = ['F', 'o', 'o', 'd', 'M', 'i', 't', 'r', 'a'];
 
@@ -16,6 +17,8 @@ export default function AppLogo({
   animationDelay = 50,
   onAnimationComplete,
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const logoOpacity = useRef(new Animated.Value(0)).current;
   const logoScale = useRef(new Animated.Value(0.72)).current;
   const logoTranslateY = useRef(new Animated.Value(-24)).current;
@@ -47,9 +50,9 @@ export default function AppLogo({
     [],
   );
 
-  const primaryColor = light ? '#ffffff' : '#ff5a1f';
+  const primaryColor = light ? colors.onPrimary : colors.primary;
 
-  const secondaryColor = light ? 'rgba(255,255,255,0.9)' : '#374151';
+  const secondaryColor = light ? 'rgba(255,255,255,0.9)' : colors.text;
 
   useEffect(() => {
     if (!autoPlay) {
@@ -251,13 +254,14 @@ export default function AppLogo({
     logoScale,
     logoTranslateY,
     onAnimationComplete,
+    setFinalAnimationValues,
     taglineOpacity,
     taglineTranslateY,
     underlineOpacity,
     underlineScaleX,
   ]);
 
-  const setFinalAnimationValues = () => {
+  const setFinalAnimationValues = useCallback(() => {
     logoOpacity.setValue(1);
     logoScale.setValue(1);
     logoTranslateY.setValue(0);
@@ -282,7 +286,22 @@ export default function AppLogo({
       letter.translateY.setValue(0);
       letter.scale.setValue(1);
     });
-  };
+  }, [
+    domainOpacity,
+    domainTranslateY,
+    glowOpacity,
+    glowScale,
+    imageOpacity,
+    imageScale,
+    letterAnimations,
+    logoOpacity,
+    logoScale,
+    logoTranslateY,
+    taglineOpacity,
+    taglineTranslateY,
+    underlineOpacity,
+    underlineScaleX,
+  ]);
 
   return (
     <Animated.View style={[styles.wrapper, animatedStyle]}>
@@ -355,7 +374,7 @@ export default function AppLogo({
                           ? primaryColor
                           : light
                           ? '#ffffff'
-                          : '#1f2937',
+                          : colors.title,
 
                         opacity: animation.opacity,
 
@@ -394,7 +413,7 @@ export default function AppLogo({
 
                 backgroundColor: light
                   ? 'rgba(255,255,255,0.7)'
-                  : 'rgba(255,90,31,0.4)',
+                  : colors.primaryBorder,
 
                 transform: [{ scaleX: underlineScaleX }],
               },
@@ -406,7 +425,7 @@ export default function AppLogo({
               style={[
                 styles.tagline,
                 {
-                  color: light ? 'rgba(255,255,255,0.86)' : '#6b7280',
+                  color: light ? 'rgba(255,255,255,0.86)' : colors.muted,
 
                   opacity: taglineOpacity,
 
@@ -423,7 +442,7 @@ export default function AppLogo({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = colors => StyleSheet.create({
   wrapper: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -436,7 +455,7 @@ const styles = StyleSheet.create({
 
   glow: {
     position: 'absolute',
-    backgroundColor: '#ff9a70',
+    backgroundColor: colors.primaryLight,
   },
 
   lightGlow: {
@@ -449,12 +468,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
 
     // Slight off-white, plain white se premium lagega
-    backgroundColor: '#fffdfb',
+    backgroundColor: colors.surface,
 
     borderWidth: 2,
     borderColor: 'rgba(255,255,255,0.95)',
 
-    shadowColor: '#9a3412',
+    shadowColor: colors.shadowColor,
     shadowOffset: {
       width: 0,
       height: 12,
@@ -466,9 +485,9 @@ const styles = StyleSheet.create({
   },
 
   lightLogoContainer: {
-    backgroundColor: '#fffdfb',
+    backgroundColor: colors.surface,
     borderColor: 'rgba(255,255,255,0.95)',
-    shadowColor: '#7c2d12',
+    shadowColor: colors.shadowColor,
   },
 
   imageWrapper: {

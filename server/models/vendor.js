@@ -47,6 +47,178 @@ const timingSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const tableBookingSlotSchema = new mongoose.Schema({
+  label: { type: String, trim: true, required: true, maxlength: 60 },
+  startTime: {
+    type: String,
+    required: true,
+    match: /^([01]\d|2[0-3]):[0-5]\d$/,
+  },
+  endTime: {
+    type: String,
+    required: true,
+    match: /^([01]\d|2[0-3]):[0-5]\d$/,
+  },
+  capacity: { type: Number, required: true, min: 1, max: 500 },
+  tableTypes: {
+    type: [{ type: String, trim: true, maxlength: 40 }],
+    default: () => [],
+  },
+});
+
+const tableBookingSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    startsAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+    bookingFeePaise: { type: Number, default: 0, min: 0, max: 100000000 },
+    maxDaysInAdvance: { type: Number, default: 30, min: 1, max: 365 },
+    maxGuests: { type: Number, default: 12, min: 1, max: 100 },
+    days: {
+      type: [
+        {
+          type: String,
+          enum: [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+          ],
+        },
+      ],
+      default: () => [],
+    },
+    slots: { type: [tableBookingSlotSchema], default: () => [] },
+    blockedDates: {
+      type: [{ type: String, match: /^\d{4}-\d{2}-\d{2}$/ }],
+      default: () => [],
+    },
+  },
+  { _id: false },
+);
+
+const vendorEventPackageSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  description: { type: String, trim: true, maxlength: 500, default: "" },
+  basePricePaise: { type: Number, min: 0, required: true },
+  pricePerGuestPaise: { type: Number, min: 0, default: 0 },
+  minimumGuests: { type: Number, min: 1, max: 1000, default: 1 },
+  maximumGuests: { type: Number, min: 1, max: 1000, required: true },
+  durationMinutes: { type: [{ type: Number, min: 15, max: 1440 }], default: () => [] },
+  facilities: { type: [{ type: String, trim: true, maxlength: 80 }], default: () => [] },
+  isActive: { type: Boolean, default: true },
+});
+
+const vendorEventBookingSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    startsAt: { type: Date, default: null },
+    expiresAt: { type: Date, default: null },
+    guestCapacity: { type: Number, min: 1, max: 2000, default: 1 },
+    supportedEventTypes: {
+      type: [
+        {
+          type: String,
+          enum: [
+            "birthday_party",
+            "anniversary",
+            "family_function",
+            "corporate_event",
+            "private_gathering",
+            "other",
+          ],
+        },
+      ],
+      default: () => [],
+    },
+    availableDays: {
+      type: [
+        {
+          type: String,
+          enum: [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+          ],
+        },
+      ],
+      default: () => [],
+    },
+    availableStartTimes: {
+      type: [{ type: String, match: /^([01]\d|2[0-3]):[0-5]\d$/ }],
+      default: () => [],
+    },
+    blockedDates: {
+      type: [{ type: String, match: /^\d{4}-\d{2}-\d{2}$/ }],
+      default: () => [],
+    },
+    facilities: {
+      type: [{ type: String, trim: true, maxlength: 80 }],
+      default: () => [],
+    },
+    packages: { type: [vendorEventPackageSchema], default: () => [] },
+  },
+  { _id: false },
+);
+
+const vendorGalleryImageSchema = new mongoose.Schema({
+  url: { type: String, required: true, trim: true },
+  category: {
+    type: String,
+    enum: ["cover", "exterior", "interior", "dining", "food", "additional"],
+    default: "additional",
+  },
+  altText: { type: String, trim: true, maxlength: 120, default: "" },
+  mimeType: {
+    type: String,
+    enum: ["image/jpeg", "image/png", "image/webp"],
+  },
+  sizeBytes: { type: Number, min: 0, max: 8 * 1024 * 1024, default: 0 },
+  sortOrder: { type: Number, min: 0, default: 0 },
+  isCover: { type: Boolean, default: false },
+  moderationStatus: {
+    type: String,
+    enum: ["pending", "approved", "rejected"],
+    default: "approved",
+  },
+  moderationReason: { type: String, trim: true, maxlength: 500, default: "" },
+  reviewedAt: { type: Date, default: null },
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+  uploadedAt: { type: Date, default: Date.now },
+});
+
+const vendorCommissionOverrideRuleSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: null },
+    type: { type: String, enum: ["percentage", "fixed"], default: null },
+    rateBps: { type: Number, min: 0, max: 10000, default: null },
+    fixedPaise: { type: Number, min: 0, default: null },
+  },
+  { _id: false },
+);
+
+const vendorCommissionOverridesSchema = new mongoose.Schema(
+  {
+    foodOrders: { type: vendorCommissionOverrideRuleSchema, default: undefined },
+    tableReservations: {
+      type: vendorCommissionOverrideRuleSchema,
+      default: undefined,
+    },
+    eventBookings: {
+      type: vendorCommissionOverrideRuleSchema,
+      default: undefined,
+    },
+  },
+  { _id: false },
+);
+
 /* =====================================================
    DOCUMENT
 ===================================================== */
@@ -72,8 +244,38 @@ const bankSchema = new mongoose.Schema(
     accountNumber: { type: String, trim: true, default: "", select: false },
     ifscCode: { type: String, uppercase: true, trim: true, default: "" },
     bankName: { type: String, trim: true, default: "" },
+    branchName: { type: String, trim: true, default: "" },
     upiId: { type: String, trim: true, default: "" },
     isVerified: { type: Boolean, default: false },
+    verificationStatus: {
+      type: String,
+      enum: ["not_submitted", "pending", "verified", "rejected", "requires_correction"],
+      default: "not_submitted",
+      index: true,
+    },
+    submittedAt: { type: Date, default: null },
+    verificationRemarks: { type: String, trim: true, maxlength: 1000, default: "" },
+    verifiedAt: { type: Date, default: null },
+    verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+    verificationHistory: {
+      type: [
+        new mongoose.Schema(
+          {
+            status: {
+              type: String,
+              enum: ["pending", "verified", "rejected", "requires_correction"],
+              required: true,
+            },
+            remarks: { type: String, trim: true, maxlength: 1000, default: "" },
+            actorId: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+            actorName: { type: String, trim: true, default: "" },
+            createdAt: { type: Date, default: Date.now },
+          },
+          { _id: false },
+        ),
+      ],
+      default: () => [],
+    },
   },
   { _id: false },
 );
@@ -111,10 +313,6 @@ const vendorSchema = new mongoose.Schema(
 
     // ─── Business ──────────────────────────────────────
     businessName: { type: String, required: true, trim: true, index: true },
-    averagePreparationTime: {
-      type: Number, // in minutes
-      default: 30,
-    },
     isVeg: {
       type: Boolean,
       default: false, // true if vendor only serves vegetarian
@@ -153,6 +351,7 @@ const vendorSchema = new mongoose.Schema(
     // ─── Media ──────────────────────────────────────────
     profileImage: { type: String, default: "" },
     coverImage: { type: String, default: "" },
+    gallery: { type: [vendorGalleryImageSchema], default: () => [] },
 
     // ─── Address ────────────────────────────────────────
     address: { type: addressSchema, default: () => ({}) },
@@ -169,6 +368,14 @@ const vendorSchema = new mongoose.Schema(
         { day: "saturday" },
         { day: "sunday" },
       ],
+    },
+    tableBooking: {
+      type: tableBookingSchema,
+      default: () => ({}),
+    },
+    eventBooking: {
+      type: vendorEventBookingSchema,
+      default: () => ({}),
     },
 
     // ─── Documents ──────────────────────────────────────
@@ -221,6 +428,13 @@ const vendorSchema = new mongoose.Schema(
 
     // ─── Finance ─────────────────────────────────────────
     commissionPercentage: { type: Number, min: 0, max: 100, default: 15 },
+    commissionOverrideBps: { type: Number, min: 0, max: 10000, default: null },
+    commissionOverrides: {
+      type: vendorCommissionOverridesSchema,
+      default: undefined,
+    },
+    razorpayLinkedAccountId: { type: String, default: "", select: false },
+    razorpayLinkedAccountVerified: { type: Boolean, default: false },
     minimumOrderAmount: { type: Number, min: 0, default: 0 },
     averagePreparationTime: { type: Number, min: 5, default: 30 },
 

@@ -1,614 +1,295 @@
-// screens/partner/TiffinScreen.js
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
+  ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
-  StatusBar,
-  Image,
   RefreshControl,
-  Animated,
-  Dimensions,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
-const { width } = Dimensions.get('window');
-
-// ─── DUMMY DATA WITH RELIABLE AVATARS ────────────────────
-const DUMMY_SUBSCRIPTIONS = [
-  {
-    id: 'S1',
-    customer: 'Rahul Sharma',
-    avatar:
-      'https://ui-avatars.com/api/?name=Rahul+Sharma&background=random&size=80',
-    plan: 'Weekly',
-    meals: 'Lunch',
-    status: 'active',
-    nextDelivery: 'Today, 12:30 PM',
-    mealsCount: 5,
-    total: '₹600',
-    startDate: '01 Aug 2026',
-    endDate: '31 Aug 2026',
-    deliveryAddress: '123, MG Road, Indore',
-    phone: '+91 98765 43210',
-    deliveryDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-    mealsList: ['Thali', 'Dal Rice', 'Paneer'],
-  },
-  {
-    id: 'S2',
-    customer: 'Priya Patel',
-    avatar:
-      'https://ui-avatars.com/api/?name=Priya+Patel&background=random&size=80',
-    plan: 'Monthly',
-    meals: 'Dinner',
-    status: 'active',
-    nextDelivery: 'Tomorrow, 8:00 PM',
-    mealsCount: 30,
-    total: '₹2400',
-    startDate: '15 Jul 2026',
-    endDate: '14 Aug 2026',
-    deliveryAddress: '45, New Colony, Indore',
-    phone: '+91 98765 43211',
-    deliveryDays: ['All days'],
-    mealsList: ['Thali', 'Biryani', 'Chapati'],
-  },
-  {
-    id: 'S3',
-    customer: 'Amit Singh',
-    avatar:
-      'https://ui-avatars.com/api/?name=Amit+Singh&background=random&size=80',
-    plan: 'Daily',
-    meals: 'Lunch',
-    status: 'paused',
-    nextDelivery: 'Paused until 25 Aug',
-    mealsCount: 0,
-    total: '₹0',
-    startDate: '01 Jun 2026',
-    endDate: '30 Jun 2026',
-    deliveryAddress: '78, Saket Nagar, Indore',
-    phone: '+91 98765 43212',
-    deliveryDays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-    mealsList: ['Thali', 'Dal Rice'],
-  },
-  {
-    id: 'S4',
-    customer: 'Kavita Reddy',
-    avatar:
-      'https://ui-avatars.com/api/?name=Kavita+Reddy&background=random&size=80',
-    plan: 'Weekly',
-    meals: 'Lunch + Dinner',
-    status: 'active',
-    nextDelivery: 'Today, 1:00 PM',
-    mealsCount: 7,
-    total: '₹840',
-    startDate: '20 Jul 2026',
-    endDate: '20 Aug 2026',
-    deliveryAddress: '12, Vijay Nagar, Indore',
-    phone: '+91 98765 43213',
-    deliveryDays: ['Mon', 'Wed', 'Fri'],
-    mealsList: ['Special Thali', 'Biryani'],
-  },
-  {
-    id: 'S5',
-    customer: 'Mohan Kumar',
-    avatar:
-      'https://ui-avatars.com/api/?name=Mohan+Kumar&background=random&size=80',
-    plan: 'Monthly',
-    meals: 'Dinner',
-    status: 'completed',
-    nextDelivery: 'Completed on 15 Aug',
-    mealsCount: 28,
-    total: '₹2240',
-    startDate: '15 Jul 2026',
-    endDate: '14 Aug 2026',
-    deliveryAddress: '34, Bhanwar Kuwa, Indore',
-    phone: '+91 98765 43214',
-    deliveryDays: ['All days'],
-    mealsList: ['Thali', 'Chapati'],
-  },
-];
-
-const TAB_DATA = [
-  { id: 'Active', label: 'Active', icon: 'checkmark-circle-outline' },
-  { id: 'Paused', label: 'Paused', icon: 'pause-outline' },
-  { id: 'History', label: 'History', icon: 'time-outline' },
-];
-
-// ─── COMPACT SUBSCRIPTION CARD ──────────────────────────
-const SubscriptionCard = ({ item, onAction, onPress }) => {
-  const statusColor =
-    item.status === 'active'
-      ? COLORS.success
-      : item.status === 'paused'
-      ? '#f59e0b'
-      : '#9ca3af';
-
-  const statusIcon =
-    item.status === 'active'
-      ? 'checkmark-circle'
-      : item.status === 'paused'
-      ? 'pause'
-      : 'checkmark-done';
-
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-
-  const handlePressIn = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 0.97,
-      useNativeDriver: true,
-      tension: 150,
-      friction: 15,
-    }).start();
-  };
-
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      useNativeDriver: true,
-      tension: 150,
-      friction: 15,
-    }).start();
-  };
-
-  return (
-    <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
-      <Pressable
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        onPress={() => onPress(item)}
-        style={styles.cardWrapper}
-      >
-        <View style={styles.card}>
-          {/* Row 1: Avatar + Customer + Status */}
-          <View style={styles.cardHeader}>
-            <Image source={{ uri: item.avatar }} style={styles.avatar} />
-            <View style={styles.customerInfo}>
-              <Text style={styles.customerName} numberOfLines={1}>
-                {item.customer}
-              </Text>
-              <Text style={styles.planDetails}>
-                {item.plan} · {item.meals}
-              </Text>
-            </View>
-            <View
-              style={[styles.statusBadge, { backgroundColor: statusColor }]}
-            >
-              <Ionicons name={statusIcon} size={10} color={COLORS.white} />
-              <Text style={styles.statusText}>{item.status}</Text>
-            </View>
-          </View>
-
-          {/* Row 2: Compact details in a single line */}
-          <View style={styles.detailRowCompact}>
-            <View style={styles.detailItem}>
-              <Ionicons
-                name="calendar-outline"
-                size={12}
-                color={COLORS.muted}
-              />
-              <Text style={styles.detailTextCompact} numberOfLines={1}>
-                {item.nextDelivery}
-              </Text>
-            </View>
-            <View style={styles.detailItem}>
-              <Ionicons
-                name="restaurant-outline"
-                size={12}
-                color={COLORS.muted}
-              />
-              <Text style={styles.detailTextCompact}>
-                {item.mealsCount} meals
-              </Text>
-            </View>
-            <View style={styles.detailItem}>
-              <Ionicons name="cash-outline" size={12} color={COLORS.muted} />
-              <Text style={styles.detailTextCompact}>{item.total}</Text>
-            </View>
-          </View>
-
-          {/* Row 3: Action buttons */}
-          <View style={styles.cardFooter}>
-            {item.status === 'active' && (
-              <Pressable
-                style={[styles.actionBtn, { backgroundColor: '#f59e0b' }]}
-                onPress={() => onAction('pause', item.id)}
-              >
-                <Ionicons name="pause" size={12} color={COLORS.white} />
-                <Text style={styles.actionText}>Pause</Text>
-              </Pressable>
-            )}
-            {item.status === 'paused' && (
-              <Pressable
-                style={[styles.actionBtn, { backgroundColor: COLORS.success }]}
-                onPress={() => onAction('resume', item.id)}
-              >
-                <Ionicons name="play" size={12} color={COLORS.white} />
-                <Text style={styles.actionText}>Resume</Text>
-              </Pressable>
-            )}
-            <Pressable
-              style={[styles.actionBtn, { backgroundColor: COLORS.primary }]}
-              onPress={() => onAction('view', item.id)}
-            >
-              <Ionicons name="eye-outline" size={12} color={COLORS.white} />
-              <Text style={styles.actionText}>View</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Pressable>
-    </Animated.View>
-  );
+const EMPTY_FORM = {
+  name: '',
+  description: '',
+  price: '',
+  duration: '',
+  mealsPerDay: '1',
+  includes: '',
 };
 
-// ─── MAIN SCREEN ──────────────────────────────────────────
-const TiffinScreen = ({ navigation }) => {
-  const [activeTab, setActiveTab] = useState('Active');
-  const [subscriptions, setSubscriptions] = useState(DUMMY_SUBSCRIPTIONS);
-  const [filteredData, setFilteredData] = useState([]);
+const TiffinScreen = () => {
+  const [plans, setPlans] = useState([]);
+  const [activeTab, setActiveTab] = useState('active');
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [editingPlan, setEditingPlan] = useState(null);
+  const [formVisible, setFormVisible] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const loadPlans = useCallback(async () => {
+    try {
+      const response = await tiffinHouseApi.getSubscriptionPlans();
+      setPlans(response.data?.data || []);
+    } catch (error) {
+      Alert.alert('Plans unavailable', error.message || 'Unable to load plans');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let filtered;
-    if (activeTab === 'Active') {
-      filtered = subscriptions.filter(s => s.status === 'active');
-    } else if (activeTab === 'Paused') {
-      filtered = subscriptions.filter(s => s.status === 'paused');
-    } else {
-      filtered = subscriptions.filter(s => s.status === 'completed');
+    loadPlans();
+  }, [loadPlans]);
+
+  const visiblePlans = plans.filter(plan =>
+    activeTab === 'active' ? plan.isActive : !plan.isActive,
+  );
+
+  const openNewPlan = () => {
+    setEditingPlan(null);
+    setForm(EMPTY_FORM);
+    setFormVisible(true);
+  };
+
+  const openEditPlan = plan => {
+    setEditingPlan(plan);
+    setForm({
+      name: plan.name || '',
+      description: plan.description || '',
+      price: String(plan.price ?? ''),
+      duration: String(plan.duration ?? ''),
+      mealsPerDay: String(plan.mealsPerDay ?? 1),
+      includes: (plan.includes || []).join(', '),
+    });
+    setFormVisible(true);
+  };
+
+  const savePlan = async () => {
+    const price = Number(form.price);
+    const duration = Number(form.duration);
+    const mealsPerDay = Number(form.mealsPerDay);
+    if (!form.name.trim() || !Number.isFinite(price) || price <= 0 ||
+      !Number.isInteger(duration) || duration <= 0 ||
+      !Number.isInteger(mealsPerDay) || mealsPerDay <= 0) {
+      Alert.alert('Check plan details', 'Enter a name, positive price, duration and meals per day.');
+      return;
     }
-    setFilteredData(filtered);
-  }, [activeTab, subscriptions]);
 
-  // ─── HANDLERS ────────────────────────────────────────────
-  const handleAction = (action, id) => {
-    if (action === 'pause') {
-      setSubscriptions(prev =>
-        prev.map(item =>
-          item.id === id ? { ...item, status: 'paused' } : item,
-        ),
-      );
-      alert(`Subscription ${id} paused`);
-    } else if (action === 'resume') {
-      setSubscriptions(prev =>
-        prev.map(item =>
-          item.id === id ? { ...item, status: 'active' } : item,
-        ),
-      );
-      alert(`Subscription ${id} resumed`);
-    } else if (action === 'view') {
-      const item = subscriptions.find(s => s.id === id);
-      if (item)
-        navigation.navigate('SubscriptionDetail', { subscription: item });
+    const payload = {
+      name: form.name.trim(),
+      description: form.description.trim(),
+      price,
+      duration,
+      mealsPerDay,
+      includes: form.includes.split(',').map(item => item.trim()).filter(Boolean),
+    };
+    setSaving(true);
+    try {
+      if (editingPlan) {
+        await tiffinHouseApi.updateSubscriptionPlan(editingPlan._id, payload);
+      } else {
+        await tiffinHouseApi.createSubscriptionPlan(payload);
+      }
+      setFormVisible(false);
+      await loadPlans();
+    } catch (error) {
+      Alert.alert('Plan could not be saved', error.message || 'Please try again');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleCardPress = item => {
-    navigation.navigate('SubscriptionDetail', { subscription: item });
+  const deactivatePlan = async plan => {
+    try {
+      await tiffinHouseApi.deleteSubscriptionPlan(plan._id);
+      await loadPlans();
+    } catch (error) {
+      Alert.alert('Plan could not be deactivated', error.message || 'Please try again');
+    }
   };
 
-  // ─── PULL‑TO‑REFRESH ─────────────────────────────────────
-  const onRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setSubscriptions(DUMMY_SUBSCRIPTIONS);
-      setRefreshing(false);
-    }, 1200);
-  };
-
-  // ─── RENDER TABS (SLIM) ──────────────────────────────────
-  const renderTabs = () => (
-    <View style={styles.tabContainer}>
-      {TAB_DATA.map(tab => {
-        const isActive = activeTab === tab.id;
-        const count = subscriptions.filter(s =>
-          tab.id === 'Active'
-            ? s.status === 'active'
-            : tab.id === 'Paused'
-            ? s.status === 'paused'
-            : s.status === 'completed',
-        ).length;
-
-        return (
-          <Pressable
-            key={tab.id}
-            style={[styles.tab, isActive && styles.activeTab]}
-            onPress={() => setActiveTab(tab.id)}
-          >
-            <Ionicons
-              name={tab.icon}
-              size={16}
-              color={isActive ? COLORS.white : COLORS.muted}
-            />
-            <Text style={[styles.tabText, isActive && styles.activeTabText]}>
-              {tab.label}
-            </Text>
-            {count > 0 && (
-              <View
-                style={[styles.tabBadge, isActive && styles.activeTabBadge]}
-              >
-                <Text
-                  style={[
-                    styles.tabBadgeText,
-                    isActive && styles.activeTabBadgeText,
-                  ]}
-                >
-                  {count}
-                </Text>
-              </View>
-            )}
+  const renderPlan = ({ item }) => (
+    <View style={styles.planCard}>
+      <View style={styles.planHeader}>
+        <View style={styles.planIcon}>
+          <Ionicons name="restaurant-outline" size={20} color={COLORS.primary} />
+        </View>
+        <View style={styles.planHeading}>
+          <Text style={styles.planName}>{item.name}</Text>
+          <Text style={styles.planDuration}>{item.duration} days · {item.mealsPerDay} meals/day</Text>
+        </View>
+        <Text style={styles.planPrice}>₹{Number(item.price).toFixed(2)}</Text>
+      </View>
+      {!!item.description && <Text style={styles.description}>{item.description}</Text>}
+      {!!item.includes?.length && (
+        <Text style={styles.includes}>Includes: {item.includes.join(', ')}</Text>
+      )}
+      <View style={styles.cardActions}>
+        <Pressable style={styles.editButton} onPress={() => openEditPlan(item)}>
+          <Ionicons name="create-outline" size={16} color={COLORS.primary} />
+          <Text style={styles.editText}>Edit</Text>
+        </Pressable>
+        {item.isActive && (
+          <Pressable style={styles.deactivateButton} onPress={() => deactivatePlan(item)}>
+            <Ionicons name="pause-circle-outline" size={16} color="#b45309" />
+            <Text style={styles.deactivateText}>Deactivate</Text>
           </Pressable>
-        );
-      })}
+        )}
+      </View>
     </View>
   );
 
-  // ─── EMPTY STATE ─────────────────────────────────────────
-  const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
-      <Ionicons name="calendar-outline" size={48} color={COLORS.muted} />
-      <Text style={styles.emptyTitle}>No subscriptions</Text>
-      <Text style={styles.emptySubtitle}>
-        {activeTab === 'Active'
-          ? 'You have no active subscriptions.'
-          : activeTab === 'Paused'
-          ? 'No paused subscriptions.'
-          : 'No completed subscriptions yet.'}
-      </Text>
-    </View>
+  const renderField = (key, placeholder, options = {}) => (
+    <TextInput
+      key={key}
+      style={[styles.input, options.multiline && styles.multiline]}
+      placeholder={placeholder}
+      placeholderTextColor={COLORS.muted}
+      value={form[key]}
+      onChangeText={value => setForm(current => ({ ...current, [key]: value }))}
+      keyboardType={options.keyboardType}
+      multiline={options.multiline}
+      editable={!saving}
+    />
   );
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <View style={styles.container}>
-        {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>Tiffin Management</Text>
-          <Pressable
-            style={styles.manageButton}
-            onPress={() => alert('Manage subscriptions')}
-          >
-            <Ionicons name="options-outline" size={22} color={COLORS.title} />
+          <Text style={styles.headerTitle}>Meal Plans</Text>
+          <Pressable style={styles.addButton} onPress={openNewPlan}>
+            <Ionicons name="add" size={20} color={COLORS.white} />
+            <Text style={styles.addButtonText}>Add plan</Text>
           </Pressable>
         </View>
 
-        {/* Tabs */}
-        {renderTabs()}
+        <Text style={styles.notice}>
+          These are plans offered by your kitchen. Customer subscriptions, billing and pause/resume actions are not supported by the current backend.
+        </Text>
 
-        {/* List */}
-        <FlatList
-          data={filteredData}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <SubscriptionCard
-              item={item}
-              onAction={handleAction}
-              onPress={handleCardPress}
-            />
-          )}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={renderEmpty}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
-            />
-          }
-        />
+        {formVisible && (
+          <View style={styles.formCard}>
+            <Text style={styles.formTitle}>{editingPlan ? 'Edit plan' : 'New plan'}</Text>
+            {renderField('name', 'Plan name')}
+            {renderField('description', 'Description', { multiline: true })}
+            <View style={styles.fieldRow}>
+              {renderField('price', 'Price (₹)', { keyboardType: 'decimal-pad' })}
+              {renderField('duration', 'Duration (days)', { keyboardType: 'number-pad' })}
+            </View>
+            <View style={styles.fieldRow}>
+              {renderField('mealsPerDay', 'Meals per day', { keyboardType: 'number-pad' })}
+              {renderField('includes', 'Includes (comma separated)')}
+            </View>
+            <View style={styles.formActions}>
+              <Pressable
+                style={styles.cancelButton}
+                onPress={() => setFormVisible(false)}
+                disabled={saving}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.saveButton} onPress={savePlan} disabled={saving}>
+                {saving ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.saveText}>Save plan</Text>}
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        <View style={styles.tabs}>
+          {['active', 'inactive'].map(tab => (
+            <Pressable
+              key={tab}
+              style={[styles.tab, activeTab === tab && styles.activeTab]}
+              onPress={() => setActiveTab(tab)}
+            >
+              <Text style={[styles.tabText, activeTab === tab && styles.activeTabText]}>
+                {tab === 'active' ? 'Active' : 'Inactive'} ({plans.filter(plan => Boolean(plan.isActive) === (tab === 'active')).length})
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+        ) : (
+          <FlatList
+            data={visiblePlans}
+            keyExtractor={item => item._id}
+            renderItem={renderPlan}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>No {activeTab} meal plans.</Text>
+            }
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => {
+                  setRefreshing(true);
+                  loadPlans();
+                }}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
+          />
+        )}
       </View>
     </SafeAreaView>
   );
 };
 
-// ─── STYLES ──────────────────────────────────────────────
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
   container: { flex: 1, paddingHorizontal: 16, paddingTop: 8 },
-
-  // ─── HEADER ──────────────────────────────────────────────
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: COLORS.title,
-  },
-  manageButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.white,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-
-  // ─── TABS (SLIM) ─────────────────────────────────────────
-  tabContainer: {
-    flexDirection: 'row',
-    marginBottom: 14,
-    gap: 8,
-  },
-  tab: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: '#f0ece8',
-    gap: 4,
-    height: 34,
-  },
-  activeTab: {
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 4,
-  },
-  tabText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  activeTabText: {
-    color: COLORS.white,
-  },
-  tabBadge: {
-    backgroundColor: 'rgba(0,0,0,0.06)',
-    borderRadius: 10,
-    paddingHorizontal: 5,
-    minWidth: 18,
-    alignItems: 'center',
-    paddingVertical: 1,
-  },
-  activeTabBadge: {
-    backgroundColor: 'rgba(255,255,255,0.25)',
-  },
-  tabBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  activeTabBadgeText: {
-    color: COLORS.white,
-  },
-
-  // ─── CARD (COMPACT) ──────────────────────────────────────
-  listContent: {
-    paddingBottom: 80,
-  },
-  cardWrapper: {
-    marginBottom: 10,
-  },
-  card: {
-    backgroundColor: COLORS.white,
-    borderRadius: 14,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#f0ece8',
-    marginRight: 10,
-  },
-  customerInfo: {
-    flex: 1,
-  },
-  customerName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  planDetails: {
-    fontSize: 11,
-    color: COLORS.muted,
-    marginTop: 0,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 10,
-    gap: 2,
-  },
-  statusText: {
-    color: COLORS.white,
-    fontSize: 8,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-
-  detailRowCompact: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-    paddingVertical: 4,
-    borderTopWidth: 1,
-    borderTopColor: '#f1f3f5',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f1f3f5',
-  },
-  detailItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  detailTextCompact: {
-    fontSize: 11,
-    color: COLORS.text,
-  },
-
-  cardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 6,
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 16,
-    gap: 3,
-  },
-  actionText: {
-    color: COLORS.white,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-
-  // ─── EMPTY STATE ─────────────────────────────────────────
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginTop: 8,
-  },
-  emptySubtitle: {
-    fontSize: 12,
-    color: COLORS.muted,
-    marginTop: 2,
-    textAlign: 'center',
-  },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  headerTitle: { fontSize: 24, fontWeight: '900', color: COLORS.title },
+  addButton: { backgroundColor: COLORS.primary, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  addButtonText: { color: COLORS.white, fontWeight: '700', fontSize: 12 },
+  notice: { color: COLORS.muted, fontSize: 12, lineHeight: 18, marginBottom: 12 },
+  tabs: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  tab: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, backgroundColor: '#f0ece8' },
+  activeTab: { backgroundColor: COLORS.primary },
+  tabText: { color: COLORS.text, fontSize: 12, fontWeight: '700' },
+  activeTabText: { color: COLORS.white },
+  listContent: { paddingBottom: 80 },
+  planCard: { backgroundColor: COLORS.white, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: COLORS.border, marginBottom: 10 },
+  planHeader: { flexDirection: 'row', alignItems: 'center' },
+  planIcon: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#fff2e9', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  planHeading: { flex: 1 },
+  planName: { color: COLORS.title, fontSize: 15, fontWeight: '800' },
+  planDuration: { color: COLORS.muted, fontSize: 11, marginTop: 3 },
+  planPrice: { color: COLORS.primary, fontSize: 15, fontWeight: '800' },
+  description: { color: COLORS.text, fontSize: 12, marginTop: 10 },
+  includes: { color: COLORS.muted, fontSize: 11, marginTop: 5 },
+  cardActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 12 },
+  editButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, backgroundColor: '#fff2e9' },
+  editText: { color: COLORS.primary, fontSize: 11, fontWeight: '700' },
+  deactivateButton: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 16, backgroundColor: '#fff7ed' },
+  deactivateText: { color: '#b45309', fontSize: 11, fontWeight: '700' },
+  formCard: { backgroundColor: COLORS.white, borderRadius: 14, padding: 14, borderWidth: 1, borderColor: COLORS.border, marginBottom: 12 },
+  formTitle: { color: COLORS.title, fontWeight: '800', fontSize: 16, marginBottom: 8 },
+  fieldRow: { flexDirection: 'row', gap: 8 },
+  input: { flex: 1, minHeight: 42, borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: COLORS.title, fontSize: 12, marginTop: 8 },
+  multiline: { minHeight: 64, textAlignVertical: 'top' },
+  formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 12 },
+  cancelButton: { paddingHorizontal: 14, paddingVertical: 9 },
+  cancelText: { color: COLORS.muted, fontWeight: '700', fontSize: 12 },
+  saveButton: { minWidth: 90, alignItems: 'center', backgroundColor: COLORS.primary, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9 },
+  saveText: { color: COLORS.white, fontWeight: '700', fontSize: 12 },
+  loader: { flex: 1, marginTop: 40 },
+  emptyText: { color: COLORS.muted, textAlign: 'center', marginTop: 36 },
 });
 
 export default TiffinScreen;

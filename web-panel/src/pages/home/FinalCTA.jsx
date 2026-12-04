@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
-  Star,
   X,
   Smartphone,
   Bike,
@@ -74,20 +73,14 @@ const categories = [
   },
 ];
 
-const restaurants = [
+const restaurantPreviews = [
   {
-    name: "Spice Kitchen",
-    cuisine: "Indian • Chinese",
-    rating: "4.8",
-    time: "25 min",
+    label: "Explore local menus",
     image:
       "https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=300&q=80",
   },
   {
-    name: "Burger Point",
-    cuisine: "Burger • Fast Food",
-    rating: "4.7",
-    time: "20 min",
+    label: "Find a new favourite",
     image:
       "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=300&q=80",
   },
@@ -103,16 +96,16 @@ function FoodDeliveryAppScreen() {
         <div className="flex items-center justify-between">
           <div>
             <p className="text-[6px] font-medium text-white/70">
-              Delivering to
+              Delivery location
             </p>
             <div className="mt-0.5 flex items-center gap-1">
               <MapPin className="h-2.5 w-2.5 fill-white" />
-              <span className="text-[8px] font-extrabold">Home, Nagod</span>
+              <span className="text-[8px] font-extrabold">Choose an address</span>
               <ChevronRight className="h-2.5 w-2.5 rotate-90" />
             </div>
           </div>
           <div className="relative flex h-7 w-7 items-center justify-center rounded-full border border-white/30 bg-white/20 text-[8px] font-extrabold backdrop-blur">
-            RS
+            FM
             <span className="absolute top-0 right-0 w-2 h-2 bg-green-400 border border-orange-500 rounded-full" />
           </div>
         </div>
@@ -137,19 +130,19 @@ function FoodDeliveryAppScreen() {
         <div className="relative overflow-hidden rounded-xl bg-gradient-to-r from-gray-950 to-gray-800 p-2.5 text-white shadow-md">
           <div className="relative z-10 max-w-[65%]">
             <span className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[5px] font-bold uppercase">
-              Today&apos;s offer
+              Discover FoodMitra
             </span>
             <p className="mt-1.5 text-[9px] font-extrabold leading-tight">
-              Get 40% off on your first order
+              Browse local categories and menus
             </p>
             <button className="mt-1.5 flex items-center gap-1 text-[6px] font-bold text-orange-400">
-              Order now
+              Explore
               <ArrowRight className="w-2 h-2" />
             </button>
           </div>
           <img
             src="https://images.unsplash.com/photo-1571091718767-18b5b1457add?auto=format&fit=crop&w=180&q=80"
-            alt="Food offer"
+            alt="Food discovery"
             className="absolute -right-2 top-0 h-full w-[42%] rotate-3 object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-orange-500/10" />
@@ -189,39 +182,26 @@ function FoodDeliveryAppScreen() {
             </span>
           </div>
           <div className="mt-2 space-y-2">
-            {restaurants.map((restaurant) => (
+            {restaurantPreviews.map((restaurant) => (
               <div
-                key={restaurant.name}
+                key={restaurant.label}
                 className="flex gap-2 rounded-xl bg-white p-1.5 shadow-sm"
               >
                 <img
                   src={restaurant.image}
-                  alt={restaurant.name}
+                  alt="Food inspiration"
                   className="object-cover w-16 rounded-lg h-14 shrink-0"
                 />
                 <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
                   <div>
                     <p className="truncate text-[7px] font-extrabold">
-                      {restaurant.name}
+                      {restaurant.label}
                     </p>
                     <p className="mt-0.5 truncate text-[5px] text-gray-400">
-                      {restaurant.cuisine}
+                      Discover restaurants and menus
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-[5px] text-gray-500">
-                    <span className="flex items-center gap-0.5 font-bold text-green-600">
-                      <Star className="w-2 h-2 fill-green-600" />
-                      {restaurant.rating}
-                    </span>
-                    <span className="h-0.5 w-0.5 rounded-full bg-gray-300" />
-                    <span className="flex items-center gap-0.5">
-                      <Clock3 className="w-2 h-2" />
-                      {restaurant.time}
-                    </span>
-                    <span className="ml-auto rounded bg-orange-50 px-1 py-0.5 font-bold text-orange-500">
-                      Free delivery
-                    </span>
-                  </div>
+                  <span className="text-[5px] text-gray-500">See available options</span>
                 </div>
               </div>
             ))}
@@ -240,9 +220,6 @@ function FoodDeliveryAppScreen() {
         </div>
         <div className="relative -mt-6 flex h-9 w-9 items-center justify-center rounded-full border-4 border-[#f7f7f7] bg-gradient-to-br from-orange-500 to-red-500 text-white shadow-lg">
           <ShoppingBag className="h-3.5 w-3.5" />
-          <span className="absolute -right-0.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-gray-950 text-[5px] font-bold">
-            2
-          </span>
         </div>
         <div className="flex flex-col items-center gap-0.5 text-gray-400">
           <Clock3 className="h-2.5 w-2.5" />
@@ -545,7 +522,7 @@ export default function FinalCTA() {
               </button>
             </motion.div>
 
-            {/* QR preview + rating */}
+            {/* QR download preview */}
             <motion.div
               initial={{ opacity: 0, y: 15 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -560,7 +537,7 @@ export default function FinalCTA() {
                 aria-label="Open QR code"
               >
                 <QRCodeSVG
-                  value={buildQrUrl(selectedQrApp) || "https://foodmitra.app"}
+                  value={buildQrUrl(selectedQrApp)}
                   size={56}
                   level="M"
                   fgColor="#111827"
@@ -577,27 +554,11 @@ export default function FinalCTA() {
                 </p>
               </div>
 
-              <div className="hidden w-px h-11 bg-white/10 sm:block" />
-
-              <div>
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Star
-                      key={star}
-                      className="w-4 h-4 text-yellow-400 fill-yellow-400"
-                    />
-                  ))}
-                </div>
-                <p className="mt-1.5 text-xs text-gray-400">
-                  <strong className="text-white">4.8</strong> from 2,000+
-                  customers
-                </p>
-              </div>
             </motion.div>
 
-            <div className="flex items-center gap-2 mt-6 text-xs text-gray-500">
-              <ShieldCheck className="w-4 h-4 text-green-400" />
-              Safe download • Secure payments • No hidden charges
+            <div className="flex items-center gap-2 mt-6 text-xs text-gray-400">
+              <ShieldCheck className="w-4 h-4 text-orange-400" />
+              Customer and delivery apps are available for Android.
             </div>
           </div>
 
@@ -676,11 +637,11 @@ export default function FinalCTA() {
                 </span>
                 <div>
                   <p className="text-xs font-extrabold text-white">
-                    Rahul is on the way
+                    Delivery updates
                   </p>
                   <p className="mt-1 flex items-center gap-1 text-[10px] text-gray-400">
                     <Clock3 className="w-3 h-3 text-orange-400" />
-                    Arriving in 12 minutes
+                    Follow the order journey
                   </p>
                 </div>
               </div>
@@ -693,9 +654,9 @@ export default function FinalCTA() {
               className="absolute left-[8%] top-[12%] z-10 hidden h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 to-orange-400 text-center text-gray-950 shadow-xl shadow-orange-500/20 lg:flex"
             >
               <span className="text-xs font-black leading-tight">
-                40%
+                Local
                 <br />
-                OFF
+                favourites
               </span>
             </motion.div>
           </div>

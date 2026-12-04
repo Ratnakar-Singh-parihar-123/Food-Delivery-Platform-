@@ -1,58 +1,72 @@
-// screens/CartScreen.js
-import React, { useState, useEffect } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-  TouchableOpacity,
-  Image,
-  Alert,
-} from 'react-native';
+import AppText from '../components/common/AppText';
+import React, { useMemo, useState, useEffect } from 'react';
+import { Pressable, ScrollView, StatusBar, StyleSheet, View, Image, Alert, Platform } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useFocusEffect } from '@react-navigation/native';
+
 import ScreenHeader from '../components/ScreenHeader';
+import DietaryBadge from '../components/DietaryBadge';
+import QuantityStepper from '../components/QuantityStepper';
+import EmptyState from '../components/EmptyState';
 import { useAppUI } from '../context/AppUIContext';
+import { useAppTheme } from '../theme/ThemeContext';
+import { getCustomerProfile } from '../api/customerApi';
+import { getCartBrowseTarget } from '../utils/cartNavigation';
+import { getFoodItemImageUri } from '../utils/foodImageHelper';
 
-const BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryLight: '#FF8A5C',
-  primaryDark: '#E04A1A',
-  background: '#F8F9FC',
-  white: '#FFFFFF',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  border: '#EAEAEF',
-  soft: '#FFF0EA',
-  success: '#22C55E',
-  shadow: 'rgba(0,0,0,0.08)',
-  cardBg: '#FFFFFF',
-};
+function CartItemThumbnail({ imageUrl, styles }) {
+  const [imageFailed, setImageFailed] = useState(false);
 
-const buildImageUrl = path => {
-  if (!path) return null;
-  if (path.startsWith('http')) return path;
-  const clean = path.startsWith('/') ? path : `/${path}`;
-  return `${BASE_URL}${clean}`;
-};
+  useEffect(() => setImageFailed(false), [imageUrl]);
+
+  return imageUrl && !imageFailed ? (
+    <Image
+      source={{ uri: imageUrl }}
+      style={styles.itemImg}
+      resizeMode="cover"
+      onError={() => setImageFailed(true)}
+    />
+  ) : (
+    <View style={styles.itemPlaceholder}>
+      <AppText style={{ fontSize: 24 }}>🍲</AppText>
+    </View>
+  );
+}
 
 export default function CartScreen({ navigation, route }) {
-  const { addToCart, cartItems, cartTotal, clearCart, decreaseCartItem } =
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const { addToCart, cartItems, cartTotal, clearCart, decreaseCartItem, removeFromCart } =
     useAppUI();
 
   const [selectedAddress, setSelectedAddress] = useState(null);
+
+  // Auto-load default address from profile on mount
+  useEffect(() => {
+    const loadDefaultAddress = async () => {
+      try {
+        const response = await getCustomerProfile();
+        const customer = response?.data?.customer;
+        const addresses = customer?.addresses || [];
+        const defaultAddr = addresses.find(a => a.isDefault) || addresses[0];
+        if (defaultAddr && !selectedAddress) {
+          setSelectedAddress(defaultAddr);
+        }
+      } catch (_) {
+        // Silently fail – user can manually select address
+      }
+    };
+    loadDefaultAddress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (route.params?.selectedAddress) {
       setSelectedAddress(route.params.selectedAddress);
       navigation.setParams({ selectedAddress: undefined });
     }
-  }, [route.params?.selectedAddress]);
+  }, [navigation, route.params?.selectedAddress]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -60,15 +74,20 @@ export default function CartScreen({ navigation, route }) {
         setSelectedAddress(route.params.selectedAddress);
         navigation.setParams({ selectedAddress: undefined });
       }
-    }, [route.params?.selectedAddress]),
+    }, [navigation, route.params?.selectedAddress]),
   );
-
-  const deliveryFee = cartItems.length ? 1 : 0;
-  const platformFee = cartItems.length ? 1 : 0;
-  const grandTotal = cartTotal + deliveryFee + platformFee;
 
   const openAddressSelection = () => {
     navigation.navigate('SelectAddress', { selectMode: true });
+  };
+
+  const navigateToHome = () => {
+    navigation.navigate('MainTabs', { screen: 'Home' });
+  };
+
+  const handleAddMoreDishes = () => {
+    const target = getCartBrowseTarget(cartItems[0]);
+    navigation.navigate(target.name, target.params);
   };
 
   const handleCheckout = () => {
@@ -77,7 +96,8 @@ export default function CartScreen({ navigation, route }) {
       return;
     }
     if (!selectedAddress) {
-      Alert.alert('Address Required', 'Please select a delivery address.');
+      Alert.alert('Address Required', 'Please select a delivery address to proceed.');
+      openAddressSelection();
       return;
     }
     navigation.navigate('OrderSummary', {
@@ -85,6 +105,7 @@ export default function CartScreen({ navigation, route }) {
       deliveryAddress: selectedAddress,
       directOrder: false,
       vendorId: cartItems[0]?.vendorId,
+      vendorType: cartItems[0]?.vendorType || 'vendor',
     });
   };
 
@@ -95,66 +116,36 @@ export default function CartScreen({ navigation, route }) {
     });
   };
 
-  const renderItem = (item, index) => {
-    const imageUrl = buildImageUrl(item.image);
-    return (
-      <TouchableOpacity
-        key={item.id || index}
-        style={styles.itemRow}
-        activeOpacity={0.7}
-        onPress={() => handleItemPress(item)}
-      >
-        <View style={styles.itemImageWrapper}>
-          {imageUrl ? (
-            <Image
-              source={{ uri: imageUrl }}
-              style={styles.itemImage}
-              resizeMode="cover"
-            />
-          ) : (
-            <View style={styles.emojiPlaceholder}>
-              <Text style={styles.emoji}>🍽️</Text>
-            </View>
-          )}
-        </View>
-        <View style={styles.itemDetails}>
-          <Text style={styles.itemName} numberOfLines={1}>
-            {item.name}
-          </Text>
-          <Text style={styles.itemRestaurant} numberOfLines={1}>
-            {item.vendorName || item.restaurant || 'Restaurant'}
-          </Text>
-          <Text style={styles.itemPrice}>₹{item.price}</Text>
-        </View>
-        <View style={styles.counter}>
-          <Pressable
-            onPress={() => decreaseCartItem(item.id)}
-            style={styles.counterButton}
-          >
-            <Ionicons name="remove" size={16} color={COLORS.primary} />
-          </Pressable>
-          <Text style={styles.quantity}>{item.quantity}</Text>
-          <Pressable
-            onPress={() => addToCart(item)}
-            style={styles.counterButton}
-          >
-            <Ionicons name="add" size={16} color={COLORS.primary} />
-          </Pressable>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  const vendorName =
+    cartItems[0]?.vendorName ||
+    cartItems[0]?.vendor?.businessName ||
+    'Restaurant details unavailable';
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
 
+      {/* Screen Header */}
       <ScreenHeader
         navigation={navigation}
         title="Your Cart"
-        subtitle={`${cartItems.length} items`}
+        subtitle={`${cartItems.length} ${
+          cartItems.length === 1 ? 'item' : 'items'
+        }`}
         rightIcon={cartItems.length ? 'trash-outline' : undefined}
-        onRightPress={clearCart}
+        onRightPress={() => {
+          Alert.alert(
+            'Clear Cart?',
+            'Are you sure you want to remove all items from your cart?',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Clear', style: 'destructive', onPress: clearCart },
+            ],
+          );
+        }}
       />
 
       <ScrollView
@@ -162,476 +153,640 @@ export default function CartScreen({ navigation, route }) {
         contentContainerStyle={styles.scrollContent}
       >
         {!cartItems.length ? (
-          <View style={styles.empty}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="cart-outline" size={40} color={COLORS.primary} />
-            </View>
-            <Text style={styles.emptyTitle}>Cart is empty</Text>
-            <Text style={styles.emptyText}>
-              Add your favourite dishes from restaurants near you.
-            </Text>
-          </View>
+          <EmptyState
+            icon="cart-outline"
+            title="Your cart is empty"
+            subtitle="Explore delicious meals from nearby restaurants and homely tiffin houses!"
+            buttonText="Browse Food"
+            onButtonPress={navigateToHome}
+          />
         ) : (
           <>
-            {/* Restaurant Summary */}
+            {/* Restaurant info card */}
             <View style={styles.restaurantCard}>
-              <View style={styles.restaurantIcon}>
-                <Ionicons name="restaurant" size={22} color="#fff" />
+              <View style={styles.restaurantIconWrap}>
+                <Ionicons
+                  name={
+                    cartItems[0]?.vendorType === 'tiffinHouse'
+                      ? 'home-outline'
+                      : 'restaurant'
+                  }
+                  size={20}
+                  color={colors.primary}
+                />
               </View>
               <View style={styles.restaurantInfo}>
-                <Text style={styles.restaurantName}>Your Order</Text>
-                <Text style={styles.restaurantMeta}>
-                  {cartItems.length} items · Est. 30–35 min
-                </Text>
-              </View>
-              <View style={styles.restaurantBadge}>
-                <Text style={styles.restaurantBadgeText}>
-                  ₹{cartTotal.toFixed(0)}
-                </Text>
+                <AppText numberOfLines={1} style={styles.restaurantName}>
+                  {vendorName}
+                </AppText>
+                <AppText style={styles.restaurantMeta}>Order summary</AppText>
               </View>
             </View>
 
-            {/* Items List */}
+            {/* Cart Items Card */}
             <View style={styles.itemsCard}>
-              {cartItems.map((item, index) => (
-                <React.Fragment key={item.id || index}>
-                  {renderItem(item, index)}
-                  {index < cartItems.length - 1 && (
-                    <View style={styles.divider} />
-                  )}
-                </React.Fragment>
-              ))}
+              {cartItems.map((item, index) => {
+                const imageUrl = getFoodItemImageUri(item);
+                const isVeg =
+                  item.isVeg ??
+                  (item.dietary
+                    ? item.dietary === 'veg'
+                    : item.foodType
+                      ? item.foodType === 'veg'
+                      : item.category === 'veg'
+                        ? true
+                        : item.category === 'non-veg'
+                          ? false
+                          : null);
+                const itemTotal = (Number(item.price) || 0) * (item.quantity || 1);
+
+                return (
+                  <View key={item.id || index}>
+                    <Pressable
+                      style={styles.itemRow}
+                      onPress={() => handleItemPress(item)}
+                    >
+                      <View style={styles.itemImgWrap}>
+                        <CartItemThumbnail
+                          imageUrl={imageUrl}
+                          styles={styles}
+                        />
+                      </View>
+
+                      <View style={styles.itemDetails}>
+                        <View style={styles.itemTitleRow}>
+                          {typeof isVeg === 'boolean' ? (
+                            <DietaryBadge
+                              isVeg={isVeg}
+                              size={13}
+                              style={{ marginRight: 6 }}
+                            />
+                          ) : null}
+                          <AppText numberOfLines={1} style={styles.itemName}>
+                            {item.name}
+                          </AppText>
+                        </View>
+                        <AppText style={styles.itemPrice}>
+                          ₹{item.price}{' '}
+                          <AppText style={styles.itemQtySub}>× {item.quantity}</AppText>
+                        </AppText>
+                        <AppText style={styles.itemTotal}>₹{itemTotal.toFixed(0)}</AppText>
+                      </View>
+
+                      <View style={styles.stepperWrap}>
+                        <QuantityStepper
+                          quantity={item.quantity}
+                          onAdd={() => addToCart(item)}
+                          onDecrease={() => {
+                            if (item.quantity <= 1) removeFromCart(item);
+                            else decreaseCartItem(item);
+                          }}
+                          size="sm"
+                        />
+                      </View>
+                    </Pressable>
+
+                    {index < cartItems.length - 1 && (
+                      <View style={styles.divider} />
+                    )}
+                  </View>
+                );
+              })}
+
+              {/* Add more items shortcut */}
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleAddMoreDishes}
+                style={styles.addMoreRow}
+              >
+                <Ionicons name="add-circle-outline" size={18} color={colors.primary} />
+                <AppText style={styles.addMoreText}>Add more dishes</AppText>
+              </Pressable>
             </View>
 
-            {/* Bill Details */}
-            <View style={styles.billCard}>
-              <Text style={styles.billTitle}>Bill Summary</Text>
-              <BillRow label="Item Total" value={`₹${cartTotal.toFixed(0)}`} />
-              <BillRow label="Delivery Fee" value={`₹${deliveryFee}`} />
-              <BillRow label="Platform Fee" value={`₹${platformFee}`} />
-              <View style={styles.billDivider} />
-              <BillRow label="Total" value={`₹${grandTotal.toFixed(0)}`} bold />
-            </View>
-
-            {/* Address Selection */}
-            <View style={styles.addressSection}>
-              <View style={styles.sectionLabel}>
-                <Ionicons
-                  name="location-outline"
-                  size={18}
-                  color={COLORS.primary}
-                />
-                <Text style={styles.sectionTitle}>Delivery Address</Text>
+            {/* Delivery Address Section */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <Ionicons name="location" size={18} color={colors.primary} />
+                <AppText style={styles.sectionTitle}>Delivery Address</AppText>
               </View>
 
-              <TouchableOpacity
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Select delivery address"
+                onPress={openAddressSelection}
                 style={[
                   styles.addressCard,
                   selectedAddress && styles.addressCardSelected,
                 ]}
-                activeOpacity={0.8}
-                onPress={openAddressSelection}
               >
-                <View style={styles.addressIcon}>
-                  <Ionicons name="location" size={22} color={COLORS.primary} />
+                <View style={styles.addressIconCircle}>
+                  <Ionicons
+                    name={
+                      selectedAddress?.label === 'Work'
+                        ? 'briefcase-outline'
+                        : selectedAddress?.label === 'Home'
+                        ? 'home-outline'
+                        : 'location-outline'
+                    }
+                    size={20}
+                    color={colors.primary}
+                  />
                 </View>
-                <View style={styles.addressContent}>
+
+                <View style={styles.addressInfo}>
                   {selectedAddress ? (
                     <>
-                      <Text style={styles.addressLabel}>
-                        {selectedAddress.label || 'Home'}
-                      </Text>
-                      <Text style={styles.addressText} numberOfLines={2}>
+                      <AppText style={styles.addressLabel}>
+                        {selectedAddress.label || 'Delivery Address'}
+                      </AppText>
+                      <AppText style={styles.addressText} numberOfLines={2}>
                         {selectedAddress.addressLine}, {selectedAddress.city},{' '}
                         {selectedAddress.state} - {selectedAddress.pincode}
-                      </Text>
+                      </AppText>
                     </>
                   ) : (
                     <>
-                      <Text style={styles.addressLabel}>
-                        Add delivery address
-                      </Text>
-                      <Text style={styles.addressHint}>Tap to select</Text>
+                      <AppText style={styles.addressPrompt}>
+                        Select a delivery address
+                      </AppText>
+                      <AppText style={styles.addressHint}>
+                        Tap to choose or add a location
+                      </AppText>
                     </>
                   )}
                 </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={COLORS.muted}
-                />
-              </TouchableOpacity>
+
+                <View style={styles.changeAction}>
+                  <AppText style={styles.changeActionText}>
+                    {selectedAddress ? 'CHANGE' : 'ADD'}
+                  </AppText>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={colors.primary}
+                  />
+                </View>
+              </Pressable>
+            </View>
+
+            {/* Coupons & Offers Card */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="View available coupons"
+              onPress={() => navigation.navigate('Coupons')}
+              style={styles.couponCard}
+            >
+              <View style={styles.couponLeft}>
+                <View style={styles.couponIconCircle}>
+                  <Ionicons name="ticket" size={18} color={colors.primary} />
+                </View>
+                <View style={styles.couponTextWrap}>
+                  <AppText style={styles.couponTitle}>Apply Coupons & Offers</AppText>
+                  <AppText style={styles.couponSubtitle}>Save more on your order</AppText>
+                </View>
+              </View>
+              <View style={styles.couponRight}>
+                <AppText style={styles.couponActionText}>VIEW</AppText>
+                <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+              </View>
+            </Pressable>
+
+            {/* Bill Summary Card */}
+            <View style={styles.sectionCard}>
+              <AppText style={styles.billHeader}>Bill Summary</AppText>
+
+              <View style={styles.billRow}>
+                <AppText style={styles.billTotalLabel}>Item total</AppText>
+                <AppText style={styles.billTotalValue}>
+                  ₹{cartTotal.toFixed(2)}
+                </AppText>
+              </View>
+            </View>
+
+            <View style={styles.policyCard}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.muted} style={{ marginRight: 8 }} />
+              <AppText style={styles.policyText}>
+                Delivery, packaging, taxes and eligible offers are confirmed at
+                checkout.
+              </AppText>
             </View>
           </>
         )}
-        {/* Extra bottom padding for fixed button */}
-        <View style={{ height: 100 }} />
+
+        <View style={{ height: 110 }} />
       </ScrollView>
 
-      {/* Fixed Checkout Button */}
+      {/* Fixed Sticky Checkout Bar */}
       {cartItems.length > 0 && (
-        <View style={styles.footer}>
-          <TouchableOpacity
-            style={[
-              styles.checkoutButton,
-              !selectedAddress && styles.checkoutButtonDisabled,
-            ]}
+        <View style={styles.checkoutBar}>
+          <View style={styles.checkoutLeft}>
+            <AppText style={styles.checkoutAmountLabel}>ITEM TOTAL</AppText>
+            <AppText style={styles.checkoutAmount}>
+              ₹{cartTotal.toFixed(2)}
+            </AppText>
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              selectedAddress ? 'Continue to checkout' : 'Select address to checkout'
+            }
             onPress={handleCheckout}
-            disabled={!selectedAddress}
+            style={[
+              styles.checkoutBtn,
+              !selectedAddress && styles.checkoutBtnWarning,
+            ]}
           >
-            <View style={styles.checkoutLeft}>
-              <Text style={styles.checkoutLabel}>Total Amount</Text>
-              <Text style={styles.checkoutPrice}>₹{grandTotal.toFixed(0)}</Text>
-            </View>
-            <View style={styles.checkoutRight}>
-              <Text style={styles.checkoutText}>
-                {selectedAddress ? 'Proceed to Pay' : 'Select Address'}
-              </Text>
-              <Ionicons name="arrow-forward" size={20} color="#fff" />
-            </View>
-          </TouchableOpacity>
+            <AppText style={styles.checkoutBtnText}>
+              {selectedAddress ? 'Checkout' : 'Select Address'}
+            </AppText>
+            <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
+          </Pressable>
         </View>
       )}
     </SafeAreaView>
   );
 }
 
-// ─── Helper ──────────────────────────────────────────────────
-function BillRow({ label, value, bold }) {
-  return (
-    <View style={styles.billRow}>
-      <Text style={[styles.billLabel, bold && styles.billBold]}>{label}</Text>
-      <Text style={[styles.billValue, bold && styles.billBold]}>{value}</Text>
-    </View>
-  );
-}
+const createStyles = (colors, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      paddingHorizontal: 16,
+      paddingTop: 8,
+    },
 
-// ─── Styles ──────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 40,
-  },
-  empty: {
-    paddingTop: 80,
-    alignItems: 'center',
-  },
-  emptyIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: COLORS.soft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    marginTop: 20,
-    fontSize: 20,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
-  emptyText: {
-    maxWidth: 260,
-    marginTop: 8,
-    fontSize: 14,
-    color: COLORS.muted,
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  restaurantCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.title,
-    borderRadius: 20,
-    padding: 14,
-    marginBottom: 16,
-    shadowColor: COLORS.title,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 6,
-  },
-  restaurantIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  restaurantInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  restaurantName: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  restaurantMeta: {
-    color: 'rgba(255,255,255,0.7)',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  restaurantBadge: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 12,
-  },
-  restaurantBadgeText: {
-    color: '#fff',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  itemsCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 4,
-    marginBottom: 20,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-  },
-  itemImageWrapper: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
-    overflow: 'hidden',
-    backgroundColor: COLORS.soft,
-  },
-  itemImage: {
-    width: '100%',
-    height: '100%',
-  },
-  emojiPlaceholder: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emoji: {
-    fontSize: 28,
-  },
-  itemDetails: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  itemName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  itemRestaurant: {
-    fontSize: 11,
-    color: COLORS.muted,
-    marginTop: 2,
-  },
-  itemPrice: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primary,
-    marginTop: 4,
-  },
-  counter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    backgroundColor: COLORS.soft,
-    overflow: 'hidden',
-  },
-  counterButton: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quantity: {
-    minWidth: 24,
-    textAlign: 'center',
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginHorizontal: 8,
-  },
-  addressSection: {
-    marginBottom: 20,
-  },
-  sectionLabel: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginLeft: 8,
-  },
-  addressCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  addressCardSelected: {
-    borderColor: COLORS.success,
-    backgroundColor: '#F0FDF4',
-  },
-  addressIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    backgroundColor: COLORS.soft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  addressContent: {
-    flex: 1,
-  },
-  addressLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  addressHint: {
-    fontSize: 12,
-    color: COLORS.muted,
-    marginTop: 2,
-  },
-  addressText: {
-    fontSize: 12,
-    color: COLORS.text,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-  billCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 20,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  billTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.title,
-    marginBottom: 14,
-  },
-  billRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  billLabel: {
-    fontSize: 13,
-    color: COLORS.muted,
-  },
-  billValue: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.title,
-  },
-  billBold: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
-  billDivider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    marginVertical: 12,
-  },
-  footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    padding: 16,
-    backgroundColor: COLORS.background,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  checkoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.primary,
-    borderRadius: 30,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 14,
-    elevation: 8,
-  },
-  checkoutButtonDisabled: {
-    backgroundColor: '#D1D5DB',
-    shadowOpacity: 0,
-  },
-  checkoutLeft: {
-    flexDirection: 'column',
-  },
-  checkoutLabel: {
-    fontSize: 11,
-    color: 'rgba(255,255,255,0.8)',
-    fontWeight: '600',
-  },
-  checkoutPrice: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#fff',
-    marginTop: 2,
-  },
-  checkoutRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  checkoutText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#fff',
-    marginRight: 8,
-  },
-});
+    // ─── RESTAURANT CARD ───────────────────────────────────────
+    restaurantCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: 'transparent',
+      paddingVertical: 8,
+      marginBottom: 12,
+    },
+    restaurantIconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    restaurantInfo: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    restaurantName: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.title,
+      letterSpacing: -0.2,
+    },
+    restaurantMeta: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 2,
+    },
+
+    // ─── ITEMS CARD ────────────────────────────────────────────
+    itemsCard: {
+      backgroundColor: 'transparent',
+      paddingVertical: 4,
+      marginBottom: 16,
+    },
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 10,
+    },
+    itemImgWrap: {
+      width: 58,
+      height: 58,
+      borderRadius: 12,
+      overflow: 'hidden',
+      backgroundColor: colors.elevatedSurface,
+    },
+    itemImg: {
+      width: '100%',
+      height: '100%',
+    },
+    itemPlaceholder: {
+      width: '100%',
+      height: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    itemDetails: {
+      flex: 1,
+      marginLeft: 12,
+      marginRight: 8,
+    },
+    itemTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    itemName: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.title,
+      flex: 1,
+    },
+    itemPrice: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.muted,
+      marginTop: 2,
+    },
+    itemQtySub: {
+      fontSize: 11,
+      fontWeight: '500',
+    },
+    itemTotal: {
+      fontSize: 14,
+      fontWeight: '900',
+      color: colors.title,
+      marginTop: 2,
+    },
+    stepperWrap: {
+      alignItems: 'flex-end',
+    },
+    divider: {
+      height: 1,
+      backgroundColor: colors.borderLight,
+      marginVertical: 4,
+    },
+    addMoreRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: 12,
+      marginTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: colors.borderLight,
+      gap: 6,
+    },
+    addMoreText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primary,
+    },
+
+    // ─── SECTION CARD & ADDRESS ────────────────────────────────
+    sectionCard: {
+      backgroundColor: 'transparent',
+      paddingVertical: 8,
+      marginBottom: 16,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 12,
+      gap: 6,
+    },
+    sectionTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    addressCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: colors.elevatedSurface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    addressCardSelected: {
+      borderColor: colors.primaryBorder,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+    },
+    addressIconCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    addressInfo: {
+      flex: 1,
+      marginLeft: 12,
+      marginRight: 8,
+    },
+    addressLabel: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    addressText: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 2,
+      lineHeight: 16,
+    },
+    addressPrompt: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    addressHint: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 1,
+    },
+    changeAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    changeActionText: {
+      fontSize: 12,
+      fontWeight: '900',
+      color: colors.primary,
+      letterSpacing: 0.4,
+    },
+
+    // ─── COUPON CARD ──────────────────────────────────────────
+    couponCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: 'transparent',
+      paddingVertical: 10,
+      marginBottom: 12,
+    },
+    couponLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+    },
+    couponIconCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    couponTextWrap: {
+      marginLeft: 12,
+      flex: 1,
+    },
+    couponTitle: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    couponSubtitle: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 1,
+    },
+    couponRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      paddingLeft: 8,
+    },
+    couponActionText: {
+      fontSize: 12,
+      fontWeight: '900',
+      color: colors.primary,
+      letterSpacing: 0.4,
+    },
+
+    // ─── BILL SUMMARY ──────────────────────────────────────────
+    billHeader: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.title,
+      marginBottom: 14,
+      letterSpacing: -0.2,
+    },
+    billRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 5,
+    },
+    rowWithIcon: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    billRowLabel: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.text,
+    },
+    billRowValue: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.title,
+    },
+    freeDeliveryText: {
+      fontSize: 13,
+      fontWeight: '900',
+      color: colors.success,
+    },
+    billDivider: {
+      height: 1,
+      backgroundColor: colors.borderLight,
+      marginVertical: 10,
+    },
+    billTotalLabel: {
+      fontSize: 15,
+      fontWeight: '900',
+      color: colors.title,
+    },
+    billTotalValue: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.title,
+    },
+
+    // ─── POLICY NOTE ───────────────────────────────────────────
+    policyCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: colors.elevatedSurface,
+      marginBottom: 12,
+    },
+    policyText: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      flex: 1,
+    },
+
+    // ─── CHECKOUT FOOTER BAR ───────────────────────────────────
+    checkoutBar: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      bottom: Platform.OS === 'ios' ? 24 : 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.15,
+      shadowRadius: 14,
+      elevation: 10,
+    },
+    checkoutLeft: {
+      flex: 1,
+      marginRight: 12,
+    },
+    checkoutAmountLabel: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      color: colors.muted,
+    },
+    checkoutAmount: {
+      fontSize: 18,
+      fontWeight: '900',
+      color: colors.title,
+      marginTop: 1,
+    },
+    checkoutBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primary,
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderRadius: 15,
+      gap: 6,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      elevation: 4,
+    },
+    checkoutBtnWarning: {
+      backgroundColor: colors.warning,
+    },
+    checkoutBtnText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+      letterSpacing: 0.2,
+    },
+  });

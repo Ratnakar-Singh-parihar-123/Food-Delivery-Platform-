@@ -1,8 +1,8 @@
 import api from './axios';
 
 // Get logged-in customer's notifications
-export const getCustomerNotifications = async () => {
-  const response = await api.get('/notifications');
+export const getCustomerNotifications = async (params = {}) => {
+  const response = await api.get('/notifications', { params });
 
   return response.data;
 };

@@ -34,6 +34,10 @@ const menuItemSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    isVeg: {
+      type: Boolean,
+      default: null,
+    },
     preparationTime: {
       type: Number,
       default: 10, // minutes

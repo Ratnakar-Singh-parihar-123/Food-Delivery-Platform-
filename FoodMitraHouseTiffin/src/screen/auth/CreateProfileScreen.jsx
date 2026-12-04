@@ -8,19 +8,19 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
-  ScrollView,
   StatusBar,
-  Image,
   Animated,
-  Dimensions,
+  PermissionsAndroid,
+  Platform,
 } from 'react-native';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import Geolocation from '@react-native-community/geolocation';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { COLORS } from '../../constants/colors';
 import { storeUserData, setApproved } from '../../utils/storage';
-
-const { width } = Dimensions.get('window');
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const CreateProfileScreen = ({ navigation }) => {
   const [form, setForm] = useState({
@@ -31,8 +31,9 @@ const CreateProfileScreen = ({ navigation }) => {
     pincode: '',
     phone: '',
   });
-  const [profileImage, setProfileImage] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [location, setLocation] = useState(null);
+  const [locationLoading, setLocationLoading] = useState(false);
 
   // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -51,22 +52,94 @@ const CreateProfileScreen = ({ navigation }) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideUp]);
+
+  const captureKitchenLocation = async () => {
+    setLocationLoading(true);
+    try {
+      if (Platform.OS === 'android') {
+        const permission = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+          {
+            title: 'Kitchen location',
+            message:
+              'Your kitchen location is used to show your Tiffin House to nearby customers.',
+            buttonPositive: 'Allow',
+            buttonNegative: 'Cancel',
+          },
+        );
+        if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert(
+            'Location required',
+            'Allow location access to register your kitchen for nearby delivery.',
+          );
+          return;
+        }
+      } else {
+        Geolocation.requestAuthorization('whenInUse');
+      }
+
+      const position = await new Promise((resolve, reject) => {
+        Geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 60000,
+        });
+      });
+      setLocation({
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      });
+    } catch (error) {
+      Alert.alert(
+        'Unable to get location',
+        error.message || 'Check location services and try again.',
+      );
+    } finally {
+      setLocationLoading(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (!form.kitchenName || !form.ownerName || !form.address) {
       Alert.alert('Error', 'Please fill all required fields');
       return;
     }
+    if (!location) {
+      Alert.alert(
+        'Kitchen location required',
+        'Use your kitchen location so nearby customers can find your Tiffin House.',
+      );
+      return;
+    }
     setLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      await storeUserData({ ...form, approved: false, profileImage });
+      const payload = {
+        businessName: form.kitchenName,
+        ownerFirstName: form.ownerName.split(' ')[0] || form.ownerName,
+        ownerLastName: form.ownerName.split(' ').slice(1).join(' ') || '',
+        address: {
+          addressLine: form.address.trim(),
+          city: form.city.trim(),
+          pincode: form.pincode.trim(),
+        },
+        location,
+        phone: form.phone,
+      };
+
+      const response = await tiffinHouseApi.createProfile(payload);
+      const savedUser = {
+        ...response.data?.data,
+        hasProfile: true,
+        businessName: form.kitchenName,
+        ownerName: form.ownerName,
+      };
+
+      await storeUserData(savedUser);
       await setApproved(false);
       navigation.replace('PendingApproval');
     } catch (error) {
-      Alert.alert('Error', 'Failed to create profile');
+      Alert.alert('Error', error.message || 'Failed to create profile');
     } finally {
       setLoading(false);
     }
@@ -74,24 +147,8 @@ const CreateProfileScreen = ({ navigation }) => {
 
   const handleImageUpload = () => {
     Alert.alert(
-      'Upload Profile Photo',
-      'Choose an option',
-      [
-        {
-          text: 'Camera',
-          onPress: () => Alert.alert('Camera', 'Camera opened (simulated)'),
-        },
-        {
-          text: 'Gallery',
-          onPress: () => Alert.alert('Gallery', 'Gallery opened (simulated)'),
-        },
-        { text: 'Cancel', style: 'cancel' },
-      ],
-      { cancelable: true },
-    );
-    // Simulate setting a dummy image
-    setProfileImage(
-      'https://ui-avatars.com/api/?name=Kitchen&background=ff5a1f&color=fff&size=200',
+      'Profile photo unavailable',
+      'Photo upload is not connected yet. You can complete your business profile without it.',
     );
   };
 
@@ -108,31 +165,27 @@ const CreateProfileScreen = ({ navigation }) => {
       </View>
 
       <Animated.ScrollView
-        style={styles.container}
+        style={[
+          styles.container,
+          { opacity: fadeAnim, transform: [{ translateY: slideUp }] },
+        ]}
         contentContainerStyle={{ paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
-        style={{ opacity: fadeAnim, transform: [{ translateY: slideUp }] }}
       >
         {/* Profile Image Upload */}
         <View style={styles.avatarSection}>
           <Pressable onPress={handleImageUpload} style={styles.avatarWrapper}>
-            {profileImage ? (
-              <Image source={{ uri: profileImage }} style={styles.avatar} />
-            ) : (
-              <View style={styles.avatarPlaceholder}>
-                <Ionicons
-                  name="camera-outline"
-                  size={32}
-                  color={COLORS.white}
-                />
-                <Text style={styles.avatarText}>Add Photo</Text>
-              </View>
-            )}
+            <View style={styles.avatarPlaceholder}>
+              <Ionicons name="camera-outline" size={32} color={COLORS.white} />
+              <Text style={styles.avatarText}>Add Photo</Text>
+            </View>
             <View style={styles.editIcon}>
               <Ionicons name="pencil" size={14} color={COLORS.white} />
             </View>
           </Pressable>
-          <Text style={styles.avatarHint}>Tap to upload profile photo</Text>
+          <Text style={styles.avatarHint}>
+            Profile photo upload is not available
+          </Text>
         </View>
 
         {/* Form */}
@@ -235,6 +288,65 @@ const CreateProfileScreen = ({ navigation }) => {
                 />
               </View>
             </View>
+          </View>
+
+          <View style={styles.inputGroup}>
+            <Text style={styles.label}>Kitchen location *</Text>
+            <Pressable
+              onPress={captureKitchenLocation}
+              disabled={locationLoading}
+              style={({ pressed }) => [
+                styles.locationButton,
+                pressed && styles.buttonPressed,
+                location && styles.locationButtonSelected,
+              ]}
+            >
+              {locationLoading ? (
+                <ActivityIndicator color={COLORS.primary} />
+              ) : (
+                <Ionicons
+                  name={location ? 'checkmark-circle' : 'locate-outline'}
+                  size={20}
+                  color={COLORS.primary}
+                />
+              )}
+              <Text style={styles.locationButtonText}>
+                {locationLoading
+                  ? 'Getting kitchen location…'
+                  : location
+                  ? 'Kitchen location set'
+                  : 'Use current kitchen location'}
+              </Text>
+            </Pressable>
+            <Text style={styles.locationHint}>
+              Used to show your kitchen within customers’ delivery radius.
+            </Text>
+            {location ? (
+              <MapView
+                provider={PROVIDER_GOOGLE}
+                style={styles.locationMap}
+                initialRegion={{
+                  latitude: location.lat,
+                  longitude: location.lng,
+                  latitudeDelta: 0.01,
+                  longitudeDelta: 0.01,
+                }}
+              >
+                <Marker
+                  draggable
+                  coordinate={{
+                    latitude: location.lat,
+                    longitude: location.lng,
+                  }}
+                  onDragEnd={event =>
+                    setLocation({
+                      lat: event.nativeEvent.coordinate.latitude,
+                      lng: event.nativeEvent.coordinate.longitude,
+                    })
+                  }
+                />
+              </MapView>
+            ) : null}
           </View>
 
           <View style={styles.inputGroup}>
@@ -408,6 +520,38 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
+  },
+  locationButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    backgroundColor: '#faf8f7',
+  },
+  locationButtonSelected: {
+    borderColor: COLORS.primary,
+    backgroundColor: '#fff7f2',
+  },
+  locationButtonText: {
+    color: COLORS.title,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  locationHint: {
+    marginTop: 6,
+    color: COLORS.muted,
+    fontSize: 12,
+  },
+  locationMap: {
+    height: 220,
+    marginTop: 10,
+    borderRadius: 14,
+    overflow: 'hidden',
   },
 
   // ─── BUTTON ──────────────────────────────────────────────

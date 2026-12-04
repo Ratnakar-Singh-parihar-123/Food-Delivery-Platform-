@@ -34,6 +34,7 @@ import {
   updateRiderLocation,
   riderAcceptOrder,
   riderRejectOrder,
+  getToken,
 } from '../../api/riderApi';
 
 const { width } = Dimensions.get('window');
@@ -387,35 +388,44 @@ export default function RiderHomeScreen({ navigation }) {
 
     pollIntervalRef.current = setInterval(checkForNewOrders, 5000);
 
+    let active = true;
     if (isOnline) {
-      const socket = io(SOCKET_URL, {
-        transports: ['websocket'],
-        reconnection: true,
-      });
-      socketRef.current = socket;
+      void (async () => {
+        const token = await getToken();
+        if (!active || !token) return;
 
-      socket.on('new_ready_order', order => {
-        if (!previousOrderIds.current.has(order._id)) {
-          setNearbyOrders(prev => {
-            const updated = [order, ...prev];
-            const sortedLimited = sortAndLimitOrders(updated);
-            const currentIds = new Set(sortedLimited.map(o => o._id));
-            previousOrderIds.current.forEach(id => {
-              if (!currentIds.has(id)) previousOrderIds.current.delete(id);
+        const socket = io(SOCKET_URL, {
+          auth: { token },
+          transports: ['websocket', 'polling'],
+          tryAllTransports: true,
+          reconnection: true,
+        });
+        socketRef.current = socket;
+
+        socket.on('new_ready_order', order => {
+          if (!previousOrderIds.current.has(order._id)) {
+            setNearbyOrders(prev => {
+              const updated = [order, ...prev];
+              const sortedLimited = sortAndLimitOrders(updated);
+              const currentIds = new Set(sortedLimited.map(o => o._id));
+              previousOrderIds.current.forEach(id => {
+                if (!currentIds.has(id)) previousOrderIds.current.delete(id);
+              });
+              previousOrderIds.current.add(order._id);
+              return sortedLimited;
             });
-            previousOrderIds.current.add(order._id);
-            return sortedLimited;
-          });
-          triggerNewOrderPopup(order);
-        }
-      });
+            triggerNewOrderPopup(order);
+          }
+        });
 
-      socket.on('connect_error', err => {
-        console.warn('Socket connection error:', err);
-      });
+        socket.on('connect_error', err => {
+          console.warn('Socket connection error:', err.message);
+        });
+      })();
     }
 
     return () => {
+      active = false;
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       stopRingtone();
       if (socketRef.current) {

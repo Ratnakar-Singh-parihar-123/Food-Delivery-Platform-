@@ -1,10 +1,178 @@
 // import Notification from "../models/notificationRead.js";
 import Notification from "../models/notification.js";
+import NotificationRead from "../models/notificationRead.js";
+import TiffinHouse from "../models/TiffinHouse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import { ApiError } from "../utils/ApiError.js";
 
 import { createAndSendNotification } from "../services/notificationService.js";
+import { getIO } from "../socket/socket.js";
+
+const adminInboxFilter = (adminId) => ({
+  isActive: true,
+  $and: [
+    {
+      $or: [
+        { "audience.type": "role", "audience.roles": "admin" },
+        { "audience.type": "users", "audience.userIds": adminId },
+      ],
+    },
+    {
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+    },
+  ],
+});
+
+export const getAdminInbox = asyncHandler(async (req, res) => {
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+  const filter = adminInboxFilter(req.admin._id);
+  const [notifications, total] = await Promise.all([
+    Notification.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Notification.countDocuments(filter),
+  ]);
+  const reads = await NotificationRead.find({
+    userId: req.admin._id,
+    userType: "admin",
+    notification: { $in: notifications.map(({ _id }) => _id) },
+  })
+    .select("notification")
+    .lean();
+  const readIds = new Set(reads.map(({ notification }) => String(notification)));
+
+  res.status(200).json({
+    success: true,
+    data: {
+      notifications: notifications.map((notification) => ({
+        ...notification,
+        isRead: readIds.has(String(notification._id)),
+      })),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
+});
+
+export const getAdminUnreadCounts = asyncHandler(async (req, res) => {
+  const filter = adminInboxFilter(req.admin._id);
+  const [unreadByType, pendingTiffinHouses] = await Promise.all([
+    Notification.aggregate([
+      { $match: filter },
+      {
+        $lookup: {
+          from: NotificationRead.collection.name,
+          let: { notificationId: "$_id" },
+          pipeline: [
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $eq: ["$notification", "$$notificationId"] },
+                    { $eq: ["$userId", req.admin._id] },
+                    { $eq: ["$userType", "admin"] },
+                  ],
+                },
+              },
+            },
+            { $limit: 1 },
+          ],
+          as: "adminReads",
+        },
+      },
+      { $match: { "adminReads.0": { $exists: false } } },
+      { $group: { _id: "$type", count: { $sum: 1 } } },
+    ]),
+    TiffinHouse.countDocuments({
+      $or: [
+        { approvalStatus: "pending" },
+        { approvalStatus: { $exists: false } },
+      ],
+    }),
+  ]);
+  const unreadOrderCount =
+    unreadByType.find(({ _id }) => _id === "order")?.count || 0;
+  const unreadNotificationCount = unreadByType.reduce(
+    (total, { count }) => total + count,
+    0,
+  );
+
+  res.status(200).json({
+    success: true,
+    data: {
+      newOrdersCount: unreadOrderCount,
+      pendingTiffinHouseCount: pendingTiffinHouses,
+      unreadNotificationCount,
+    },
+  });
+});
+
+export const markAdminNotificationRead = asyncHandler(async (req, res) => {
+  const notification = await Notification.findOne({
+    _id: req.params.notificationId,
+    ...adminInboxFilter(req.admin._id),
+  }).select("_id");
+  if (!notification) throw new ApiError(404, "Admin notification not found");
+
+  await NotificationRead.findOneAndUpdate(
+    {
+      notification: notification._id,
+      userId: req.admin._id,
+      userType: "admin",
+    },
+    { $setOnInsert: { readAt: new Date() } },
+    { upsert: true, new: true },
+  );
+  getIO({ optional: true })
+    ?.to(`user:${req.admin._id}`)
+    .emit("notification:read", { notificationId: notification._id });
+  res.status(200).json({ success: true, message: "Notification marked as read" });
+});
+
+export const markAllAdminNotificationsRead = asyncHandler(async (req, res) => {
+  const type = req.query.type;
+  const allowedTypes = [
+    "general",
+    "promotion",
+    "offer",
+    "order",
+    "payment",
+    "vendor",
+    "rider",
+    "system",
+    "warning",
+  ];
+  if (type && !allowedTypes.includes(type)) {
+    throw new ApiError(400, "Invalid notification type");
+  }
+  const filter = adminInboxFilter(req.admin._id);
+  if (type) filter.type = type;
+  const notifications = await Notification.find(filter)
+    .select("_id")
+    .lean();
+  if (notifications.length) {
+    await NotificationRead.bulkWrite(
+      notifications.map(({ _id }) => ({
+        updateOne: {
+          filter: {
+            notification: _id,
+            userId: req.admin._id,
+            userType: "admin",
+          },
+          update: { $setOnInsert: { readAt: new Date() } },
+          upsert: true,
+        },
+      })),
+    );
+  }
+  getIO({ optional: true })
+    ?.to(`user:${req.admin._id}`)
+    .emit("notification:read-all");
+  res.status(200).json({ success: true, message: "Notifications marked as read" });
+});
 
 /* =====================================================
    CREATE ADMIN NOTIFICATION

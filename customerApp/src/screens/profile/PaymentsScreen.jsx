@@ -1,39 +1,16 @@
+import AppText from '../../components/common/AppText';
+import AppTextInput from '../../components/common/AppTextInput';
 import React, { useMemo, useRef, useState } from 'react';
 
-import {
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import ScreenHeader from '../../components/ScreenHeader';
-
-const COLORS = {
-  primary: '#ff5a1f',
-  primaryDark: '#e9470d',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  text: '#3f3f46',
-  muted: '#8f8f98',
-  border: '#eee5df',
-  soft: '#fff0e9',
-  success: '#15803d',
-  danger: '#dc2626',
-  dark: '#171717',
-};
+import { useAppUI } from '../../context/AppUIContext';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
 
 const PAYMENT_TYPES = [
   {
@@ -63,37 +40,31 @@ const EMPTY_CARD_FORM = {
 };
 
 export default function PaymentsScreen({ navigation }) {
-  const [payments, setPayments] = useState([
-    {
-      id: 'upi-1',
-      type: 'upi',
-      title: 'UPI',
-      upiId: 'ratnakar@upi',
-      icon: 'phone-portrait-outline',
-      isPrimary: true,
-      isFixed: false,
-    },
-    {
-      id: 'card-1',
-      type: 'card',
-      title: 'HDFC Bank',
-      cardNumber: '4242',
-      holderName: 'Ratnakar Singh',
-      expiry: '08/29',
-      icon: 'card-outline',
-      isPrimary: false,
-      isFixed: false,
-    },
-    {
-      id: 'cod',
-      type: 'cod',
-      title: 'Cash on delivery',
-      subtitle: 'Pay when your order arrives',
-      icon: 'cash-outline',
-      isPrimary: false,
-      isFixed: true,
-    },
-  ]);
+  const { colors, isDark } = useAppTheme();
+  const {
+    savedPayments,
+    addSavedPayment,
+    updateSavedPayment,
+    removeSavedPayment,
+    setPrimaryPayment: setPrimarySavedPayment,
+  } = useAppUI();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+  const payments = useMemo(
+    () => [
+      ...savedPayments,
+      {
+        id: 'cod',
+        type: 'cod',
+        title: 'Cash on delivery',
+        subtitle: 'Pay when your order arrives',
+        icon: 'cash-outline',
+        isPrimary: false,
+        isFixed: true,
+      },
+    ],
+    [savedPayments],
+  );
 
   const [modalVisible, setModalVisible] = useState(false);
   const [paymentType, setPaymentType] = useState('upi');
@@ -166,7 +137,7 @@ export default function PaymentsScreen({ navigation }) {
 
     if (payment.type === 'card') {
       setCardForm({
-        cardNumber: payment.fullCardNumber || payment.cardNumber || '',
+        cardNumber: '',
         holderName: payment.holderName || '',
         expiry: payment.expiry || '',
         cvv: '',
@@ -250,13 +221,13 @@ export default function PaymentsScreen({ navigation }) {
     const upiRegex = /^[a-zA-Z0-9.\-_]{2,}@[a-zA-Z]{2,}$/;
 
     if (!upiForm.holderName.trim()) {
-      nextErrors.holderName = 'Account holder name required hai.';
+      nextErrors.holderName = 'Account holder name is required.';
     }
 
     if (!upiForm.upiId.trim()) {
-      nextErrors.upiId = 'UPI ID required hai.';
+      nextErrors.upiId = 'UPI ID is required.';
     } else if (!upiRegex.test(upiForm.upiId.trim())) {
-      nextErrors.upiId = 'Valid UPI ID enter karein.';
+      nextErrors.upiId = 'Please enter a valid UPI ID (e.g. name@okhdfcbank).';
     }
 
     setErrors(nextErrors);
@@ -270,19 +241,19 @@ export default function PaymentsScreen({ navigation }) {
     const cleanCardNumber = cardForm.cardNumber.replace(/[^0-9]/g, '');
 
     if (!cardForm.holderName.trim()) {
-      nextErrors.holderName = 'Card holder name required hai.';
+      nextErrors.holderName = 'Card holder name is required.';
     }
 
     if (cleanCardNumber.length !== 16) {
-      nextErrors.cardNumber = 'Valid 16-digit card number enter karein.';
+      nextErrors.cardNumber = 'Please enter a valid 16-digit card number.';
     }
 
     if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(cardForm.expiry)) {
-      nextErrors.expiry = 'Valid expiry MM/YY format mein enter karein.';
+      nextErrors.expiry = 'Please enter a valid expiry date in MM/YY format.';
     }
 
     if (!editingId && cardForm.cvv.length !== 3) {
-      nextErrors.cvv = 'Valid 3-digit CVV enter karein.';
+      nextErrors.cvv = 'Please enter a valid 3-digit CVV.';
     }
 
     setErrors(nextErrors);
@@ -318,7 +289,6 @@ export default function PaymentsScreen({ navigation }) {
       const paymentData = {
         type: 'card',
         title: detectCardName(cleanCardNumber),
-        fullCardNumber: cleanCardNumber,
         cardNumber: cleanCardNumber.slice(-4),
         holderName: cardForm.holderName.trim(),
         expiry: cardForm.expiry,
@@ -331,36 +301,12 @@ export default function PaymentsScreen({ navigation }) {
 
   const savePayment = paymentData => {
     if (editingId) {
-      setPayments(current =>
-        current.map(payment =>
-          payment.id === editingId
-            ? {
-                ...payment,
-                ...paymentData,
-              }
-            : payment,
-        ),
-      );
+      updateSavedPayment(editingId, paymentData);
     } else {
-      const newPayment = {
+      addSavedPayment({
         id: `${paymentData.type}-${Date.now()}`,
         ...paymentData,
-        isPrimary:
-          payments.filter(payment => payment.type !== 'cod').length === 0,
         isFixed: false,
-      };
-
-      setPayments(current => {
-        const codIndex = current.findIndex(payment => payment.type === 'cod');
-
-        if (codIndex === -1) {
-          return [...current, newPayment];
-        }
-
-        const next = [...current];
-        next.splice(codIndex, 0, newPayment);
-
-        return next;
       });
     }
 
@@ -390,39 +336,11 @@ export default function PaymentsScreen({ navigation }) {
   };
 
   const setPrimaryPayment = paymentId => {
-    setPayments(current =>
-      current.map(payment => ({
-        ...payment,
-        isPrimary: payment.id === paymentId,
-      })),
-    );
+    setPrimarySavedPayment(paymentId);
   };
 
   const removePayment = paymentId => {
-    setPayments(current => {
-      const targetPayment = current.find(payment => payment.id === paymentId);
-
-      if (!targetPayment || targetPayment.isFixed) {
-        return current;
-      }
-
-      const nextPayments = current.filter(payment => payment.id !== paymentId);
-
-      if (targetPayment.isPrimary) {
-        const firstSelectableIndex = nextPayments.findIndex(
-          payment => payment.type !== 'cod',
-        );
-
-        if (firstSelectableIndex !== -1) {
-          nextPayments[firstSelectableIndex] = {
-            ...nextPayments[firstSelectableIndex],
-            isPrimary: true,
-          };
-        }
-      }
-
-      return nextPayments;
-    });
+    removeSavedPayment(paymentId);
   };
 
   const getPaymentSubtitle = payment => {
@@ -439,7 +357,10 @@ export default function PaymentsScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
@@ -457,19 +378,19 @@ export default function PaymentsScreen({ navigation }) {
 
           <View style={styles.walletTop}>
             <View style={styles.walletIcon}>
-              <Ionicons name="wallet-outline" size={23} color={COLORS.white} />
+              <Ionicons
+                name="card-outline"
+                size={23}
+                color={COLORS.onPrimary}
+              />
             </View>
 
             <View style={styles.walletContent}>
-              <Text style={styles.walletLabel}>FoodMitra Wallet</Text>
-              <Text style={styles.walletBalance}>₹250.00</Text>
+              <AppText style={styles.walletLabel}>Payment methods</AppText>
+              <AppText style={styles.walletBalance}>
+                Manage your saved payment methods
+              </AppText>
             </View>
-
-            <Pressable style={styles.addMoneyButton}>
-              <Ionicons name="add" size={16} color={COLORS.primary} />
-
-              <Text style={styles.addMoneyText}>Add money</Text>
-            </Pressable>
           </View>
 
           <View style={styles.walletDivider} />
@@ -478,28 +399,28 @@ export default function PaymentsScreen({ navigation }) {
             <Ionicons
               name="shield-checkmark-outline"
               size={15}
-              color="rgba(255,255,255,0.75)"
+              color={COLORS.onImage}
             />
 
-            <Text style={styles.walletInfoText}>
-              Secure payments powered by FoodMitra
-            </Text>
+            <AppText style={styles.walletInfoText}>
+              Add or update payment methods for future checkouts
+            </AppText>
           </View>
         </View>
 
         <View style={styles.sectionHeader}>
           <View>
-            <Text style={styles.sectionTitle}>Saved methods</Text>
+            <AppText style={styles.sectionTitle}>Saved methods</AppText>
 
-            <Text style={styles.sectionSubtitle}>
-              Checkout ke time payment method select karein
-            </Text>
+            <AppText style={styles.sectionSubtitle}>
+              Choose how you prefer to pay at checkout
+            </AppText>
           </View>
 
           <View style={styles.secureBadge}>
             <Ionicons name="lock-closed" size={13} color={COLORS.success} />
 
-            <Text style={styles.secureBadgeText}>SECURE</Text>
+            <AppText style={styles.secureBadgeText}>SECURE</AppText>
           </View>
         </View>
 
@@ -524,7 +445,7 @@ export default function PaymentsScreen({ navigation }) {
 
                 <View style={styles.paymentContent}>
                   <View style={styles.paymentTitleRow}>
-                    <Text style={styles.paymentTitle}>{payment.title}</Text>
+                    <AppText style={styles.paymentTitle}>{payment.title}</AppText>
 
                     {payment.isPrimary ? (
                       <View style={styles.primaryBadge}>
@@ -534,17 +455,17 @@ export default function PaymentsScreen({ navigation }) {
                           color={COLORS.success}
                         />
 
-                        <Text style={styles.primaryBadgeText}>Primary</Text>
+                        <AppText style={styles.primaryBadgeText}>Primary</AppText>
                       </View>
                     ) : null}
                   </View>
 
-                  <Text style={styles.paymentSubtitle}>
+                  <AppText style={styles.paymentSubtitle}>
                     {getPaymentSubtitle(payment)}
-                  </Text>
+                  </AppText>
 
                   {payment.holderName ? (
-                    <Text style={styles.holderName}>{payment.holderName}</Text>
+                    <AppText style={styles.holderName}>{payment.holderName}</AppText>
                   ) : null}
                 </View>
               </View>
@@ -566,7 +487,7 @@ export default function PaymentsScreen({ navigation }) {
                       color={COLORS.primary}
                     />
 
-                    <Text style={styles.primaryButtonText}>Set primary</Text>
+                    <AppText style={styles.primaryButtonText}>Set primary</AppText>
                   </Pressable>
                 ) : (
                   <View style={styles.paymentStatus}>
@@ -582,11 +503,11 @@ export default function PaymentsScreen({ navigation }) {
                       }
                     />
 
-                    <Text style={styles.paymentStatusText}>
+                    <AppText style={styles.paymentStatusText}>
                       {payment.type === 'cod'
                         ? 'Available on eligible orders'
                         : 'Preferred method'}
-                    </Text>
+                    </AppText>
                   </View>
                 )}
 
@@ -639,14 +560,18 @@ export default function PaymentsScreen({ navigation }) {
           </View>
 
           <View style={styles.addPaymentContent}>
-            <Text style={styles.addPaymentTitle}>Add payment method</Text>
+            <AppText style={styles.addPaymentTitle}>Add payment method</AppText>
 
-            <Text style={styles.addPaymentSubtitle}>
-              UPI ya card securely save karein
-            </Text>
+            <AppText style={styles.addPaymentSubtitle}>
+              Securely save your cards or UPI for faster checkout
+            </AppText>
           </View>
 
-          <Ionicons name="arrow-forward" size={19} color={COLORS.white} />
+          <Ionicons
+            name="arrow-forward"
+            size={19}
+            color={COLORS.onPrimary}
+          />
         </Pressable>
 
         <View style={styles.securityNote}>
@@ -656,10 +581,9 @@ export default function PaymentsScreen({ navigation }) {
             color={COLORS.success}
           />
 
-          <Text style={styles.securityNoteText}>
-            FoodMitra aapka complete card number ya CVV publicly display nahi
-            karta.
-          </Text>
+          <AppText style={styles.securityNoteText}>
+            FoodMitra never stores your complete CVV or shares your payment credentials.
+          </AppText>
         </View>
       </ScrollView>
 
@@ -700,9 +624,9 @@ export default function PaymentsScreen({ navigation }) {
             <SafeAreaView style={styles.modalSafeArea} edges={['top']}>
               <View style={styles.modalHeader}>
                 <View>
-                  <Text style={styles.modalEyebrow}>SECURE PAYMENT</Text>
+                  <AppText style={styles.modalEyebrow}>SECURE PAYMENT</AppText>
 
-                  <Text style={styles.modalTitle}>{modalTitle}</Text>
+                  <AppText style={styles.modalTitle}>{modalTitle}</AppText>
                 </View>
 
                 <Pressable onPress={closeModal} style={styles.closeButton}>
@@ -717,9 +641,9 @@ export default function PaymentsScreen({ navigation }) {
               >
                 {!editingId ? (
                   <>
-                    <Text style={styles.fieldSectionTitle}>
+                    <AppText style={styles.fieldSectionTitle}>
                       Select payment type
-                    </Text>
+                    </AppText>
 
                     <View style={styles.paymentTypeRow}>
                       {PAYMENT_TYPES.map(type => {
@@ -746,27 +670,27 @@ export default function PaymentsScreen({ navigation }) {
                               <Ionicons
                                 name={type.icon}
                                 size={21}
-                                color={selected ? COLORS.white : COLORS.primary}
+                                color={selected ? COLORS.onPrimary : COLORS.primary}
                               />
                             </View>
 
-                            <Text
+                            <AppText
                               style={[
                                 styles.paymentTypeTitle,
                                 selected && styles.paymentTypeTitleSelected,
                               ]}
                             >
                               {type.title}
-                            </Text>
+                            </AppText>
 
-                            <Text
+                            <AppText
                               style={[
                                 styles.paymentTypeSubtitle,
                                 selected && styles.paymentTypeSubtitleSelected,
                               ]}
                             >
                               {type.subtitle}
-                            </Text>
+                            </AppText>
                           </Pressable>
                         );
                       })}
@@ -784,13 +708,13 @@ export default function PaymentsScreen({ navigation }) {
                   </View>
 
                   <View>
-                    <Text style={styles.selectedTypeLabel}>
+                    <AppText style={styles.selectedTypeLabel}>
                       {selectedPaymentType?.title}
-                    </Text>
+                    </AppText>
 
-                    <Text style={styles.selectedTypeSubtitle}>
+                    <AppText style={styles.selectedTypeSubtitle}>
                       {selectedPaymentType?.subtitle}
-                    </Text>
+                    </AppText>
                   </View>
                 </View>
 
@@ -826,9 +750,9 @@ export default function PaymentsScreen({ navigation }) {
                         color={COLORS.primary}
                       />
 
-                      <Text style={styles.infoBoxText}>
+                      <AppText style={styles.infoBoxText}>
                         UPI ID verify karne ke baad payment method save hoga.
-                      </Text>
+                      </AppText>
                     </View>
                   </>
                 ) : (
@@ -898,10 +822,10 @@ export default function PaymentsScreen({ navigation }) {
                         color={COLORS.success}
                       />
 
-                      <Text style={styles.infoBoxText}>
+                      <AppText style={styles.infoBoxText}>
                         CVV sirf verification ke liye use hoga aur save nahi
                         kiya jayega.
-                      </Text>
+                      </AppText>
                     </View>
                   </>
                 )}
@@ -913,11 +837,11 @@ export default function PaymentsScreen({ navigation }) {
                     pressed && styles.saveButtonPressed,
                   ]}
                 >
-                  <Text style={styles.saveButtonText}>
+                  <AppText style={styles.saveButtonText}>
                     {editingId
                       ? 'Update payment method'
                       : 'Save payment method'}
-                  </Text>
+                  </AppText>
 
                   <View style={styles.saveIcon}>
                     <Ionicons
@@ -937,9 +861,12 @@ export default function PaymentsScreen({ navigation }) {
 }
 
 function FormInput({ icon, label, error, style, ...inputProps }) {
+  const { colors } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   return (
     <View style={[styles.fieldWrapper, style]}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <AppText style={styles.fieldLabel}>{label}</AppText>
 
       <View
         style={[styles.inputContainer, error && styles.inputContainerError]}
@@ -952,10 +879,10 @@ function FormInput({ icon, label, error, style, ...inputProps }) {
           />
         </View>
 
-        <TextInput
+        <AppTextInput
           {...inputProps}
           style={styles.input}
-          placeholderTextColor="#aaa1a0"
+          placeholderTextColor={COLORS.subtle}
           selectionColor={COLORS.primary}
         />
       </View>
@@ -968,14 +895,14 @@ function FormInput({ icon, label, error, style, ...inputProps }) {
             color={COLORS.danger}
           />
 
-          <Text style={styles.errorText}>{error}</Text>
+          <AppText style={styles.errorText}>{error}</AppText>
         </View>
       ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = COLORS => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -991,8 +918,8 @@ const styles = StyleSheet.create({
     padding: 17,
     overflow: 'hidden',
     borderRadius: 26,
-    backgroundColor: COLORS.dark,
-    shadowColor: COLORS.dark,
+    backgroundColor: COLORS.primaryDark,
+    shadowColor: COLORS.primaryShadow,
     shadowOffset: {
       width: 0,
       height: 12,
@@ -1009,7 +936,7 @@ const styles = StyleSheet.create({
     width: 155,
     height: 155,
     borderRadius: 78,
-    backgroundColor: 'rgba(255,90,31,0.35)',
+    backgroundColor: COLORS.primaryShadow,
   },
 
   walletGlowTwo: {
@@ -1042,38 +969,23 @@ const styles = StyleSheet.create({
   },
 
   walletLabel: {
-    color: 'rgba(255,255,255,0.58)',
-    fontSize: 9,
-    fontWeight: '700',
+    color: COLORS.onImage,
+    fontSize: 16,
+    fontWeight: '900',
   },
 
   walletBalance: {
-    marginTop: 4,
-    color: COLORS.white,
-    fontSize: 20,
-    fontWeight: '900',
-  },
-
-  addMoneyButton: {
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 13,
-    backgroundColor: COLORS.white,
-  },
-
-  addMoneyText: {
-    marginLeft: 4,
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: '900',
+    marginTop: 5,
+    color: COLORS.onImage,
+    fontSize: 12,
+    lineHeight: 18,
+    fontWeight: '500',
   },
 
   walletDivider: {
     height: 1,
     marginVertical: 15,
-    backgroundColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: COLORS.borderOverlay,
   },
 
   walletInfo: {
@@ -1083,7 +995,7 @@ const styles = StyleSheet.create({
 
   walletInfoText: {
     marginLeft: 7,
-    color: 'rgba(255,255,255,0.55)',
+    color: COLORS.onImage,
     fontSize: 8.5,
     fontWeight: '600',
   },
@@ -1114,7 +1026,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 10,
-    backgroundColor: '#ecfdf3',
+    backgroundColor: COLORS.successLight,
   },
 
   secureBadgeText: {
@@ -1134,7 +1046,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.white,
-    shadowColor: '#7c2d12',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: {
       width: 0,
       height: 8,
@@ -1159,7 +1071,7 @@ const styles = StyleSheet.create({
   },
 
   paymentIconCash: {
-    backgroundColor: '#ecfdf3',
+    backgroundColor: COLORS.successLight,
   },
 
   paymentContent: {
@@ -1185,7 +1097,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 8,
-    backgroundColor: '#ecfdf3',
+    backgroundColor: COLORS.successLight,
   },
 
   primaryBadgeText: {
@@ -1212,7 +1124,7 @@ const styles = StyleSheet.create({
   paymentDivider: {
     height: 1,
     marginVertical: 14,
-    backgroundColor: '#f2eeeb',
+    backgroundColor: COLORS.border,
   },
 
   paymentActions: {
@@ -1266,8 +1178,8 @@ const styles = StyleSheet.create({
   },
 
   deleteButton: {
-    borderColor: '#fecaca',
-    backgroundColor: '#fff7f7',
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: COLORS.dangerLight,
   },
 
   addPaymentButton: {
@@ -1308,14 +1220,14 @@ const styles = StyleSheet.create({
   },
 
   addPaymentTitle: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 12.5,
     fontWeight: '900',
   },
 
   addPaymentSubtitle: {
     marginTop: 4,
-    color: 'rgba(255,255,255,0.65)',
+    color: COLORS.onImage,
     fontSize: 8.5,
   },
 
@@ -1326,14 +1238,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    backgroundColor: '#f0fdf4',
+    borderColor: COLORS.successBorder,
+    backgroundColor: COLORS.successLight,
   },
 
   securityNoteText: {
     flex: 1,
     marginLeft: 9,
-    color: '#477051',
+    color: COLORS.success,
     fontSize: 8.5,
     lineHeight: 13,
   },
@@ -1350,7 +1262,7 @@ const styles = StyleSheet.create({
 
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(23,23,23,0.48)',
+    backgroundColor: COLORS.scrim,
   },
 
   modalCard: {
@@ -1359,7 +1271,7 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
     backgroundColor: COLORS.background,
-    shadowColor: '#000000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: {
       width: 0,
       height: 16,
@@ -1434,7 +1346,7 @@ const styles = StyleSheet.create({
     padding: 13,
     borderRadius: 19,
     borderWidth: 1,
-    borderColor: '#ffd6c4',
+    borderColor: COLORS.primaryBorder,
     backgroundColor: COLORS.soft,
   },
 
@@ -1453,7 +1365,7 @@ const styles = StyleSheet.create({
   },
 
   paymentTypeIconSelected: {
-    backgroundColor: 'rgba(255,255,255,0.17)',
+    backgroundColor: COLORS.overlaySurface,
   },
 
   paymentTypeTitle: {
@@ -1464,7 +1376,7 @@ const styles = StyleSheet.create({
   },
 
   paymentTypeTitleSelected: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
   },
 
   paymentTypeSubtitle: {
@@ -1475,7 +1387,7 @@ const styles = StyleSheet.create({
   },
 
   paymentTypeSubtitleSelected: {
-    color: 'rgba(255,255,255,0.68)',
+    color: COLORS.onImage,
   },
 
   selectedTypeCard: {
@@ -1534,8 +1446,8 @@ const styles = StyleSheet.create({
   },
 
   inputContainerError: {
-    borderColor: '#ef4444',
-    backgroundColor: '#fff7f7',
+    borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerLight,
   },
 
   inputIcon: {
@@ -1585,8 +1497,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: '#ffd6c4',
-    backgroundColor: '#fff5ef',
+    borderColor: COLORS.primaryBorder,
+    backgroundColor: COLORS.primaryLight,
   },
 
   infoBoxText: {
@@ -1622,7 +1534,7 @@ const styles = StyleSheet.create({
   },
 
   saveButtonText: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 13,
     fontWeight: '900',
   },

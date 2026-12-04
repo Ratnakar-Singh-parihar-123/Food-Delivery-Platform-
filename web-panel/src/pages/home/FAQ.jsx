@@ -4,9 +4,9 @@ import {
   ArrowRight,
   ChevronDown,
   HelpCircle,
-  Mail,
-  MessageCircle,
+  Smartphone,
   Sparkles,
+  Store,
 } from "lucide-react";
 
 import SectionHeading from "../../components/common/SectionHeading";
@@ -106,20 +106,20 @@ export default function FAQ() {
 
               <div className="space-y-3 mt-7">
                 <a
-                  href="#contact"
+                  href="#download-app"
                   className="flex items-center gap-3 p-4 transition-colors border group rounded-2xl border-white/10 bg-white/5 backdrop-blur hover:bg-white/10"
                 >
                   <span className="flex items-center justify-center w-10 h-10 text-orange-400 shrink-0 rounded-xl bg-orange-500/15">
-                    <MessageCircle className="w-5 h-5" />
+                    <Smartphone className="w-5 h-5" />
                   </span>
 
                   <span className="flex-1 min-w-0">
                     <span className="block text-sm font-bold">
-                      Chat with support
+                      Explore the FoodMitra app
                     </span>
 
                     <span className="mt-0.5 block text-xs text-gray-500">
-                      Usually replies within minutes
+                      See the ordering and delivery experience
                     </span>
                   </span>
 
@@ -127,20 +127,20 @@ export default function FAQ() {
                 </a>
 
                 <a
-                  href="mailto:support@example.com"
+                  href="/vendor/register"
                   className="flex items-center gap-3 p-4 transition-colors border group rounded-2xl border-white/10 bg-white/5 backdrop-blur hover:bg-white/10"
                 >
                   <span className="flex items-center justify-center w-10 h-10 text-green-400 shrink-0 rounded-xl bg-green-500/15">
-                    <Mail className="w-5 h-5" />
+                    <Store className="w-5 h-5" />
                   </span>
 
                   <span className="flex-1 min-w-0">
                     <span className="block text-sm font-bold">
-                      Send us an email
+                      Become a FoodMitra partner
                     </span>
 
                     <span className="mt-0.5 block truncate text-xs text-gray-500">
-                      support@example.com
+                      Explore vendor registration
                     </span>
                   </span>
 
@@ -148,15 +148,10 @@ export default function FAQ() {
                 </a>
               </div>
 
-              <div className="pt-6 border-t mt-7 border-white/10">
-                <p className="text-xs leading-5 text-gray-500">
-                  Support available daily
-                </p>
-
-                <p className="mt-1 text-sm font-bold text-white">
-                  9:00 AM – 10:00 PM
-                </p>
-              </div>
+              <p className="pt-6 mt-7 text-xs leading-5 border-t text-gray-500 border-white/10">
+                Browse the answers below for information about ordering,
+                payments and delivery.
+              </p>
             </div>
           </motion.aside>
 
@@ -296,8 +291,13 @@ export default function FAQ() {
               <Button
                 variant="primary"
                 className="group flex shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-orange-500 to-red-500 px-5 py-2.5 text-sm shadow-lg shadow-orange-500/20"
+                onClick={() =>
+                  document
+                    .getElementById("download-app")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" })
+                }
               >
-                Contact us
+                Explore the app
                 <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
               </Button>
             </motion.div>

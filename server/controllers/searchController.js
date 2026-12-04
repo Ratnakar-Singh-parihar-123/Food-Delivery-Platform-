@@ -19,7 +19,14 @@ const buildVendorFilter = (foodType) => {
 
 // ─── Search ──────────────────────────────────────────────
 export const search = asyncHandler(async (req, res) => {
-  const { q = "", foodType = "both", lat, lng, limit = 20 } = req.query;
+  const {
+    q = "",
+    foodType = "both",
+    lat,
+    lng,
+    radius = 10,
+    limit = 20,
+  } = req.query;
 
   if (!q.trim()) {
     throw new ApiError(400, "Search query is required");
@@ -28,9 +35,20 @@ export const search = asyncHandler(async (req, res) => {
   const searchTerm = q.trim();
   const parsedLimit = parseInt(limit);
   const hasLocation =
-    lat && lng && !isNaN(parseFloat(lat)) && !isNaN(parseFloat(lng));
+    lat !== undefined &&
+    lng !== undefined &&
+    Number.isFinite(Number(lat)) &&
+    Number.isFinite(Number(lng));
   const userLat = hasLocation ? parseFloat(lat) : null;
   const userLng = hasLocation ? parseFloat(lng) : null;
+  const radiusKm = Number(radius);
+
+  if (
+    hasLocation &&
+    (!Number.isFinite(radiusKm) || radiusKm <= 0 || radiusKm > 50)
+  ) {
+    throw new ApiError(400, "Radius must be between 0 and 50 km");
+  }
 
   console.log(
     `🔍 Search: "${searchTerm}" | foodType: ${foodType} | location: ${hasLocation}`,
@@ -55,9 +73,6 @@ export const search = asyncHandler(async (req, res) => {
     .lean();
 
   // ─── 3. Fetch menu items with aggregation ─────────────
-  // Build the vendor match stage for items (filter by vendor foodType)
-  const vendorMatch = buildVendorFilter(foodType);
-
   const itemPipeline = [
     {
       $match: {
@@ -66,6 +81,8 @@ export const search = asyncHandler(async (req, res) => {
           { description: { $regex: searchTerm, $options: "i" } },
         ],
         isAvailable: true,
+        ...(foodType === "veg" ? { isVeg: true } : {}),
+        ...(foodType === "non-veg" ? { isVeg: false } : {}),
       },
     },
     {
@@ -81,8 +98,6 @@ export const search = asyncHandler(async (req, res) => {
       $match: {
         "vendor.isActive": true,
         "vendor.approvalStatus": "approved",
-        ...(foodType === "veg" ? { "vendor.foodType": "veg" } : {}),
-        ...(foodType === "non-veg" ? { "vendor.foodType": "non-veg" } : {}),
       },
     },
     {
@@ -93,6 +108,7 @@ export const search = asyncHandler(async (req, res) => {
         price: 1,
         image: 1,
         rating: 1,
+        isVeg: 1,
         vendor: {
           _id: 1,
           businessName: 1,
@@ -127,7 +143,13 @@ export const search = asyncHandler(async (req, res) => {
       return { ...item, distance: null };
     });
 
-    // Sort by distance (nearest first)
+    vendors = vendors.filter(
+      (vendor) => Number.isFinite(vendor.distance) && vendor.distance <= radiusKm,
+    );
+    menuItems = menuItems.filter(
+      (item) => Number.isFinite(item.distance) && item.distance <= radiusKm,
+    );
+
     vendors.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
     menuItems.sort(
       (a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity),

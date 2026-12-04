@@ -69,6 +69,7 @@ const tiffinSchema = new mongoose.Schema({
   },
 });
 
-const Tiffin = mongoose.model("Tiffin", tiffinSchema);
+tiffinSchema.index({ tiffinHouse: 1, isAvailable: 1 });
 
+const Tiffin = mongoose.model("Tiffin", tiffinSchema);
 export default Tiffin;

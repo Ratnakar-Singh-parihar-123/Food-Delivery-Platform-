@@ -1,23 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import AppText from '../../components/common/AppText';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
-import {
-  ActivityIndicator,
-  Animated,
-  Dimensions,
-  FlatList,
-  Modal,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Modal, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 
-import Ionicons from 'react-native-vector-icons/Ionicons';
+import Ionicons from '@react-native-vector-icons/ionicons';
 
 import ScreenHeader from '../../components/ScreenHeader';
 
@@ -26,76 +15,58 @@ import {
   markAllNotificationsAsRead,
   markNotificationAsRead,
 } from '../../api/notificationsApi';
+import { socket } from '../../services/socket';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
+import { normalizeCustomerNotification } from '../../utils/notificationUtils';
+import { useNotificationBadge } from '../../context/NotificationBadgeContext';
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+const PAGE_SIZE = 20;
 
-const COLORS = {
-  primary: '#f97316',
-  primaryDark: '#ea580c',
-  background: '#fffaf7',
-  white: '#ffffff',
-  text: '#18181b',
-  secondaryText: '#71717a',
-  muted: '#a1a1aa',
-  border: '#f1e9e3',
-  lightOrange: '#fff1e8',
-  unreadBg: '#fff8f3',
-  unreadBorder: '#fde4d3',
-  red: '#ef4444',
-  green: '#16a34a',
-  blue: '#2563eb',
-  purple: '#7c3aed',
-  softGray: '#f4f4f5',
-};
-
-const TYPE_CONFIG = {
+const getTypeConfig = (type, COLORS) => ({
   general: {
     icon: 'notifications-outline',
     label: 'General',
-    color: '#6366f1',
-    background: '#eef2ff',
+    color: COLORS.info,
+    background: COLORS.infoLight,
   },
-
   promotion: {
     icon: 'megaphone-outline',
     label: 'Promotion',
-    color: '#ea580c',
-    background: '#fff7ed',
+    color: COLORS.primary,
+    background: COLORS.primaryLight,
   },
-
   offer: {
     icon: 'pricetag-outline',
     label: 'Offer',
-    color: '#16a34a',
-    background: '#f0fdf4',
+    color: COLORS.success,
+    background: COLORS.successLight,
   },
-
   system: {
     icon: 'settings-outline',
     label: 'System',
-    color: '#2563eb',
-    background: '#eff6ff',
+    color: COLORS.info,
+    background: COLORS.infoLight,
   },
-
   warning: {
     icon: 'warning-outline',
     label: 'Important',
-    color: '#dc2626',
-    background: '#fef2f2',
+    color: COLORS.danger,
+    background: COLORS.dangerLight,
   },
-};
+}[type] || {
+  icon: 'notifications-outline',
+  label: 'General',
+  color: COLORS.info,
+  background: COLORS.infoLight,
+});
 
-const PRIORITY_CONFIG = {
-  low: { label: 'Low', color: '#71717a' },
-  normal: { label: 'Normal', color: '#2563eb' },
-  high: { label: 'High', color: '#ea580c' },
-  urgent: { label: 'Urgent', color: '#dc2626' },
-};
-
-const getTypeConfig = type => TYPE_CONFIG[type] || TYPE_CONFIG.general;
-
-const getPriorityConfig = priority =>
-  PRIORITY_CONFIG[priority] || PRIORITY_CONFIG.normal;
+const getPriorityConfig = (priority, COLORS) => ({
+  low: { label: 'Low', color: COLORS.muted },
+  normal: { label: 'Normal', color: COLORS.info },
+  high: { label: 'High', color: COLORS.primary },
+  urgent: { label: 'Urgent', color: COLORS.danger },
+}[priority] || { label: 'Normal', color: COLORS.info });
 
 const formatNotificationDate = date => {
   if (!date) return '';
@@ -139,37 +110,156 @@ const getDiscountText = offer => {
 };
 
 export default function NotificationsScreen({ navigation }) {
+  const { colors, isDark } = useAppTheme();
+  const { height: screenHeight } = useWindowDimensions();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(
+    () => createStyles(COLORS, screenHeight),
+    [COLORS, screenHeight],
+  );
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [selectedNotification, setSelectedNotification] = useState(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const { markNotificationRead, markNotificationsRead } =
+    useNotificationBadge();
 
-  const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
+  const slideAnim = useRef(new Animated.Value(screenHeight)).current;
+  const requestSequence = useRef(0);
+  const pageOneLoading = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const liveNotifications = useRef(new Map());
 
-  const fetchNotifications = useCallback(async () => {
+  const fetchNotifications = useCallback(async (requestedPage = 1) => {
+    if (requestedPage > 1 && (pageOneLoading.current || loadingMoreRef.current)) {
+      return;
+    }
+    const requestId = ++requestSequence.current;
+    if (requestedPage === 1) {
+      pageOneLoading.current = true;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setError('');
+    } else {
+      loadingMoreRef.current = true;
+      setLoadingMore(true);
+    }
     try {
-      const response = await getCustomerNotifications();
-      const notificationData = response?.data?.notifications || [];
-      setNotifications(notificationData);
-    } catch (error) {
-      console.log(
-        'Get customer notifications error:',
-        error?.response?.data || error,
-      );
+      const response = await getCustomerNotifications({
+        page: requestedPage,
+        limit: PAGE_SIZE,
+      });
+      if (requestId !== requestSequence.current) return;
+
+      const responseNotifications = response?.data?.notifications;
+      if (!Array.isArray(responseNotifications)) {
+        throw new Error('Notifications response did not contain a list.');
+      }
+
+      const notificationData = responseNotifications
+        .map(normalizeCustomerNotification)
+        .filter(Boolean);
+      if (notificationData.length !== responseNotifications.length) {
+        console.warn('Ignored malformed customer notification records.');
+        setError('Some notifications could not be displayed. Refresh to retry.');
+      }
+
+      setNotifications(previous => {
+        const unique =
+          requestedPage === 1
+            ? new Map(liveNotifications.current)
+            : new Map(previous.map(item => [item._id, item]));
+        notificationData.forEach(item => unique.set(item._id, item));
+        return [...unique.values()].sort(
+          (left, right) => {
+            const rightTime = Date.parse(right.createdAt || '');
+            const leftTime = Date.parse(left.createdAt || '');
+            return (
+              (Number.isFinite(rightTime) ? rightTime : 0) -
+              (Number.isFinite(leftTime) ? leftTime : 0)
+            );
+          },
+        );
+      });
+
+      const pagination = response?.data?.pagination;
+      const totalPages =
+        pagination?.pages ??
+        Math.ceil((pagination?.total ?? notificationData.length) / PAGE_SIZE);
+      setPage(requestedPage);
+      setHasMore(requestedPage < totalPages);
+    } catch (fetchError) {
+      console.error('Get customer notifications error:', fetchError);
+      if (requestId === requestSequence.current) {
+        setError(
+          fetchError?.response?.data?.message ||
+            fetchError.message ||
+            'Unable to load notifications. Check your connection and retry.',
+        );
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestSequence.current) {
+        if (requestedPage === 1) {
+          pageOneLoading.current = false;
+          setLoading(false);
+          setRefreshing(false);
+        } else {
+          loadingMoreRef.current = false;
+          setLoadingMore(false);
+        }
+      }
     }
   }, []);
 
-  useEffect(() => {
-    fetchNotifications();
-  }, [fetchNotifications]);
+  useFocusEffect(
+    useCallback(() => {
+      const handleNewNotification = payload => {
+        const notification = normalizeCustomerNotification(payload);
+        if (!notification) {
+          console.warn('Ignored malformed live customer notification.');
+          setError('A live notification could not be displayed. Refresh to retry.');
+          return;
+        }
+
+        const normalized = { ...notification, isRead: false };
+        liveNotifications.current.set(normalized._id, normalized);
+        setNotifications(previous => [
+          normalized,
+          ...previous.filter(item => item._id !== normalized._id),
+        ]);
+      };
+
+      socket.on('notification:new', handleNewNotification);
+      fetchNotifications();
+      return () => {
+        requestSequence.current += 1;
+        socket.off('notification:new', handleNewNotification);
+      };
+    }, [fetchNotifications]),
+  );
 
   const handleRefresh = () => {
     setRefreshing(true);
-    fetchNotifications();
+    fetchNotifications(1);
+  };
+
+  const loadMore = () => {
+    if (
+      !hasMore ||
+      loadingMore ||
+      loading ||
+      refreshing ||
+      pageOneLoading.current ||
+      loadingMoreRef.current
+    ) {
+      return;
+    }
+    fetchNotifications(page + 1);
   };
 
   const unreadCount = notifications.filter(item => !item.isRead).length;
@@ -194,14 +284,16 @@ export default function NotificationsScreen({ navigation }) {
             item._id === notification._id ? { ...item, isRead: true } : item,
           ),
         );
+        markNotificationRead(notification._id);
+        liveNotifications.current.delete(notification._id);
 
         setSelectedNotification(previous =>
           previous ? { ...previous, isRead: true } : previous,
         );
-      } catch (error) {
+      } catch (markReadError) {
         console.log(
           'Mark notification read error:',
-          error?.response?.data || error,
+          markReadError?.response?.data || markReadError,
         );
       }
     }
@@ -209,7 +301,7 @@ export default function NotificationsScreen({ navigation }) {
 
   const closeNotification = () => {
     Animated.timing(slideAnim, {
-      toValue: SCREEN_HEIGHT,
+      toValue: screenHeight,
       duration: 250,
       useNativeDriver: true,
     }).start(() => {
@@ -231,16 +323,18 @@ export default function NotificationsScreen({ navigation }) {
       setNotifications(previous =>
         previous.map(item => ({ ...item, isRead: true })),
       );
-    } catch (error) {
+      markNotificationsRead(ids);
+      liveNotifications.current.clear();
+    } catch (markAllReadError) {
       console.log(
         'Mark all notifications read error:',
-        error?.response?.data || error,
+        markAllReadError?.response?.data || markAllReadError,
       );
     }
   };
 
   const renderNotification = ({ item }) => {
-    const typeConfig = getTypeConfig(item.type);
+    const typeConfig = getTypeConfig(item.type, COLORS);
     const discountText = getDiscountText(item.offer);
 
     return (
@@ -268,21 +362,21 @@ export default function NotificationsScreen({ navigation }) {
 
         <View style={styles.cardBody}>
           <View style={styles.cardTopRow}>
-            <Text
+            <AppText
               numberOfLines={1}
               style={[styles.cardTitle, !item.isRead && styles.cardTitleUnread]}
             >
               {item.title || 'Notification'}
-            </Text>
+            </AppText>
 
-            <Text style={styles.cardTime}>
+            <AppText style={styles.cardTime}>
               {formatNotificationDate(item.createdAt)}
-            </Text>
+            </AppText>
           </View>
 
-          <Text numberOfLines={2} style={styles.cardMessage}>
+          <AppText numberOfLines={2} style={styles.cardMessage}>
             {item.message || ''}
-          </Text>
+          </AppText>
 
           <View style={styles.cardBottomRow}>
             <View
@@ -291,9 +385,9 @@ export default function NotificationsScreen({ navigation }) {
                 { backgroundColor: typeConfig.background },
               ]}
             >
-              <Text style={[styles.typePillText, { color: typeConfig.color }]}>
+              <AppText style={[styles.typePillText, { color: typeConfig.color }]}>
                 {typeConfig.label}
-              </Text>
+              </AppText>
             </View>
 
             {discountText ? (
@@ -303,7 +397,7 @@ export default function NotificationsScreen({ navigation }) {
                   size={11}
                   color={COLORS.primaryDark}
                 />
-                <Text style={styles.offerPillText}>{discountText}</Text>
+                <AppText style={styles.offerPillText}>{discountText}</AppText>
               </View>
             ) : null}
           </View>
@@ -325,24 +419,36 @@ export default function NotificationsScreen({ navigation }) {
           />
         </View>
 
-        <Text style={styles.emptyTitle}>No notifications yet</Text>
+        <AppText style={styles.emptyTitle}>
+          {error ? 'Notifications unavailable' : 'No notifications yet'}
+        </AppText>
 
-        <Text style={styles.emptyMessage}>
-          Admin aur restaurants ki important updates yahan dikhayi dengi.
-        </Text>
+        <AppText style={styles.emptyMessage}>
+          {error ||
+            'Admin and restaurant updates will appear here when available.'}
+        </AppText>
+        {error ? (
+          <Pressable onPress={handleRefresh} style={styles.retryButton}>
+            <AppText style={styles.retryButtonText}>Try again</AppText>
+          </Pressable>
+        ) : null}
       </View>
     );
   };
 
-  const selectedTypeConfig = getTypeConfig(selectedNotification?.type);
+  const selectedTypeConfig = getTypeConfig(selectedNotification?.type, COLORS);
   const selectedPriorityConfig = getPriorityConfig(
     selectedNotification?.priority,
+    COLORS,
   );
   const selectedDiscountText = getDiscountText(selectedNotification?.offer);
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
@@ -359,7 +465,7 @@ export default function NotificationsScreen({ navigation }) {
           <View style={styles.headerIcon}>
             <Ionicons name="notifications" size={16} color={COLORS.primary} />
           </View>
-          <Text style={styles.headerTitle}>Your Updates</Text>
+          <AppText style={styles.headerTitle}>Your Updates</AppText>
         </View>
 
         {unreadCount > 0 && (
@@ -375,7 +481,9 @@ export default function NotificationsScreen({ navigation }) {
               size={15}
               color={COLORS.primaryDark}
             />
-            <Text style={styles.markAllText}>Mark all read</Text>
+            <AppText style={styles.markAllText}>
+              {hasMore ? 'Mark loaded read' : 'Mark all read'}
+            </AppText>
           </Pressable>
         )}
       </View>
@@ -383,7 +491,7 @@ export default function NotificationsScreen({ navigation }) {
       {loading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.loadingText}>Loading notifications...</Text>
+          <AppText style={styles.loadingText}>Loading notifications...</AppText>
         </View>
       ) : (
         <FlatList
@@ -395,6 +503,8 @@ export default function NotificationsScreen({ navigation }) {
             notifications.length === 0 && styles.emptyListContent,
           ]}
           showsVerticalScrollIndicator={false}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -402,6 +512,23 @@ export default function NotificationsScreen({ navigation }) {
               tintColor={COLORS.primary}
               colors={[COLORS.primary]}
             />
+          }
+          ListHeaderComponent={
+            error && notifications.length > 0 ? (
+              <Pressable onPress={handleRefresh} style={styles.inlineError}>
+                <AppText style={styles.inlineErrorText}>
+                  {error} Tap to retry.
+                </AppText>
+              </Pressable>
+            ) : null
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator
+                style={styles.listFooter}
+                color={COLORS.primary}
+              />
+            ) : null
           }
           ListEmptyComponent={renderEmpty}
         />
@@ -436,10 +563,10 @@ export default function NotificationsScreen({ navigation }) {
               </View>
 
               <View style={styles.sheetHeaderText}>
-                <Text style={styles.sheetTitle}>Notification Details</Text>
-                <Text style={styles.sheetSubtitle}>
+                <AppText style={styles.sheetTitle}>Notification Details</AppText>
+                <AppText style={styles.sheetSubtitle}>
                   {formatNotificationDate(selectedNotification?.createdAt)}
-                </Text>
+                </AppText>
               </View>
 
               <Pressable
@@ -468,27 +595,27 @@ export default function NotificationsScreen({ navigation }) {
                       size={14}
                       color={selectedTypeConfig.color}
                     />
-                    <Text
+                    <AppText
                       style={[
                         styles.detailBadgeText,
                         { color: selectedTypeConfig.color },
                       ]}
                     >
                       {selectedTypeConfig.label}
-                    </Text>
+                    </AppText>
                   </View>
 
-                  <Text style={styles.detailTitle}>
+                  <AppText style={styles.detailTitle}>
                     {selectedNotification.title || 'Notification'}
-                  </Text>
+                  </AppText>
 
-                  <Text style={styles.detailMessage}>
+                  <AppText style={styles.detailMessage}>
                     {selectedNotification.message || 'No message available.'}
-                  </Text>
+                  </AppText>
 
                   <View style={styles.infoCard}>
                     <View style={styles.infoRow}>
-                      <Text style={styles.infoLabel}>Priority</Text>
+                      <AppText style={styles.infoLabel}>Priority</AppText>
                       <View
                         style={[
                           styles.priorityPill,
@@ -497,36 +624,36 @@ export default function NotificationsScreen({ navigation }) {
                           },
                         ]}
                       >
-                        <Text
+                        <AppText
                           style={[
                             styles.priorityPillText,
                             { color: selectedPriorityConfig.color },
                           ]}
                         >
                           {selectedPriorityConfig.label}
-                        </Text>
+                        </AppText>
                       </View>
                     </View>
 
                     <View style={styles.infoDivider} />
 
                     <View style={styles.infoRow}>
-                      <Text style={styles.infoLabel}>Status</Text>
+                      <AppText style={styles.infoLabel}>Status</AppText>
                       <View style={styles.readStatus}>
                         <Ionicons
                           name="checkmark-circle"
                           size={16}
                           color={COLORS.green}
                         />
-                        <Text style={styles.readStatusText}>Read</Text>
+                        <AppText style={styles.readStatusText}>Read</AppText>
                       </View>
                     </View>
 
                     <View style={styles.infoDivider} />
 
                     <View style={styles.infoRow}>
-                      <Text style={styles.infoLabel}>Received</Text>
-                      <Text style={styles.infoValue}>
+                      <AppText style={styles.infoLabel}>Received</AppText>
+                      <AppText style={styles.infoValue}>
                         {selectedNotification.createdAt
                           ? new Date(
                               selectedNotification.createdAt,
@@ -538,7 +665,7 @@ export default function NotificationsScreen({ navigation }) {
                               minute: '2-digit',
                             })
                           : '—'}
-                      </Text>
+                      </AppText>
                     </View>
                   </View>
 
@@ -553,17 +680,17 @@ export default function NotificationsScreen({ navigation }) {
                       </View>
 
                       <View style={styles.offerBody}>
-                        <Text style={styles.offerTitle}>Special Offer</Text>
-                        <Text style={styles.offerDiscount}>
+                        <AppText style={styles.offerTitle}>Special Offer</AppText>
+                        <AppText style={styles.offerDiscount}>
                           {selectedDiscountText}
-                        </Text>
+                        </AppText>
 
                         {selectedNotification.offer?.couponCode ? (
                           <View style={styles.couponBox}>
-                            <Text style={styles.couponLabel}>COUPON</Text>
-                            <Text style={styles.couponCode}>
+                            <AppText style={styles.couponLabel}>COUPON</AppText>
+                            <AppText style={styles.couponCode}>
                               {selectedNotification.offer.couponCode}
-                            </Text>
+                            </AppText>
                           </View>
                         ) : null}
                       </View>
@@ -581,10 +708,10 @@ export default function NotificationsScreen({ navigation }) {
                       </View>
 
                       <View style={styles.actionBody}>
-                        <Text style={styles.actionTitle}>Available Action</Text>
-                        <Text style={styles.actionLabel}>
+                        <AppText style={styles.actionTitle}>Available Action</AppText>
+                        <AppText style={styles.actionLabel}>
                           {selectedNotification.action.label}
-                        </Text>
+                        </AppText>
                       </View>
                     </View>
                   ) : null}
@@ -600,7 +727,7 @@ export default function NotificationsScreen({ navigation }) {
                   pressed && styles.doneButtonPressed,
                 ]}
               >
-                <Text style={styles.doneButtonText}>Done</Text>
+                <AppText style={styles.doneButtonText}>Done</AppText>
               </Pressable>
             </View>
           </Animated.View>
@@ -610,7 +737,7 @@ export default function NotificationsScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (COLORS, screenHeight) => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -619,8 +746,8 @@ const styles = StyleSheet.create({
   /* ---------- Header row ---------- */
   headerRow: {
     paddingHorizontal: 18,
-    paddingTop: 4,
-    paddingBottom: 12,
+    paddingTop: 10,
+    paddingBottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -642,8 +769,8 @@ const styles = StyleSheet.create({
   },
 
   headerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '900',
     color: COLORS.text,
   },
 
@@ -668,6 +795,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 30,
   },
+  listFooter: {
+    marginVertical: 18,
+  },
+  inlineError: {
+    padding: 12,
+    marginBottom: 12,
+    borderRadius: 12,
+    backgroundColor: COLORS.dangerLight,
+  },
+  inlineErrorText: {
+    color: COLORS.danger,
+    fontSize: 12,
+    fontWeight: '600',
+  },
 
   emptyListContent: {
     flexGrow: 1,
@@ -676,17 +817,15 @@ const styles = StyleSheet.create({
   /* ---------- Card ---------- */
   card: {
     flexDirection: 'row',
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    marginBottom: 11,
+    backgroundColor: COLORS.surface,
+    borderRadius: 21,
+    padding: 16,
+    marginBottom: 13,
 
-    shadowColor: '#b08968',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
+    shadowOpacity: 0.045,
+    shadowRadius: 12,
     elevation: 2,
   },
 
@@ -706,9 +845,9 @@ const styles = StyleSheet.create({
   },
 
   iconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
+    width: 46,
+    height: 46,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -788,7 +927,7 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: '#fed7aa',
+    borderColor: COLORS.primaryBorder,
   },
 
   offerPillText: {
@@ -841,6 +980,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     color: COLORS.secondaryText,
   },
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+  },
+  retryButtonText: {
+    color: COLORS.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
 
   /* ---------- Modal ---------- */
   modalRoot: {
@@ -850,11 +1001,11 @@ const styles = StyleSheet.create({
 
   modalBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: COLORS.scrim,
   },
 
   sheet: {
-    height: SCREEN_HEIGHT * 0.88,
+    height: screenHeight * 0.88,
     backgroundColor: COLORS.white,
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
@@ -865,7 +1016,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 4,
-    backgroundColor: '#e4e4e7',
+    backgroundColor: COLORS.border,
     alignSelf: 'center',
     marginTop: 10,
     marginBottom: 6,
@@ -877,7 +1028,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#f6f1ec',
+    borderBottomColor: COLORS.border,
   },
 
   sheetIconBox: {
@@ -981,7 +1132,7 @@ const styles = StyleSheet.create({
 
   infoDivider: {
     height: 1,
-    backgroundColor: '#f0e8e2',
+    backgroundColor: COLORS.border,
   },
 
   priorityPill: {
@@ -1011,9 +1162,9 @@ const styles = StyleSheet.create({
     marginTop: 14,
     padding: 14,
     borderRadius: 18,
-    backgroundColor: '#fff7ed',
+    backgroundColor: COLORS.primaryLight,
     borderWidth: 1,
-    borderColor: '#fed7aa',
+    borderColor: COLORS.primaryBorder,
     flexDirection: 'row',
   },
 
@@ -1106,7 +1257,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 22,
     borderTopWidth: 1,
-    borderTopColor: '#f6f1ec',
+    borderTopColor: COLORS.border,
     backgroundColor: COLORS.white,
   },
 
@@ -1125,6 +1276,6 @@ const styles = StyleSheet.create({
   doneButtonText: {
     fontSize: 15,
     fontWeight: '800',
-    color: COLORS.white,
+    color: COLORS.onPrimary,
   },
 });

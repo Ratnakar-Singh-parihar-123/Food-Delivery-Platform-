@@ -17,6 +17,8 @@ import {
 } from "../controllers/vendorOrderController.js";
 
 import { getVendorCustomers } from "../controllers/vendorCustomerController.js";
+import { getVendorSettlementSummary } from "../controllers/adminPaymentController.js";
+import { getVendorEventSettlements } from "../controllers/eventSettlementController.js";
 
 const router = express.Router();
 
@@ -25,6 +27,8 @@ router.use(protectVendor, requireApprovedVendor);
 /* Dashboard */
 
 router.get("/dashboard", getVendorDashboard);
+router.get("/settlements", getVendorSettlementSummary);
+router.get("/settlements/events", getVendorEventSettlements);
 
 /* Orders */
 

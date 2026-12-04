@@ -1,5 +1,3 @@
-import React from 'react';
-
 import AddressesScreen from '../screens/profile/AddressesScreen';
 import PaymentsScreen from '../screens/profile/PaymentsScreen';
 import CouponsScreen from '../screens/profile/CouponsScreen';
@@ -11,6 +9,7 @@ import AboutKhaoJiScreen from '../screens/profile/AboutKhaoJiScreen';
 import PersonalInformationScreen from '../screens/profile/PersonalInformationScreen';
 import SettingsScreen from '../screens/profile/SettingsScreen';
 import CartScreen from '../screens/CartScreen';
+import MyTableBookingsScreen from '../screens/MyTableBookingsScreen';
 
 /**
  * Root Stack mein:
@@ -36,4 +35,5 @@ export const PROFILE_STACK_SCREENS = [
   { name: 'PersonalInformation', component: PersonalInformationScreen },
   { name: 'Settings', component: SettingsScreen },
   { name: 'Cart', component: CartScreen },
+  { name: 'MyTableBookings', component: MyTableBookingsScreen },
 ];

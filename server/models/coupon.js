@@ -13,6 +13,11 @@ const couponUsageSchema = new mongoose.Schema(
       ref: "Order",
       default: null,
     },
+    parentOrder: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ParentOrder",
+      default: null,
+    },
 
     usedAt: {
       type: Date,

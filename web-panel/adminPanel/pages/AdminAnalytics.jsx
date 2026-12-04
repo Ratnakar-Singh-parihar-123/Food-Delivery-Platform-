@@ -45,6 +45,15 @@ import {
   getProductAnalytics,
   getRevenueComparison,
 } from "../../src/api/adminApi";
+import {
+  AdminPageHeader,
+  AdminSurface,
+  AdminLoadingState,
+  AdminErrorBanner,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  fmInputClass,
+} from "../components/ui/AdminUI";
 
 const COLORS = [
   "#f97316",
@@ -180,43 +189,42 @@ const AdminAnalytics = () => {
   const totalOrders = orders?.totalOrders || 0;
 
   return (
-    <div className="p-4 mx-auto space-y-8 max-w-7xl sm:p-6">
+    <div className="mx-auto max-w-[1600px] space-y-5">
       {/* ─── HEADER ─────────────────────────────────────────── */}
-      <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight text-gray-900">
-            Analytics Dashboard
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            Monitor platform performance, revenue, and key metrics.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 p-1 bg-white border border-gray-200 rounded-lg shadow-sm">
+      <AdminPageHeader
+        badge="Analytics"
+        icon={TrendingUp}
+        title="Analytics Dashboard"
+        subtitle="Monitor platform performance, revenue, and key metrics."
+        actions={
+          <>
+          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
             <Calendar className="w-4 h-4 ml-2 text-gray-400" />
             <input
               type="date"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
-              className="px-2 py-1.5 text-sm border-0 rounded outline-none focus:ring-0"
+              className={`${fmInputClass} w-[136px] border-0 bg-transparent px-2 py-1.5`}
             />
             <span className="text-gray-300">—</span>
             <input
               type="date"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
-              className="px-2 py-1.5 text-sm border-0 rounded outline-none focus:ring-0"
+              className={`${fmInputClass} w-[136px] border-0 bg-transparent px-2 py-1.5`}
             />
           </div>
           <button
             onClick={handleRefresh}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-white transition duration-200 bg-orange-500 rounded-lg shadow-sm hover:bg-orange-600 hover:shadow-md"
+            className={fmBtnPrimary}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-        </div>
-      </div>
+          </>
+        }
+      />
+      <AdminErrorBanner message={error} onRetry={handleRefresh} />
 
       {/* ─── ALERTS ──────────────────────────────────────────── */}
       {success && (

@@ -56,6 +56,22 @@ const notificationSchema = new mongoose.Schema(
       ],
       default: "general",
     },
+    dedupeKey: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
+    relatedEntityId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+      index: true,
+    },
+    relatedEntityType: {
+      type: String,
+      enum: ["order", "vendor", "tiffinHouse", "customer", "rider", null],
+      default: null,
+    },
 
     priority: {
       type: String,
@@ -184,6 +200,12 @@ notificationSchema.index({
 
 notificationSchema.index({
   "audience.userIds": 1,
+  createdAt: -1,
+});
+notificationSchema.index({
+  "audience.type": 1,
+  "audience.roles": 1,
+  type: 1,
   createdAt: -1,
 });
 

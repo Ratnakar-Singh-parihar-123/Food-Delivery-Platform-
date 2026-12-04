@@ -1,550 +1,431 @@
-// pages/VendorBankDetails.jsx
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2,
   CreditCard,
   QrCode,
-  Scan,
   User,
-  Mail,
-  Phone,
   LoaderCircle,
   AlertCircle,
   Edit2,
   Save,
   X,
-  CheckCircle,
-  Upload,
-  Camera,
-  Eye,
-  EyeOff,
+  CheckCircle2,
+  ShieldCheck,
+  Check,
+  RefreshCw,
+  Copy,
 } from "lucide-react";
+import toast from "react-hot-toast";
+
 import {
-  getVendorBankDetailsApi,
-  updateVendorBankDetailsApi,
+  getVendorProfileApi,
+  updateVendorBankApi,
 } from "../../src/api/vendorApi";
-// If you have react-qr-reader installed, use it; otherwise install:
-// npm install react-qr-reader
-import { QrReader } from "react-qr-reader";
 
-// ─── Toast System ──────────────────────────────────────────
-const ToastContainer = ({ toasts, removeToast }) => (
-  <div className="fixed z-50 flex flex-col w-full max-w-sm gap-2 pointer-events-none top-4 right-4">
-    <AnimatePresence>
-      {toasts.map((toast) => (
-        <motion.div
-          key={toast.id}
-          initial={{ opacity: 0, x: 50, scale: 0.9 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 50, scale: 0.9 }}
-          transition={{ duration: 0.3 }}
-          className={`pointer-events-auto rounded-xl p-4 shadow-lg border ${
-            toast.type === "success"
-              ? "bg-green-50 border-green-200 text-green-800"
-              : "bg-red-50 border-red-200 text-red-800"
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            {toast.type === "success" ? (
-              <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            )}
-            <span className="flex-1 text-sm font-medium">{toast.message}</span>
-            <button
-              onClick={() => removeToast(toast.id)}
-              className="text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </motion.div>
-      ))}
-    </AnimatePresence>
-  </div>
-);
-
-// ─── Main Component ──────────────────────────────────────
 export default function VendorBankDetails() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [bankDetails, setBankDetails] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [toasts, setToasts] = useState([]);
+
   const [formData, setFormData] = useState({
     accountHolderName: "",
     bankName: "",
     accountNumber: "",
     ifscCode: "",
     upiId: "",
-    upiQRCode: null, // image URL or base64
   });
-  const [qrScannerOpen, setQrScannerOpen] = useState(false);
-  const [qrUploading, setQrUploading] = useState(false);
-  const fileInputRef = useRef(null);
 
-  useEffect(() => {
-    fetchBankDetails();
-  }, []);
-
-  // ─── Toast helpers ──────────────────────────────────────
-  const showToast = (message, type = "success") => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(
-      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
-      4000,
-    );
-  };
-  const removeToast = (id) =>
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-
-  // ─── Fetch bank details ──────────────────────────────────
   const fetchBankDetails = async () => {
     try {
       setLoading(true);
-      const res = await getVendorBankDetailsApi();
-      const data = res?.data || res || {};
-      setBankDetails(data);
+      const res = await getVendorProfileApi();
+      const bank = res?.data?.vendor?.bankDetails || {};
+      setBankDetails(bank);
       setFormData({
-        accountHolderName: data.accountHolderName || "",
-        bankName: data.bankName || "",
-        accountNumber: data.accountNumber || "",
-        ifscCode: data.ifscCode || "",
-        upiId: data.upiId || "",
-        upiQRCode: data.upiQRCode || null,
+        accountHolderName: bank.accountHolderName || "",
+        bankName: bank.bankName || "",
+        accountNumber: bank.accountNumber || "",
+        ifscCode: bank.ifscCode || "",
+        upiId: bank.upiId || "",
       });
-    } catch (error) {
-      console.error(error);
-      showToast(
-        error.response?.data?.message || "Failed to load bank details",
-        "error",
-      );
+    } catch (err) {
+      console.error("Bank details load error:", err);
+      toast.error("Could not load bank details.");
     } finally {
       setLoading(false);
     }
   };
 
+  useEffect(() => {
+    fetchBankDetails();
+  }, []);
+
   const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  // ─── Save bank details ──────────────────────────────────
-  const handleSave = async () => {
-    // Basic validation
-    if (!formData.accountHolderName.trim()) {
-      showToast("Account holder name is required", "error");
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (
+      !formData.accountHolderName.trim() ||
+      !formData.bankName.trim() ||
+      !formData.accountNumber.trim() ||
+      !formData.ifscCode.trim()
+    ) {
+      toast.error("Please fill all mandatory bank account fields.");
       return;
     }
-    if (!formData.bankName.trim()) {
-      showToast("Bank name is required", "error");
-      return;
-    }
-    if (!formData.accountNumber.trim()) {
-      showToast("Account number is required", "error");
-      return;
-    }
-    if (!formData.ifscCode.trim()) {
-      showToast("IFSC code is required", "error");
-      return;
-    }
+
     try {
       setSaving(true);
-      await updateVendorBankDetailsApi(formData);
-      await fetchBankDetails();
+      await updateVendorBankApi(formData);
+      setBankDetails({ ...formData });
       setIsEditing(false);
-      showToast("Bank details updated successfully");
-    } catch (error) {
-      showToast(
-        error.response?.data?.message || "Failed to update bank details",
-        "error",
-      );
+      toast.success("Bank details saved successfully!");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update bank details.");
     } finally {
       setSaving(false);
     }
   };
 
-  // ─── UPI QR Scanner ─────────────────────────────────────
-  const handleScan = (data) => {
-    if (data) {
-      // Try to extract UPI ID from QR data
-      // Typical UPI QR: "upi://pay?pa=example@upi&pn=..." or "paytm://...", etc.
-      let upiId = "";
-      try {
-        const url = new URL(data);
-        if (url.protocol === "upi:") {
-          const params = new URLSearchParams(url.search);
-          upiId = params.get("pa") || "";
-        } else if (data.includes("pa=")) {
-          // fallback manual parse
-          const match = data.match(/[?&]pa=([^&]+)/);
-          if (match) upiId = match[1];
-        }
-      } catch (e) {
-        // If URL parsing fails, try regex
-        const match = data.match(/[?&]pa=([^&]+)/);
-        if (match) upiId = match[1];
-      }
-      if (upiId) {
-        setFormData((prev) => ({ ...prev, upiId }));
-        showToast(`UPI ID scanned: ${upiId}`);
-        setQrScannerOpen(false);
-      } else {
-        showToast("Could not extract UPI ID from QR code", "error");
-      }
-    }
+  const handleCopy = (text, label) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
+    toast.success(`${label} copied to clipboard!`);
   };
 
-  const handleError = (err) => {
-    console.error(err);
-    showToast("Camera error: " + err.message, "error");
-  };
-
-  // ─── UPI QR Image Upload ─────────────────────────────────
-  const handleQRUpload = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      showToast("Please upload an image file", "error");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("Image size must be less than 5MB", "error");
-      return;
-    }
-    setQrUploading(true);
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setFormData((prev) => ({ ...prev, upiQRCode: ev.target.result }));
-      setQrUploading(false);
-      showToast("QR code uploaded");
-    };
-    reader.readAsDataURL(file);
-    // Clear input
-    e.target.value = "";
-  };
-
-  // ─── Cancel editing ─────────────────────────────────────
-  const cancelEditing = () => {
-    setIsEditing(false);
-    if (bankDetails) {
-      setFormData({
-        accountHolderName: bankDetails.accountHolderName || "",
-        bankName: bankDetails.bankName || "",
-        accountNumber: bankDetails.accountNumber || "",
-        ifscCode: bankDetails.ifscCode || "",
-        upiId: bankDetails.upiId || "",
-        upiQRCode: bankDetails.upiQRCode || null,
-      });
-    }
-  };
-
-  // ─── Loading Skeleton ──────────────────────────────────
   if (loading) {
     return (
-      <div className="max-w-4xl px-4 py-8 mx-auto space-y-8">
-        <div className="h-40 rounded-3xl bg-gradient-to-r from-gray-200 to-gray-100 animate-pulse" />
-        <div className="p-8 space-y-8 bg-white border border-gray-200 rounded-2xl">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 bg-gray-200 rounded-full animate-pulse" />
-            <div className="flex-1 space-y-3">
-              <div className="w-48 h-6 bg-gray-200 rounded animate-pulse" />
-              <div className="w-32 h-4 bg-gray-200 rounded animate-pulse" />
-            </div>
-          </div>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="space-y-4">
-              <div className="w-40 h-6 bg-gray-200 rounded animate-pulse" />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {[1, 2].map((j) => (
-                  <div
-                    key={j}
-                    className="h-12 bg-gray-200 rounded-xl animate-pulse"
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+      <div className="flex min-h-[450px] items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
+          <p className="text-sm font-semibold text-slate-500">Retrieving bank details...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl px-4 py-8 mx-auto space-y-8">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
-
-      {/* ─── Header ──────────────────────────────────────── */}
-      <div className="relative overflow-hidden shadow-xl rounded-3xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500">
-        <div className="absolute inset-0 bg-black/10" />
-        <div className="relative flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center sm:p-10">
-          <div className="space-y-1">
-            <motion.h1
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="text-3xl font-black text-white sm:text-4xl"
-            >
-              Bank Details
-            </motion.h1>
-            <p className="text-sm text-white/80">
-              Manage your payment information
-            </p>
+    <div className="max-w-4xl space-y-6 pb-12 mx-auto">
+      {/* ─── Header ─── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 bg-white border border-slate-100 shadow-sm rounded-3xl">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="p-2 rounded-2xl bg-orange-50 text-orange-600">
+              <Building2 className="w-6 h-6" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+              Bank Account & Payouts
+            </h2>
           </div>
-          <div className="flex items-center gap-3">
-            {!isEditing ? (
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => setIsEditing(true)}
-                className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-indigo-600 transition-all bg-white shadow-lg rounded-xl hover:bg-indigo-50 hover:shadow-xl"
-              >
-                <Edit2 className="w-4 h-4" /> Edit
-              </motion.button>
-            ) : (
-              <div className="flex gap-2">
+          <p className="text-xs text-slate-400">
+            Configure your registered merchant account to receive direct deposits.
+          </p>
+        </div>
+
+        {!isEditing && (
+          <button
+            onClick={() => {
+              setFormData((previous) => ({
+                ...previous,
+                accountNumber: "",
+              }));
+              setIsEditing(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-orange-500 to-amber-500 rounded-xl shadow-md shadow-orange-500/20 hover:brightness-105 transition self-start sm:self-center"
+          >
+            <Edit2 className="w-4 h-4" /> Edit Bank Details
+          </button>
+        )}
+      </div>
+
+      {/* ─── Main Content ─── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Left (1 Col): Virtual Banking Card */}
+        <div className="md:col-span-1 space-y-4">
+          <div className="p-6 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-950 text-white rounded-3xl shadow-xl relative overflow-hidden flex flex-col justify-between min-h-[220px]">
+            <div className="absolute right-0 top-0 w-32 h-32 bg-orange-500/10 rounded-full blur-2xl pointer-events-none" />
+
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                  FoodMitra Merchant
+                </span>
+                <h4 className="font-black text-base mt-0.5">
+                  {bankDetails?.bankName || "Linked Bank"}
+                </h4>
+              </div>
+              <Building2 className="w-6 h-6 text-orange-400" />
+            </div>
+
+            <div className="my-4">
+              <p className="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">
+                Account Number
+              </p>
+              <p className="font-mono text-lg font-black tracking-widest text-white mt-0.5">
+                •••• •••• {String(bankDetails?.accountNumber || "0000").slice(-4)}
+              </p>
+            </div>
+
+            <div className="flex justify-between items-end text-xs text-slate-300">
+              <div>
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">Holder</p>
+                <p className="font-bold truncate max-w-[130px]">
+                  {bankDetails?.accountHolderName || "Account Holder"}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">IFSC</p>
+                <p className="font-mono font-bold uppercase">{bankDetails?.ifscCode || "IFSC"}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Verification Status */}
+          {(() => {
+            const status = bankDetails?.verificationStatus || "not_submitted";
+            const styles = {
+              verified: "border-emerald-200 bg-emerald-50/70 text-emerald-800",
+              pending: "border-amber-200 bg-amber-50/70 text-amber-800",
+              rejected: "border-red-200 bg-red-50/70 text-red-800",
+              requires_correction: "border-orange-200 bg-orange-50/70 text-orange-800",
+              not_submitted: "border-slate-200 bg-slate-50 text-slate-600",
+            };
+            return (
+              <div className={`p-4 border rounded-2xl flex items-start gap-3 text-xs ${styles[status] || styles.not_submitted}`}>
+                <ShieldCheck className="w-5 h-5 shrink-0" />
+                <div>
+                  <p className="font-bold">
+                    {status === "verified"
+                      ? "Bank details verified"
+                      : status === "pending"
+                        ? "Verification pending"
+                        : status === "rejected"
+                          ? "Verification rejected"
+                          : status === "requires_correction"
+                            ? "Correction required"
+                            : "Bank details not submitted"}
+                  </p>
+                  {bankDetails?.verificationRemarks ? (
+                    <p className="mt-0.5 text-[11px]">
+                      {bankDetails.verificationRemarks}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-[11px] opacity-80">
+                      Manual verification. Settlements remain gated until approved.
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Right (2 Cols): Details or Edit Form */}
+        <div className="md:col-span-2 p-6 bg-white border border-slate-100 shadow-sm rounded-3xl">
+          {isEditing ? (
+            <form onSubmit={handleSave} className="space-y-4 text-xs">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <h3 className="text-base font-black text-slate-900">Edit Bank Information</h3>
                 <button
-                  onClick={cancelEditing}
-                  className="px-4 py-2 text-sm font-bold text-gray-700 transition-colors bg-white border border-gray-300 rounded-xl hover:bg-gray-50"
+                  type="button"
+                  onClick={() => setIsEditing(false)}
+                  className="text-xs font-bold text-slate-400 hover:text-slate-600"
                 >
                   Cancel
                 </button>
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={handleSave}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Account Holder Name *
+                </label>
+                <input
+                  type="text"
+                  name="accountHolderName"
+                  value={formData.accountHolderName}
+                  onChange={handleChange}
+                  placeholder="As registered in bank"
+                  required
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Bank Name *
+                </label>
+                <input
+                  type="text"
+                  name="bankName"
+                  value={formData.bankName}
+                  onChange={handleChange}
+                  placeholder="e.g. HDFC Bank, ICICI Bank, SBI"
+                  required
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  Account Number *
+                </label>
+                <input
+                  type="text"
+                  name="accountNumber"
+                  value={formData.accountNumber}
+                  onChange={handleChange}
+                  placeholder="Full bank account number"
+                  required
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  IFSC Code *
+                </label>
+                <input
+                  type="text"
+                  name="ifscCode"
+                  value={formData.ifscCode}
+                  onChange={handleChange}
+                  placeholder="11-character IFSC code"
+                  required
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition uppercase font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                  UPI ID (Optional)
+                </label>
+                <input
+                  type="text"
+                  name="upiId"
+                  value={formData.upiId}
+                  onChange={handleChange}
+                  placeholder="merchant@upi"
+                  className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white transition-all bg-indigo-500 shadow-lg rounded-xl hover:bg-indigo-600 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-gradient-to-r from-orange-500 to-amber-500 rounded-xl shadow-md shadow-orange-500/20 hover:brightness-105 transition disabled:opacity-50"
                 >
                   {saving ? (
-                    <LoaderCircle className="w-4 h-4 animate-spin" />
+                    <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Save className="w-4 h-4" />
+                    <Save className="w-3.5 h-3.5" />
                   )}
-                  Save
-                </motion.button>
+                  Save Changes
+                </button>
               </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* ─── Main Card ────────────────────────────────────── */}
-      <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-3xl">
-        <div className="p-6 space-y-10 sm:p-10">
-          {/* ─── Bank Account Section ─────────────────────── */}
-          <Section icon={CreditCard} title="Bank Account">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field
-                label="Account Holder Name"
-                name="accountHolderName"
-                value={formData.accountHolderName}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={User}
-                required
-              />
-              <Field
-                label="Bank Name"
-                name="bankName"
-                value={formData.bankName}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={Building2}
-                required
-              />
-              <Field
-                label="Account Number"
-                name="accountNumber"
-                value={formData.accountNumber}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={CreditCard}
-                required
-              />
-              <Field
-                label="IFSC Code"
-                name="ifscCode"
-                value={formData.ifscCode}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={Building2}
-                required
-                placeholder="e.g. SBIN0001234"
-              />
-            </div>
-          </Section>
-
-          {/* ─── UPI Section ──────────────────────────────── */}
-          <Section icon={QrCode} title="UPI Details">
+            </form>
+          ) : (
             <div className="space-y-4">
-              <Field
-                label="UPI ID"
-                name="upiId"
-                value={formData.upiId}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={Mail}
-                placeholder="example@upi"
-              />
-              <div className="flex flex-wrap items-center gap-4">
-                {isEditing && (
-                  <>
+              <h3 className="text-base font-black text-slate-900 pb-3 border-b border-slate-100">
+                Account Summary
+              </h3>
+
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl">
+                  <div>
+                    <span className="text-slate-400 font-semibold block text-[10px] uppercase">
+                      Account Holder
+                    </span>
+                    <span className="font-bold text-slate-900 text-sm">
+                      {bankDetails?.accountHolderName || "Not configured"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => handleCopy(bankDetails?.accountHolderName, "Account holder")}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 transition"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl">
+                  <div>
+                    <span className="text-slate-400 font-semibold block text-[10px] uppercase">
+                      Bank Name
+                    </span>
+                    <span className="font-bold text-slate-900 text-sm">
+                      {bankDetails?.bankName || "Not configured"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl">
+                  <div>
+                    <span className="text-slate-400 font-semibold block text-[10px] uppercase">
+                      Account Number
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 text-sm">
+                      {bankDetails?.accountNumber || "Not configured"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => handleCopy(bankDetails?.accountNumber, "Account number")}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 transition"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl">
+                  <div>
+                    <span className="text-slate-400 font-semibold block text-[10px] uppercase">
+                      IFSC Code
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 text-sm uppercase">
+                      {bankDetails?.ifscCode || "Not configured"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => handleCopy(bankDetails?.ifscCode, "IFSC code")}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 transition"
+                  >
+                    <Copy className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {bankDetails?.upiId && (
+                  <div className="flex items-center justify-between p-3.5 bg-slate-50 rounded-2xl">
+                    <div>
+                      <span className="text-slate-400 font-semibold block text-[10px] uppercase">
+                        UPI ID
+                      </span>
+                      <span className="font-bold text-slate-900 text-sm">
+                        {bankDetails.upiId}
+                      </span>
+                    </div>
                     <button
-                      onClick={() => setQrScannerOpen(true)}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white transition-colors bg-green-600 rounded-xl hover:bg-green-700"
+                      onClick={() => handleCopy(bankDetails.upiId, "UPI ID")}
+                      className="p-1.5 text-slate-400 hover:text-slate-700 transition"
                     >
-                      <Scan className="w-4 h-4" /> Scan QR
+                      <Copy className="w-4 h-4" />
                     </button>
-                    <button
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={qrUploading}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-blue-600 transition-colors bg-blue-50 rounded-xl hover:bg-blue-100 disabled:opacity-50"
-                    >
-                      {qrUploading ? (
-                        <LoaderCircle className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Upload className="w-4 h-4" />
-                      )}
-                      Upload QR Code
-                    </button>
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      accept="image/*"
-                      onChange={handleQRUpload}
-                      className="hidden"
-                    />
-                  </>
-                )}
-                {formData.upiQRCode && (
-                  <div className="relative inline-block">
-                    <img
-                      src={formData.upiQRCode}
-                      alt="UPI QR"
-                      className="object-contain w-24 h-24 border border-gray-200 rounded-xl"
-                    />
-                    {isEditing && (
-                      <button
-                        onClick={() =>
-                          setFormData((prev) => ({ ...prev, upiQRCode: null }))
-                        }
-                        className="absolute -top-2 -right-2 p-0.5 bg-red-500 text-white rounded-full hover:bg-red-600"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
                   </div>
                 )}
               </div>
             </div>
-          </Section>
-
-          {/* ─── QR Scanner Modal ─────────────────────────── */}
-          <AnimatePresence>
-            {qrScannerOpen && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
-                onClick={() => setQrScannerOpen(false)}
-              >
-                <motion.div
-                  initial={{ scale: 0.9, y: 20 }}
-                  animate={{ scale: 1, y: 0 }}
-                  exit={{ scale: 0.9, y: 20 }}
-                  className="relative w-full max-w-md p-4 bg-white shadow-2xl rounded-3xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    onClick={() => setQrScannerOpen(false)}
-                    className="absolute top-3 right-3 p-1.5 text-gray-500 hover:text-gray-800"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                  <h3 className="mb-4 text-xl font-bold text-center text-gray-800">
-                    Scan UPI QR Code
-                  </h3>
-                  <div className="overflow-hidden rounded-xl aspect-square">
-                    <QrReader
-                      delay={300}
-                      onError={handleError}
-                      onScan={handleScan}
-                      style={{ width: "100%" }}
-                    />
-                  </div>
-                  <p className="mt-3 text-sm text-center text-gray-500">
-                    Position the QR code inside the frame
-                  </p>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          )}
         </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── Section Component ────────────────────────────────────
-function Section({ icon: Icon, title, children }) {
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
-        <div className="p-1.5 rounded-lg bg-indigo-50 text-indigo-500">
-          <Icon className="w-4 h-4" />
-        </div>
-        <h3 className="text-sm font-bold tracking-wider text-gray-500 uppercase">
-          {title}
-        </h3>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-// ─── Field Component (same as in VendorProfile) ──────────
-function Field({
-  label,
-  name,
-  value,
-  onChange,
-  disabled,
-  placeholder,
-  type = "text",
-  icon: Icon,
-  required,
-}) {
-  return (
-    <div className="relative">
-      {Icon && (
-        <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none top-6">
-          <Icon className="w-4 h-4 text-gray-400" />
-        </div>
-      )}
-      <label
-        htmlFor={name}
-        className="block mb-1 text-xs font-bold tracking-wider text-gray-400 uppercase"
-      >
-        {label} {required && <span className="text-red-500">*</span>}
-      </label>
-      <div className={Icon ? "pl-9" : ""}>
-        <input
-          id={name}
-          name={name}
-          value={value || ""}
-          onChange={onChange}
-          disabled={disabled}
-          type={type}
-          placeholder={placeholder}
-          className={`w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm outline-none transition-all focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 ${
-            disabled
-              ? "bg-gray-50 text-gray-500 cursor-not-allowed"
-              : "bg-white"
-          }`}
-        />
       </div>
     </div>
   );

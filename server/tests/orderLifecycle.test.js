@@ -1,4 +1,9 @@
 import assert from "assert";
+import {
+  mayCustomerCancelOrder,
+  mayVendorAcceptOrder,
+  mayVendorRejectOrder,
+} from "../services/orderLifecyclePolicy.js";
 
 const allowedTransitions = {
   placed: ["confirmed", "rejected", "cancelled"],
@@ -15,6 +20,18 @@ function canTransition(currentStatus, nextStatus) {
 }
 
 function run() {
+  const now = new Date("2026-01-01T00:00:00.000Z");
+  assert.strictEqual(mayCustomerCancelOrder("placed"), true);
+  assert.strictEqual(mayCustomerCancelOrder("preparing"), false);
+  assert.strictEqual(
+    mayVendorAcceptOrder("placed", new Date("2026-01-01T00:01:00.000Z"), now),
+    true,
+  );
+  assert.strictEqual(
+    mayVendorAcceptOrder("placed", new Date("2025-12-31T23:59:00.000Z"), now),
+    false,
+  );
+  assert.strictEqual(mayVendorRejectOrder("preparing"), false);
   assert.strictEqual(canTransition("placed", "confirmed"), true);
   assert.strictEqual(canTransition("preparing", "ready_for_pickup"), true);
   assert.strictEqual(canTransition("ready_for_pickup", "rider_assigned"), true);

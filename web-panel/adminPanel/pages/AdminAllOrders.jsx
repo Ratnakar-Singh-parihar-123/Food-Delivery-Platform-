@@ -1,703 +1,47 @@
-// import React, { useState, useEffect, useCallback, useMemo } from "react";
-// import { motion, AnimatePresence } from "framer-motion";
-// import {
-//   Search,
-//   X,
-//   Eye,
-//   Filter,
-//   ChevronDown,
-//   ChevronUp,
-//   LoaderCircle,
-//   AlertCircle,
-//   CheckCircle,
-//   Clock,
-//   Package,
-//   Truck,
-//   User,
-//   MapPin,
-//   Phone,
-//   IndianRupee,
-//   Calendar,
-//   RefreshCw,
-//   MoreVertical,
-//   Check,
-//   XCircle,
-//   ShoppingBag,
-//   Store,
-// } from "lucide-react";
-// import {
-//   getAdminOrders,
-//   getAdminOrderDetails,
-//   updateAdminOrderStatus,
-//   assignAdminOrderRider,
-//   cancelAdminOrder,
-// } from "../../src/api/adminApi";
-// import { format } from "date-fns";
-
-// // ─── Helper: Build Image URL ──────────────────────────────
-// const STATIC_BASE = "https://food-delivery-platform-ypx6.onrender.com";
-
-// const buildImageUrl = (path) => {
-//   if (!path) return null;
-//   if (path.startsWith("http://") || path.startsWith("https://")) return path;
-//   return path.startsWith("/")
-//     ? `${STATIC_BASE}${path}`
-//     : `${STATIC_BASE}/${path}`;
-// };
-
-// // ─── Status Configuration ────────────────────────────────────
-// const STATUS_CONFIG = {
-//   placed: {
-//     label: "Placed",
-//     color: "bg-blue-50 text-blue-600 border-blue-200",
-//     icon: Clock,
-//   },
-//   confirmed: {
-//     label: "Confirmed",
-//     color: "bg-indigo-50 text-indigo-600 border-indigo-200",
-//     icon: CheckCircle,
-//   },
-//   preparing: {
-//     label: "Preparing",
-//     color: "bg-purple-50 text-purple-600 border-purple-200",
-//     icon: Package,
-//   },
-//   ready_for_pickup: {
-//     label: "Ready for Pickup",
-//     color: "bg-green-50 text-green-600 border-green-200",
-//     icon: Package,
-//   },
-//   rider_assigned: {
-//     label: "Rider Assigned",
-//     color: "bg-cyan-50 text-cyan-600 border-cyan-200",
-//     icon: User,
-//   },
-//   picked_up: {
-//     label: "Picked Up",
-//     color: "bg-orange-50 text-orange-600 border-orange-200",
-//     icon: Truck,
-//   },
-//   on_the_way: {
-//     label: "On the Way",
-//     color: "bg-amber-50 text-amber-600 border-amber-200",
-//     icon: Truck,
-//   },
-//   delivered: {
-//     label: "Delivered",
-//     color: "bg-green-100 text-green-700 border-green-200",
-//     icon: CheckCircle,
-//   },
-//   cancelled: {
-//     label: "Cancelled",
-//     color: "bg-red-50 text-red-600 border-red-200",
-//     icon: XCircle,
-//   },
-//   rejected: {
-//     label: "Rejected",
-//     color: "bg-gray-50 text-gray-500 border-gray-200",
-//     icon: XCircle,
-//   },
-// };
-
-// function StatusBadge({ status }) {
-//   const config = STATUS_CONFIG[status] || STATUS_CONFIG.placed;
-//   const Icon = config.icon;
-//   return (
-//     <span
-//       className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${config.color}`}
-//     >
-//       <Icon className="w-3 h-3" />
-//       {config.label}
-//     </span>
-//   );
-// }
-
-// function StatCard({ label, value, color }) {
-//   const colorMap = {
-//     gray: "bg-gray-50 text-gray-500",
-//     amber: "bg-amber-50 text-amber-600",
-//     purple: "bg-purple-50 text-purple-600",
-//     green: "bg-green-50 text-green-600",
-//     emerald: "bg-emerald-50 text-emerald-600",
-//     red: "bg-red-50 text-red-600",
-//   };
-//   const bgColor = colorMap[color] || colorMap.gray;
-//   return (
-//     <div className="px-4 py-3 bg-white border border-gray-200 shadow-sm rounded-xl">
-//       <p className="text-xs font-medium text-gray-400">{label}</p>
-//       <p className={`text-xl font-black ${bgColor.split(" ")[0]}`}>{value}</p>
-//     </div>
-//   );
-// }
-
-// function OrderDetailModal({ order, onClose, onUpdateStatus }) {
-//   const [loading, setLoading] = useState(false);
-//   const [status, setStatus] = useState(order?.status || "");
-//   const [note, setNote] = useState("");
-
-//   if (!order) return null;
-
-//   const vendorImage = buildImageUrl(order.vendor?.profileImage);
-//   const statusOptions = Object.keys(STATUS_CONFIG);
-
-//   const handleStatusUpdate = async () => {
-//     if (status === order.status) return;
-//     setLoading(true);
-//     try {
-//       await onUpdateStatus(order._id, status, note);
-//       onClose();
-//     } catch (err) {
-//       console.error("Status update failed:", err);
-//       alert("Failed to update order status");
-//     } finally {
-//       setLoading(false);
-//     }
-//   };
-
-//   return (
-//     <motion.div
-//       initial={{ opacity: 0 }}
-//       animate={{ opacity: 1 }}
-//       exit={{ opacity: 0 }}
-//       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-//       onClick={onClose}
-//     >
-//       <motion.div
-//         initial={{ scale: 0.95, opacity: 0, y: 20 }}
-//         animate={{ scale: 1, opacity: 1, y: 0 }}
-//         exit={{ scale: 0.95, opacity: 0, y: 20 }}
-//         transition={{ type: "spring", damping: 25 }}
-//         className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-6"
-//         onClick={(e) => e.stopPropagation()}
-//       >
-//         <button
-//           onClick={onClose}
-//           className="absolute top-4 right-4 z-10 rounded-full bg-gray-100 p-1.5 text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600"
-//         >
-//           <X className="w-4 h-4" />
-//         </button>
-
-//         {/* ─── Header with Vendor Image ─── */}
-//         <div className="flex items-start justify-between gap-4 mb-4">
-//           <div className="flex items-center gap-3">
-//             {vendorImage ? (
-//               <img
-//                 src={vendorImage}
-//                 alt={order.vendor?.businessName}
-//                 className="object-cover w-12 h-12 border-2 border-orange-200 rounded-full"
-//               />
-//             ) : (
-//               <div className="flex items-center justify-center w-12 h-12 bg-orange-100 rounded-full">
-//                 <Store className="w-6 h-6 text-orange-500" />
-//               </div>
-//             )}
-//             <div>
-//               <h2 className="text-xl font-bold text-gray-900">
-//                 {order.vendor?.businessName || "Vendor"}
-//               </h2>
-//               <div className="flex items-center gap-2 mt-1">
-//                 <StatusBadge status={order.status} />
-//                 <span className="text-xs text-gray-400">
-//                   #{order.orderNumber}
-//                 </span>
-//               </div>
-//             </div>
-//           </div>
-//           <div className="text-right">
-//             <p className="text-sm font-medium text-gray-500">Total</p>
-//             <p className="text-xl font-black text-orange-600">
-//               ₹{order.pricing?.grandTotal}
-//             </p>
-//           </div>
-//         </div>
-
-//         {/* ─── Status Update ─── */}
-//         <div className="p-4 mb-4 border border-gray-200 bg-gray-50 rounded-xl">
-//           <div className="flex items-end gap-3">
-//             <div className="flex-1">
-//               <label className="text-xs font-bold tracking-wider text-gray-400 uppercase">
-//                 Update Status
-//               </label>
-//               <select
-//                 value={status}
-//                 onChange={(e) => setStatus(e.target.value)}
-//                 className="w-full px-3 py-2 mt-1 text-sm bg-white border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-//               >
-//                 {statusOptions.map((s) => (
-//                   <option key={s} value={s}>
-//                     {STATUS_CONFIG[s].label}
-//                   </option>
-//                 ))}
-//               </select>
-//             </div>
-//             <div className="flex-1">
-//               <label className="text-xs font-bold tracking-wider text-gray-400 uppercase">
-//                 Note (optional)
-//               </label>
-//               <input
-//                 type="text"
-//                 value={note}
-//                 onChange={(e) => setNote(e.target.value)}
-//                 placeholder="Add a note..."
-//                 className="w-full px-3 py-2 mt-1 text-sm border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-//               />
-//             </div>
-//             <button
-//               onClick={handleStatusUpdate}
-//               disabled={loading || status === order.status}
-//               className="flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-orange-500 rounded-xl hover:bg-orange-600 disabled:opacity-50 disabled:cursor-not-allowed"
-//             >
-//               {loading ? (
-//                 <LoaderCircle className="w-4 h-4 animate-spin" />
-//               ) : (
-//                 <Check className="w-4 h-4" />
-//               )}
-//               Update
-//             </button>
-//           </div>
-//         </div>
-
-//         {/* ─── Info Cards ─── */}
-//         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-//           <div className="p-4 border border-gray-200 rounded-xl">
-//             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-//               <User className="w-3.5 h-3.5" />
-//               Customer
-//             </div>
-//             <p className="mt-1 text-sm font-bold text-gray-900">
-//               {order.customer?.firstName} {order.customer?.lastName}
-//             </p>
-//             <p className="text-sm text-gray-500">{order.customer?.phone}</p>
-//             <p className="text-sm text-gray-500">{order.customer?.email}</p>
-//           </div>
-
-//           <div className="p-4 border border-gray-200 rounded-xl">
-//             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-//               <Store className="w-3.5 h-3.5" />
-//               Vendor
-//             </div>
-//             <p className="mt-1 text-sm font-bold text-gray-900">
-//               {order.vendor?.businessName}
-//             </p>
-//             <p className="text-sm text-gray-500">
-//               {order.vendor?.address?.city}, {order.vendor?.address?.state}
-//             </p>
-//           </div>
-
-//           <div className="p-4 border border-gray-200 rounded-xl">
-//             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-//               <Truck className="w-3.5 h-3.5" />
-//               Rider
-//             </div>
-//             {order.rider ? (
-//               <>
-//                 <p className="mt-1 text-sm font-bold text-gray-900">
-//                   {order.rider.firstName} {order.rider.lastName}
-//                 </p>
-//                 <p className="text-sm text-gray-500">{order.rider.phone}</p>
-//               </>
-//             ) : (
-//               <p className="mt-1 text-sm text-amber-500">No rider assigned</p>
-//             )}
-//           </div>
-
-//           <div className="p-4 border border-gray-200 rounded-xl">
-//             <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-//               <MapPin className="w-3.5 h-3.5" />
-//               Delivery Address
-//             </div>
-//             <p className="mt-1 text-sm font-medium text-gray-800">
-//               {order.deliveryAddress?.addressLine}
-//             </p>
-//             <p className="text-sm text-gray-500">
-//               {order.deliveryAddress?.city}, {order.deliveryAddress?.state} -{" "}
-//               {order.deliveryAddress?.pincode}
-//             </p>
-//             <p className="text-sm text-gray-500">
-//               Phone: {order.deliveryAddress?.phone}
-//             </p>
-//           </div>
-//         </div>
-
-//         {/* ─── Order Items with Images ─── */}
-//         <div className="mt-4">
-//           <h4 className="mb-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-//             Order Items
-//           </h4>
-//           <div className="border border-gray-200 divide-y divide-gray-100 rounded-xl bg-gray-50/50">
-//             {order.items?.map((item, idx) => {
-//               const itemImage = buildImageUrl(item.image);
-//               return (
-//                 <div
-//                   key={item._id || idx}
-//                   className="flex items-center gap-3 px-4 py-2.5"
-//                 >
-//                   {itemImage ? (
-//                     <img
-//                       src={itemImage}
-//                       alt={item.name}
-//                       className="object-cover w-12 h-12 border border-gray-200 rounded-lg"
-//                     />
-//                   ) : (
-//                     <div className="flex items-center justify-center w-12 h-12 bg-gray-200 rounded-lg">
-//                       <Package className="w-5 h-5 text-gray-400" />
-//                     </div>
-//                   )}
-//                   <div className="flex-1">
-//                     <div className="flex items-center gap-2">
-//                       <span className="text-sm font-medium text-gray-600">
-//                         {item.quantity}×
-//                       </span>
-//                       <span className="text-sm font-medium text-gray-900">
-//                         {item.name}
-//                       </span>
-//                     </div>
-//                     {item.variant && Object.keys(item.variant).length > 0 && (
-//                       <p className="text-xs text-gray-500">
-//                         {Object.entries(item.variant)
-//                           .map(([k, v]) => `${k}: ${v}`)
-//                           .join(", ")}
-//                       </p>
-//                     )}
-//                   </div>
-//                   <span className="text-sm font-bold text-gray-900">
-//                     ₹{item.totalPrice}
-//                   </span>
-//                 </div>
-//               );
-//             })}
-//             <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-200 bg-white rounded-b-xl">
-//               <span className="text-sm font-bold text-gray-900">Total</span>
-//               <span className="text-base font-black text-orange-600">
-//                 ₹{order.pricing?.grandTotal}
-//               </span>
-//             </div>
-//           </div>
-//         </div>
-//       </motion.div>
-//     </motion.div>
-//   );
-// }
-
-// // ─── Main Component ──────────────────────────────────────────
-
-// export default function AdminAllOrders() {
-//   const [orders, setOrders] = useState([]);
-//   const [loading, setLoading] = useState(true);
-//   const [error, setError] = useState("");
-//   const [searchQuery, setSearchQuery] = useState("");
-//   const [statusFilter, setStatusFilter] = useState("all");
-//   const [selectedOrder, setSelectedOrder] = useState(null);
-//   const [refreshing, setRefreshing] = useState(false);
-
-//   const fetchOrders = useCallback(async () => {
-//     try {
-//       setLoading(true);
-//       setError("");
-//       const response = await getAdminOrders({ limit: 100 });
-//       setOrders(response.data.orders || []);
-//     } catch (err) {
-//       console.error("Failed to fetch orders:", err);
-//       setError(err?.response?.data?.message || "Failed to load orders");
-//     } finally {
-//       setLoading(false);
-//       setRefreshing(false);
-//     }
-//   }, []);
-
-//   useEffect(() => {
-//     fetchOrders();
-//   }, [fetchOrders]);
-
-//   const filteredOrders = useMemo(() => {
-//     let result = orders;
-//     if (statusFilter !== "all") {
-//       result = result.filter((o) => o.status === statusFilter);
-//     }
-//     if (searchQuery.trim()) {
-//       const q = searchQuery.trim().toLowerCase();
-//       result = result.filter(
-//         (o) =>
-//           o.orderNumber?.toLowerCase().includes(q) ||
-//           o.customer?.firstName?.toLowerCase().includes(q) ||
-//           o.customer?.lastName?.toLowerCase().includes(q) ||
-//           o.vendor?.businessName?.toLowerCase().includes(q),
-//       );
-//     }
-//     return result;
-//   }, [orders, statusFilter, searchQuery]);
-
-//   const handleRefresh = () => {
-//     setRefreshing(true);
-//     fetchOrders();
-//   };
-
-//   const handleViewOrder = async (orderId) => {
-//     try {
-//       const response = await getAdminOrderDetails(orderId);
-//       setSelectedOrder(response.data.order);
-//     } catch (err) {
-//       console.error("Failed to fetch order details:", err);
-//       alert("Failed to load order details");
-//     }
-//   };
-
-//   const handleUpdateStatus = async (orderId, status, note) => {
-//     try {
-//       await updateAdminOrderStatus(orderId, status, note);
-//       await fetchOrders();
-//       setSelectedOrder(null);
-//     } catch (err) {
-//       console.error("Failed to update order status:", err);
-//       alert("Failed to update order status");
-//     }
-//   };
-
-//   const stats = useMemo(() => {
-//     const total = orders.length;
-//     const pending = orders.filter(
-//       (o) => o.status === "placed" || o.status === "confirmed",
-//     ).length;
-//     const preparing = orders.filter((o) => o.status === "preparing").length;
-//     const ready = orders.filter((o) => o.status === "ready_for_pickup").length;
-//     const delivered = orders.filter((o) => o.status === "delivered").length;
-//     const cancelled = orders.filter(
-//       (o) => o.status === "cancelled" || o.status === "rejected",
-//     ).length;
-//     return { total, pending, preparing, ready, delivered, cancelled };
-//   }, [orders]);
-
-//   if (loading && orders.length === 0) {
-//     return (
-//       <div className="flex min-h-[400px] items-center justify-center">
-//         <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
-//       </div>
-//     );
-//   }
-
-//   return (
-//     <div className="px-4 py-6 mx-auto space-y-6 max-w-7xl">
-//       {/* Header */}
-//       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-//         <div>
-//           <h1 className="text-2xl font-bold text-gray-900">All Orders</h1>
-//           <p className="text-sm text-gray-400">
-//             View and manage all orders across the platform
-//           </p>
-//         </div>
-//         <div className="flex items-center gap-3">
-//           <button
-//             onClick={handleRefresh}
-//             disabled={refreshing}
-//             className="p-2 text-gray-400 transition rounded-xl hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
-//           >
-//             <RefreshCw
-//               className={`w-5 h-5 ${refreshing ? "animate-spin" : ""}`}
-//             />
-//           </button>
-//         </div>
-//       </div>
-
-//       {/* Stats */}
-//       <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-//         <StatCard label="Total" value={stats.total} color="gray" />
-//         <StatCard label="Pending" value={stats.pending} color="amber" />
-//         <StatCard label="Preparing" value={stats.preparing} color="purple" />
-//         <StatCard label="Ready" value={stats.ready} color="green" />
-//         <StatCard label="Delivered" value={stats.delivered} color="emerald" />
-//         <StatCard label="Cancelled" value={stats.cancelled} color="red" />
-//       </div>
-
-//       {/* Filters */}
-//       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-//         <div className="relative flex-1">
-//           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-//           <input
-//             type="text"
-//             value={searchQuery}
-//             onChange={(e) => setSearchQuery(e.target.value)}
-//             placeholder="Search by order ID, customer, vendor..."
-//             className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-//           />
-//           {searchQuery && (
-//             <button
-//               onClick={() => setSearchQuery("")}
-//               className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-//             >
-//               <X className="w-4 h-4" />
-//             </button>
-//           )}
-//         </div>
-//         <select
-//           value={statusFilter}
-//           onChange={(e) => setStatusFilter(e.target.value)}
-//           className="rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-//         >
-//           <option value="all">All Statuses</option>
-//           {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-//             <option key={key} value={key}>
-//               {config.label}
-//             </option>
-//           ))}
-//         </select>
-//         <div className="text-xs text-gray-400">
-//           {filteredOrders.length} orders found
-//         </div>
-//       </div>
-
-//       {/* Table */}
-//       <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-2xl">
-//         <div className="overflow-x-auto">
-//           <table className="w-full text-sm">
-//             <thead className="border-b border-gray-100 bg-gray-50/80">
-//               <tr>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Order ID
-//                 </th>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Customer
-//                 </th>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Vendor
-//                 </th>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Total
-//                 </th>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Status
-//                 </th>
-//                 <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Items
-//                 </th>
-//                 <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-400">
-//                   Action
-//                 </th>
-//               </tr>
-//             </thead>
-//             <tbody className="divide-y divide-gray-100">
-//               <AnimatePresence>
-//                 {filteredOrders.length === 0 ? (
-//                   <tr>
-//                     <td colSpan="7">
-//                       <div className="flex items-center justify-center py-12 text-gray-400">
-//                         <AlertCircle className="w-5 h-5 mr-2" />
-//                         No orders found
-//                       </div>
-//                     </td>
-//                   </tr>
-//                 ) : (
-//                   filteredOrders.map((order) => (
-//                     <motion.tr
-//                       key={order._id}
-//                       initial={{ opacity: 0, y: 8 }}
-//                       animate={{ opacity: 1, y: 0 }}
-//                       exit={{ opacity: 0, y: -8 }}
-//                       transition={{ duration: 0.2 }}
-//                       className="transition-colors cursor-pointer hover:bg-gray-50/50"
-//                       onClick={() => handleViewOrder(order._id)}
-//                     >
-//                       <td className="px-4 py-3">
-//                         <span className="font-mono text-xs font-bold text-gray-900">
-//                           {order.orderNumber}
-//                         </span>
-//                       </td>
-//                       <td className="px-4 py-3">
-//                         <span className="text-sm font-medium text-gray-900">
-//                           {order.customer?.firstName} {order.customer?.lastName}
-//                         </span>
-//                       </td>
-//                       <td className="px-4 py-3">
-//                         <span className="text-sm text-gray-600">
-//                           {order.vendor?.businessName}
-//                         </span>
-//                       </td>
-//                       <td className="px-4 py-3">
-//                         <span className="font-bold text-gray-900">
-//                           ₹{order.pricing?.grandTotal}
-//                         </span>
-//                       </td>
-//                       <td className="px-4 py-3">
-//                         <StatusBadge status={order.status} />
-//                       </td>
-//                       <td className="px-4 py-3">
-//                         <span className="text-xs text-gray-500">
-//                           {order.items?.length || 0} items
-//                         </span>
-//                       </td>
-//                       <td className="px-4 py-3 text-right">
-//                         <button
-//                           onClick={(e) => {
-//                             e.stopPropagation();
-//                             handleViewOrder(order._id);
-//                           }}
-//                           className="p-1.5 text-orange-500 transition-colors rounded-lg hover:bg-orange-50"
-//                           title="View details"
-//                         >
-//                           <Eye className="w-4 h-4" />
-//                         </button>
-//                       </td>
-//                     </motion.tr>
-//                   ))
-//                 )}
-//               </AnimatePresence>
-//             </tbody>
-//           </table>
-//         </div>
-//       </div>
-
-//       {/* Modal */}
-//       <AnimatePresence>
-//         {selectedOrder && (
-//           <OrderDetailModal
-//             order={selectedOrder}
-//             onClose={() => setSelectedOrder(null)}
-//             onUpdateStatus={handleUpdateStatus}
-//           />
-//         )}
-//       </AnimatePresence>
-//     </div>
-//   );
-// }
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import toast from "react-hot-toast";
 import {
-  Search,
-  X,
-  Eye,
-  Filter,
-  ChevronDown,
-  ChevronUp,
-  LoaderCircle,
-  AlertCircle,
+  Check,
   CheckCircle,
   Clock,
-  Package,
-  Truck,
-  User,
+  Eye,
+  LoaderCircle,
   MapPin,
-  Phone,
-  IndianRupee,
-  Calendar,
+  Package,
   RefreshCw,
-  MoreVertical,
-  Check,
-  XCircle,
   ShoppingBag,
   Store,
-  TrendingUp,
-  TrendingDown,
+  Truck,
+  User,
+  XCircle,
 } from "lucide-react";
 import {
-  getAdminOrders,
-  getAdminOrderDetails,
-  updateAdminOrderStatus,
-  assignAdminOrderRider,
   cancelAdminOrder,
+  getAdminOrderDetails,
+  getAdminOrders,
+  updateAdminOrderStatus,
 } from "../../src/api/adminApi";
-import { format } from "date-fns";
+import {
+  AdminBadge,
+  AdminEmptyState,
+  AdminErrorBanner,
+  AdminLoadingState,
+  AdminModal,
+  AdminPageHeader,
+  AdminPagination,
+  AdminSearchInput,
+  AdminStatCard,
+  AdminSurface,
+  AdminTableWrapper,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  fmInputClass,
+} from "../components/ui/AdminUI";
 
-// ─── Helper: Build Image URL ──────────────────────────────
-const STATIC_BASE = "https://food-delivery-platform-ypx6.onrender.com";
+const STATIC_BASE =
+  import.meta.env.VITE_STATIC_BASE ||
+  "https://food-delivery-platform-ypx6.onrender.com";
 
 const buildImageUrl = (path) => {
   if (!path) return null;
@@ -707,270 +51,250 @@ const buildImageUrl = (path) => {
     : `${STATIC_BASE}/${path}`;
 };
 
-// ─── Status Configuration ────────────────────────────────────
-const STATUS_CONFIG = {
-  placed: {
-    label: "Placed",
-    color: "bg-blue-50 text-blue-600 border-blue-200",
-    icon: Clock,
-    gradient: "from-blue-50 to-blue-100",
-  },
-  confirmed: {
-    label: "Confirmed",
-    color: "bg-indigo-50 text-indigo-600 border-indigo-200",
-    icon: CheckCircle,
-    gradient: "from-indigo-50 to-indigo-100",
-  },
-  preparing: {
-    label: "Preparing",
-    color: "bg-purple-50 text-purple-600 border-purple-200",
-    icon: Package,
-    gradient: "from-purple-50 to-purple-100",
-  },
-  ready_for_pickup: {
-    label: "Ready for Pickup",
-    color: "bg-green-50 text-green-600 border-green-200",
-    icon: Package,
-    gradient: "from-green-50 to-green-100",
-  },
-  rider_assigned: {
-    label: "Rider Assigned",
-    color: "bg-cyan-50 text-cyan-600 border-cyan-200",
-    icon: User,
-    gradient: "from-cyan-50 to-cyan-100",
-  },
-  picked_up: {
-    label: "Picked Up",
-    color: "bg-orange-50 text-orange-600 border-orange-200",
-    icon: Truck,
-    gradient: "from-orange-50 to-orange-100",
-  },
-  on_the_way: {
-    label: "On the Way",
-    color: "bg-amber-50 text-amber-600 border-amber-200",
-    icon: Truck,
-    gradient: "from-amber-50 to-amber-100",
-  },
-  delivered: {
-    label: "Delivered",
-    color: "bg-emerald-100 text-emerald-700 border-emerald-200",
-    icon: CheckCircle,
-    gradient: "from-emerald-50 to-emerald-100",
-  },
-  cancelled: {
-    label: "Cancelled",
-    color: "bg-red-50 text-red-600 border-red-200",
-    icon: XCircle,
-    gradient: "from-red-50 to-red-100",
-  },
-  rejected: {
-    label: "Rejected",
-    color: "bg-gray-50 text-gray-500 border-gray-200",
-    icon: XCircle,
-    gradient: "from-gray-50 to-gray-100",
+const STATUS_OPTIONS = [
+  { value: "placed", label: "Placed" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "preparing", label: "Preparing" },
+  { value: "ready_for_pickup", label: "Ready for Pickup" },
+  { value: "rider_assigned", label: "Rider Assigned" },
+  { value: "picked_up", label: "Picked Up" },
+  { value: "on_the_way", label: "On the Way" },
+  { value: "delivered", label: "Delivered" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "rejected", label: "Rejected" },
+];
+
+/* ─── Springs (shared with rest of app) ───────────────── */
+const springSoft = { type: "spring", stiffness: 260, damping: 26 };
+const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
+
+/* ─── Modal stagger variants ──────────────────────────── */
+const modalContainer = {
+  hidden: { opacity: 0, scale: 0.97, y: 10 },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: {
+      type: "spring",
+      stiffness: 300,
+      damping: 28,
+      staggerChildren: 0.05,
+      delayChildren: 0.03,
+    },
   },
 };
 
-function StatusBadge({ status }) {
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.placed;
-  const Icon = config.icon;
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide shadow-sm ${config.color}`}
-    >
-      <Icon className="w-3 h-3" />
-      {config.label}
-    </span>
-  );
-}
+const modalItem = {
+  hidden: { opacity: 0, y: 12 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { type: "spring", stiffness: 300, damping: 26 },
+  },
+};
 
-// ─── Enhanced Stat Card ────────────────────────────────────
-function StatCard({ label, value, icon: Icon, color, change, changeType }) {
-  const gradientMap = {
-    gray: "from-gray-50 to-gray-100 border-gray-200",
-    amber: "from-amber-50 to-amber-100 border-amber-200",
-    purple: "from-purple-50 to-purple-100 border-purple-200",
-    green: "from-green-50 to-green-100 border-green-200",
-    emerald: "from-emerald-50 to-emerald-100 border-emerald-200",
-    red: "from-red-50 to-red-100 border-red-200",
-    blue: "from-blue-50 to-blue-100 border-blue-200",
-    orange: "from-orange-50 to-orange-100 border-orange-200",
-  };
-  const colorMap = {
-    gray: "text-gray-600",
-    amber: "text-amber-600",
-    purple: "text-purple-600",
-    green: "text-green-600",
-    emerald: "text-emerald-600",
-    red: "text-red-600",
-    blue: "text-blue-600",
-    orange: "text-orange-600",
-  };
-  const bg = gradientMap[color] || gradientMap.gray;
-  const textColor = colorMap[color] || colorMap.gray;
+/* ─── Stat config ─────────────────────────────────────── */
+const STAT_CARDS = [
+  { label: "Page Orders", key: "total", icon: ShoppingBag, tone: "slate" },
+  { label: "Pending", key: "pending", icon: Clock, tone: "amber" },
+  { label: "Preparing", key: "preparing", icon: Package, tone: "purple" },
+  { label: "Ready", key: "ready", icon: CheckCircle, tone: "blue" },
+  { label: "Delivered", key: "delivered", icon: Truck, tone: "emerald" },
+  { label: "Cancelled", key: "cancelled", icon: XCircle, tone: "rose" },
+];
 
+/* ─── Allocation tile ─────────────────────────────────── */
+function AllocationValue({ label, paise, index = 0 }) {
   return (
     <motion.div
-      whileHover={{ y: -4, transition: { duration: 0.2 } }}
-      className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 shadow-sm ${bg}`}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{
+        delay: 0.32 + index * 0.035,
+        type: "spring",
+        stiffness: 320,
+        damping: 26,
+      }}
+      whileHover={{ y: -2, scale: 1.02 }}
+      className="rounded-xl border border-slate-100 bg-gradient-to-br from-slate-50/80 to-white px-3 py-2.5 transition-shadow hover:border-[#e85d3a]/25 hover:shadow-[0_4px_14px_-6px_rgba(232,93,58,0.25)]"
     >
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-xs font-medium tracking-wider text-gray-500 uppercase">
-            {label}
-          </p>
-          <p className="mt-1 text-2xl font-black text-gray-900">{value}</p>
-        </div>
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl bg-white/60 backdrop-blur-sm ${textColor}`}
-        >
-          <Icon className="w-5 h-5" />
-        </div>
-      </div>
-      {change && (
-        <div className="flex items-center gap-1 mt-2 text-xs font-medium">
-          {changeType === "up" ? (
-            <TrendingUp className="w-3 h-3 text-emerald-500" />
-          ) : (
-            <TrendingDown className="w-3 h-3 text-red-500" />
-          )}
-          <span
-            className={
-              changeType === "up" ? "text-emerald-600" : "text-red-600"
-            }
-          >
-            {change}
-          </span>
-          <span className="text-gray-400">vs last period</span>
-        </div>
-      )}
+      <dt className="text-[11px] font-medium text-slate-500">{label}</dt>
+      <dd className="fm-tabular mt-0.5 text-sm font-bold text-slate-900">
+        ₹
+        {(Number(paise || 0) / 100).toLocaleString("en-IN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}
+      </dd>
     </motion.div>
   );
 }
 
-// ─── Order Detail Modal ──────────────────────────────────
 function OrderDetailModal({ order, onClose, onUpdateStatus }) {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState(order?.status || "");
   const [note, setNote] = useState("");
+  const [localError, setLocalError] = useState("");
+
+  useEffect(() => {
+    setStatus(order?.status || "");
+    setNote("");
+    setLocalError("");
+  }, [order]);
 
   if (!order) return null;
 
   const vendorImage = buildImageUrl(order.vendor?.profileImage);
-  const statusOptions = Object.keys(STATUS_CONFIG);
 
   const handleStatusUpdate = async () => {
     if (status === order.status) return;
+    setLocalError("");
+    if (status === "rejected") {
+      setLocalError(
+        "An administrator cannot reject an order on behalf of a vendor. Use Cancelled with a reason if required.",
+      );
+      return;
+    }
+    if (status === "cancelled" && (!note.trim() || note.trim().length < 5)) {
+      setLocalError(
+        "A cancellation reason of at least 5 characters is required in the note field.",
+      );
+      return;
+    }
+
     setLoading(true);
     try {
-      await onUpdateStatus(order._id, status, note);
-      onClose();
+      await onUpdateStatus(order._id, status, note.trim());
     } catch (err) {
       console.error("Status update failed:", err);
-      alert("Failed to update order status");
+      setLocalError(
+        err?.response?.data?.message || "Failed to update order status",
+      );
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-      onClick={onClose}
+    <AdminModal
+      open={Boolean(order)}
+      onClose={onClose}
+      title={order.vendor?.businessName || "Order Details"}
+      subtitle={`Order #${order.orderNumber}`}
+      icon={ShoppingBag}
+      size="xl"
     >
       <motion.div
-        initial={{ scale: 0.95, opacity: 0, y: 20 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        transition={{ type: "spring", damping: 25 }}
-        className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto bg-white/95 backdrop-blur-md rounded-3xl shadow-2xl p-6 border border-white/30"
-        onClick={(e) => e.stopPropagation()}
+        variants={modalContainer}
+        initial="hidden"
+        animate="visible"
+        className="space-y-5"
       >
-        <button
-          onClick={onClose}
-          className="absolute z-10 p-2 text-gray-400 transition rounded-full shadow-sm top-4 right-4 bg-white/80 hover:bg-gray-100 hover:text-gray-600"
+        {/* ─── Top Banner ─────────────────────────── */}
+        <motion.div
+          variants={modalItem}
+          className="flex flex-col gap-4 p-4 border rounded-2xl border-slate-200 bg-gradient-to-br from-slate-50/90 to-white sm:flex-row sm:items-center sm:justify-between"
         >
-          <X className="w-5 h-5" />
-        </button>
-
-        {/* Header with Vendor Image and Order Summary */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              {vendorImage ? (
-                <img
-                  src={vendorImage}
-                  alt={order.vendor?.businessName}
-                  className="object-cover w-16 h-16 border-2 border-orange-200 shadow-md rounded-2xl"
-                />
-              ) : (
-                <div className="flex items-center justify-center w-16 h-16 bg-orange-100 rounded-2xl">
-                  <Store className="w-8 h-8 text-orange-500" />
-                </div>
-              )}
-              <div className="absolute p-1 bg-green-500 border-2 border-white rounded-full -bottom-1 -right-1">
-                <CheckCircle className="w-3 h-3 text-white" />
+          <div className="flex items-center gap-3.5">
+            {vendorImage ? (
+              <img
+                src={vendorImage}
+                alt={order.vendor?.businessName}
+                className="h-14 w-14 rounded-2xl object-cover ring-2 ring-[#e85d3a]/20"
+              />
+            ) : (
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fdf6f0] text-[#e85d3a] ring-1 ring-[#e85d3a]/20">
+                <Store className="w-6 h-6" />
               </div>
-            </div>
+            )}
             <div>
-              <h2 className="text-2xl font-bold text-gray-900">
+              <p className="text-base font-bold text-slate-900">
                 {order.vendor?.businessName || "Vendor"}
-              </h2>
+              </p>
               <div className="flex flex-wrap items-center gap-2 mt-1">
-                <StatusBadge status={order.status} />
-                <span className="font-mono text-sm text-gray-400">
+                <AdminBadge status={order.status} />
+                <span className="font-mono text-xs text-slate-500">
                   #{order.orderNumber}
                 </span>
               </div>
             </div>
           </div>
-          <div className="text-right">
-            <p className="text-sm font-medium text-gray-400">Total Amount</p>
-            <p className="text-2xl font-black text-orange-600">
-              ₹{order.pricing?.grandTotal}
+
+          <div className="text-left sm:text-right">
+            <p className="text-xs font-semibold uppercase text-slate-500">
+              Total Amount
+            </p>
+            <p className="fm-tabular text-2xl font-extrabold text-[#e85d3a]">
+              ₹{Number(order.pricing?.grandTotal || 0).toLocaleString("en-IN")}
             </p>
           </div>
-        </div>
+        </motion.div>
 
-        {/* Status Update Panel */}
-        <div className="p-4 mt-6 border shadow-sm bg-white/60 backdrop-blur-sm rounded-2xl border-gray-200/60">
+        {/* ─── Status Update ──────────────────────── */}
+        <motion.div
+          variants={modalItem}
+          className="p-4 bg-white border rounded-2xl border-slate-200"
+        >
+          <p className="mb-3 text-xs font-bold tracking-wider uppercase text-slate-500">
+            Update Status
+          </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-1">
-              <label className="text-xs font-bold tracking-wider text-gray-400 uppercase">
+            <div>
+              <label
+                htmlFor="all-order-status"
+                className="block mb-1 text-xs font-semibold text-slate-700"
+              >
                 Status
               </label>
               <select
+                id="all-order-status"
                 value={status}
-                onChange={(e) => setStatus(e.target.value)}
-                className="w-full px-3 py-2 mt-1 text-sm bg-white border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  setLocalError("");
+                }}
+                className={fmInputClass}
               >
-                {statusOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {STATUS_CONFIG[s].label}
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
             </div>
-            <div className="sm:col-span-1">
-              <label className="text-xs font-bold tracking-wider text-gray-400 uppercase">
-                Note
+            <div>
+              <label
+                htmlFor="all-order-note"
+                className="block mb-1 text-xs font-semibold text-slate-700"
+              >
+                {status === "cancelled" ? "Cancellation Reason *" : "Note"}
               </label>
               <input
+                id="all-order-note"
                 type="text"
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Add a note..."
-                className="w-full px-3 py-2 mt-1 text-sm bg-white border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  setLocalError("");
+                }}
+                placeholder={
+                  status === "cancelled"
+                    ? "Enter reason (min 5 chars)..."
+                    : "Add a note..."
+                }
+                className={fmInputClass}
               />
             </div>
-            <div className="flex items-end justify-end">
-              <button
+            <div className="flex items-end">
+              <motion.button
+                type="button"
                 onClick={handleStatusUpdate}
                 disabled={loading || status === order.status}
-                className="flex items-center justify-center w-full gap-2 px-4 py-2 text-sm font-bold text-white transition shadow-sm rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                whileHover={loading ? {} : { y: -1, scale: 1.01 }}
+                whileTap={loading ? {} : { scale: 0.97 }}
+                transition={springSnappy}
+                className={`${fmBtnPrimary} w-full`}
               >
                 {loading ? (
                   <LoaderCircle className="w-4 h-4 animate-spin" />
@@ -978,165 +302,276 @@ function OrderDetailModal({ order, onClose, onUpdateStatus }) {
                   <Check className="w-4 h-4" />
                 )}
                 Update
-              </button>
+              </motion.button>
             </div>
           </div>
-        </div>
 
-        {/* Info Grid */}
-        <div className="grid grid-cols-1 gap-4 mt-6 sm:grid-cols-2">
-          <div className="p-4 border bg-white/60 backdrop-blur-sm rounded-2xl border-gray-200/60">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-              <User className="w-4 h-4" />
+          <AnimatePresence>
+            {localError && (
+              <motion.p
+                initial={{ opacity: 0, y: -4, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: "auto" }}
+                exit={{ opacity: 0, y: -4, height: 0 }}
+                transition={{ duration: 0.2 }}
+                className="mt-2.5 text-xs font-semibold text-rose-600"
+              >
+                {localError}
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </motion.div>
+
+        {/* ─── Info Cards ─────────────────────────── */}
+        <motion.div
+          variants={modalItem}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
+          <div className="p-4 border rounded-2xl border-slate-200 bg-slate-50/50">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-slate-400">
+              <User className="h-3.5 w-3.5" />
               Customer
             </div>
-            <p className="mt-1 text-sm font-bold text-gray-900">
+            <p className="mt-2 text-sm font-bold text-slate-900">
               {order.customer?.firstName} {order.customer?.lastName}
             </p>
-            <p className="text-sm text-gray-500">{order.customer?.phone}</p>
-            <p className="text-sm text-gray-500">{order.customer?.email}</p>
-          </div>
-
-          <div className="p-4 border bg-white/60 backdrop-blur-sm rounded-2xl border-gray-200/60">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-              <Store className="w-4 h-4" />
-              Vendor
-            </div>
-            <div className="flex items-center gap-2 mt-1">
-              {vendorImage ? (
-                <img
-                  src={vendorImage}
-                  alt={order.vendor?.businessName}
-                  className="object-cover w-8 h-8 border border-gray-200 rounded-full"
-                />
-              ) : (
-                <div className="flex items-center justify-center w-8 h-8 bg-gray-200 rounded-full">
-                  <Store className="w-4 h-4 text-gray-500" />
-                </div>
-              )}
-              <span className="text-sm font-bold text-gray-900">
-                {order.vendor?.businessName}
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-gray-500">
-              {order.vendor?.address?.city}, {order.vendor?.address?.state}
+            <p className="text-xs text-slate-600">
+              {order.customer?.phone || "—"}
+            </p>
+            <p className="text-xs text-slate-500">
+              {order.customer?.email || "—"}
             </p>
           </div>
 
-          <div className="p-4 border bg-white/60 backdrop-blur-sm rounded-2xl border-gray-200/60">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-              <Truck className="w-4 h-4" />
+          <div className="p-4 border rounded-2xl border-slate-200 bg-slate-50/50">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-slate-400">
+              <Store className="h-3.5 w-3.5" />
+              Vendor
+            </div>
+            <p className="mt-2 text-sm font-bold text-slate-900">
+              {order.vendor?.businessName || "—"}
+            </p>
+            <p className="text-xs text-slate-500">
+              {[order.vendor?.address?.city, order.vendor?.address?.state]
+                .filter(Boolean)
+                .join(", ") || "—"}
+            </p>
+          </div>
+
+          <div className="p-4 border rounded-2xl border-slate-200 bg-slate-50/50">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-slate-400">
+              <Truck className="h-3.5 w-3.5" />
               Rider
             </div>
             {order.rider ? (
               <>
-                <p className="mt-1 text-sm font-bold text-gray-900">
+                <p className="mt-2 text-sm font-bold text-slate-900">
                   {order.rider.firstName} {order.rider.lastName}
                 </p>
-                <p className="text-sm text-gray-500">{order.rider.phone}</p>
+                <p className="text-xs text-slate-600">{order.rider.phone}</p>
               </>
             ) : (
-              <p className="mt-1 text-sm text-amber-500">No rider assigned</p>
+              <p className="mt-2 text-xs font-medium text-amber-600">
+                No rider assigned
+              </p>
             )}
           </div>
 
-          <div className="p-4 border bg-white/60 backdrop-blur-sm rounded-2xl border-gray-200/60">
-            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-              <MapPin className="w-4 h-4" />
+          <div className="p-4 border rounded-2xl border-slate-200 bg-slate-50/50">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-slate-400">
+              <MapPin className="h-3.5 w-3.5" />
               Delivery Address
             </div>
-            <p className="mt-1 text-sm font-medium text-gray-800">
-              {order.deliveryAddress?.addressLine}
+            <p className="mt-2 text-xs font-medium text-slate-800">
+              {order.deliveryAddress?.addressLine || "—"}
             </p>
-            <p className="text-sm text-gray-500">
-              {order.deliveryAddress?.city}, {order.deliveryAddress?.state} -{" "}
-              {order.deliveryAddress?.pincode}
+            <p className="text-xs text-slate-500">
+              {[order.deliveryAddress?.city, order.deliveryAddress?.state]
+                .filter(Boolean)
+                .join(", ")}
+              {order.deliveryAddress?.pincode
+                ? ` - ${order.deliveryAddress.pincode}`
+                : ""}
             </p>
-            <p className="text-sm text-gray-500">
-              Phone: {order.deliveryAddress?.phone}
-            </p>
+            {order.deliveryAddress?.phone && (
+              <p className="mt-0.5 text-xs text-slate-500">
+                Phone: {order.deliveryAddress.phone}
+              </p>
+            )}
           </div>
-        </div>
+        </motion.div>
 
-        {/* Order Items with Images */}
-        <div className="mt-6">
-          <h4 className="text-xs font-bold tracking-wider text-gray-400 uppercase">
-            Order Items
-          </h4>
-          <div className="mt-2 overflow-hidden border rounded-2xl border-gray-200/60 bg-white/60 backdrop-blur-sm">
-            <div className="divide-y divide-gray-100/80">
-              {order.items?.map((item, idx) => {
-                const itemImage = buildImageUrl(item.image);
-                return (
-                  <div
-                    key={item._id || idx}
-                    className="flex items-center gap-4 px-4 py-3"
-                  >
-                    {itemImage ? (
-                      <img
-                        src={itemImage}
-                        alt={item.name}
-                        className="object-cover border border-gray-200 h-14 w-14 rounded-xl"
-                      />
-                    ) : (
-                      <div className="flex items-center justify-center bg-gray-100 h-14 w-14 rounded-xl">
-                        <Package className="w-6 h-6 text-gray-400" />
-                      </div>
-                    )}
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-gray-600">
-                          {item.quantity}×
-                        </span>
-                        <span className="text-sm font-semibold text-gray-900">
-                          {item.name}
-                        </span>
-                      </div>
-                      {item.variant && Object.keys(item.variant).length > 0 && (
-                        <p className="text-xs text-gray-500">
-                          {Object.entries(item.variant)
-                            .map(([k, v]) => `${k}: ${v}`)
-                            .join(", ")}
-                        </p>
-                      )}
+        {/* ─── Order Items ────────────────────────── */}
+        <motion.div variants={modalItem}>
+          <h3 className="mb-2 text-xs font-bold tracking-wider uppercase text-slate-500">
+            Order Items ({order.items?.length || 0})
+          </h3>
+          <div className="overflow-hidden bg-white border divide-y divide-slate-100 rounded-2xl border-slate-200">
+            {order.items?.map((item, idx) => {
+              const itemImage = buildImageUrl(item.image);
+              return (
+                <motion.div
+                  key={item._id || idx}
+                  initial={{ opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    delay: 0.28 + idx * 0.035,
+                    duration: 0.28,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="flex items-center gap-3.5 px-4 py-3"
+                >
+                  {itemImage ? (
+                    <img
+                      src={itemImage}
+                      alt={item.name}
+                      className="object-cover w-12 h-12 border shrink-0 rounded-xl border-slate-200"
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center w-12 h-12 shrink-0 rounded-xl bg-slate-100 text-slate-400">
+                      <Package className="w-5 h-5" />
                     </div>
-                    <span className="text-sm font-bold text-gray-900">
-                      ₹{item.totalPrice}
-                    </span>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold truncate text-slate-900">
+                      <span className="mr-1.5 text-slate-500">
+                        {item.quantity}×
+                      </span>
+                      {item.name}
+                    </p>
+                    {item.variant && Object.keys(item.variant).length > 0 && (
+                      <p className="text-xs truncate text-slate-500">
+                        {Object.entries(item.variant)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(", ")}
+                      </p>
+                    )}
                   </div>
-                );
-              })}
-              <div className="flex items-center justify-between px-4 py-3 bg-gray-50/50">
-                <span className="text-sm font-bold text-gray-900">Total</span>
-                <span className="text-lg font-black text-orange-600">
-                  ₹{order.pricing?.grandTotal}
-                </span>
-              </div>
+                  <span className="text-sm font-bold fm-tabular text-slate-900">
+                    ₹{item.totalPrice}
+                  </span>
+                </motion.div>
+              );
+            })}
+            <div className="flex items-center justify-between px-4 py-3 bg-slate-50">
+              <span className="text-sm font-bold text-slate-900">Total</span>
+              <span className="fm-tabular text-base font-extrabold text-[#e85d3a]">
+                ₹
+                {Number(order.pricing?.grandTotal || 0).toLocaleString("en-IN")}
+              </span>
             </div>
           </div>
-        </div>
+        </motion.div>
+
+        {/* ─── Marketplace Allocation ─────────────── */}
+        <motion.section
+          variants={modalItem}
+          className="p-4 bg-white border rounded-2xl border-slate-200"
+        >
+          <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500">
+            Marketplace Allocation
+          </h3>
+          <p className="mt-1.5 text-xs text-slate-600">
+            {order.parentOrderId
+              ? `Sub-order of parent ${String(order.parentOrderId)}`
+              : "Legacy single-vendor order"}
+            {order.vendorType ? ` · ${order.vendorType}` : ""}
+          </p>
+
+          {order.financialAllocation ? (
+            <dl className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <AllocationValue
+                index={0}
+                label="Vendor items"
+                paise={order.financialAllocation.itemTotalPaise}
+              />
+              <AllocationValue
+                index={1}
+                label="Discount"
+                paise={order.financialAllocation.discountPaise}
+              />
+              <AllocationValue
+                index={2}
+                label="Tax"
+                paise={order.financialAllocation.taxPaise}
+              />
+              <AllocationValue
+                index={3}
+                label="Delivery"
+                paise={order.financialAllocation.deliveryChargePaise}
+              />
+              <AllocationValue
+                index={4}
+                label="Platform fee"
+                paise={order.financialAllocation.platformFeePaise}
+              />
+              <AllocationValue
+                index={5}
+                label="Commission"
+                paise={order.financialAllocation.commissionPaise}
+              />
+              <AllocationValue
+                index={6}
+                label="Vendor payable"
+                paise={order.financialAllocation.vendorPayablePaise}
+              />
+              <AllocationValue
+                index={7}
+                label="Refundable"
+                paise={order.financialAllocation.refundablePaise}
+              />
+            </dl>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">
+              No immutable allocation snapshot is available for this order.
+            </p>
+          )}
+
+          <AnimatePresence>
+            {order.cancellation?.reason && (
+              <motion.p
+                initial={{ opacity: 0, y: -6, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: "auto" }}
+                exit={{ opacity: 0, y: -6, height: 0 }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                className="p-3 mt-3 overflow-hidden text-xs font-medium border rounded-xl border-amber-200 bg-amber-50 text-amber-900"
+              >
+                Cancellation reason: {order.cancellation.reason}
+              </motion.p>
+            )}
+          </AnimatePresence>
+        </motion.section>
       </motion.div>
-    </motion.div>
+    </AdminModal>
   );
 }
 
-// ─── Main Component ──────────────────────────────────────────
-
-export default function AdminAllOrders() {
+export default function AdminAllOrders({ initialStatus = "all" }) {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState(initialStatus);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState(null);
+
+  useEffect(() => {
+    setStatusFilter(initialStatus);
+    setPage(1);
+  }, [initialStatus]);
 
   const fetchOrders = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
-      const response = await getAdminOrders({ limit: 100 });
+      const response = await getAdminOrders({
+        page,
+        limit: 20,
+        ...(statusFilter !== "all" ? { status: statusFilter } : {}),
+      });
       setOrders(response.data.orders || []);
+      setPagination(response.data.pagination || null);
     } catch (err) {
       console.error("Failed to fetch orders:", err);
       setError(err?.response?.data?.message || "Failed to load orders");
@@ -1144,7 +579,7 @@ export default function AdminAllOrders() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [page, statusFilter]);
 
   useEffect(() => {
     fetchOrders();
@@ -1179,19 +614,20 @@ export default function AdminAllOrders() {
       setSelectedOrder(response.data.order);
     } catch (err) {
       console.error("Failed to fetch order details:", err);
-      alert("Failed to load order details");
+      toast.error("Failed to load order details");
     }
   };
 
   const handleUpdateStatus = async (orderId, status, note) => {
-    try {
+    if (status === "cancelled") {
+      await cancelAdminOrder(orderId, note);
+      toast.success("Order cancelled");
+    } else {
       await updateAdminOrderStatus(orderId, status, note);
-      await fetchOrders();
-      setSelectedOrder(null);
-    } catch (err) {
-      console.error("Failed to update order status:", err);
-      alert("Failed to update order status");
+      toast.success("Order status updated");
     }
+    await fetchOrders();
+    setSelectedOrder(null);
   };
 
   const stats = useMemo(() => {
@@ -1209,248 +645,225 @@ export default function AdminAllOrders() {
   }, [orders]);
 
   if (loading && orders.length === 0) {
-    return (
-      <div className="flex min-h-[400px] items-center justify-center">
-        <div className="relative">
-          <div className="w-16 h-16 border-4 border-orange-200 rounded-full animate-spin border-t-orange-500" />
-          <div className="absolute inset-0 flex items-center justify-center">
-            <ShoppingBag className="w-6 h-6 text-orange-500" />
-          </div>
-        </div>
-      </div>
-    );
+    return <AdminLoadingState label="Loading orders ledger..." />;
   }
 
   return (
-    <div className="px-4 py-6 mx-auto space-y-6 max-w-7xl">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight text-gray-900">
-            All Orders
-          </h1>
-          <p className="text-sm text-gray-400">
-            View and manage all orders across the platform
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
+    <div className="mx-auto max-w-[1440px] space-y-6">
+      <AdminPageHeader
+        badge={initialStatus === "cancelled" ? "Exceptions" : "Order Ledger"}
+        icon={ShoppingBag}
+        title={
+          initialStatus === "cancelled" ? "Cancelled Orders" : "All Orders"
+        }
+        subtitle={
+          initialStatus === "cancelled"
+            ? "Review cancelled vendor sub-orders and their recorded cancellation reasons."
+            : "View and manage vendor sub-orders, financial allocations, and legacy orders."
+        }
+        actions={
+          <motion.button
+            type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="p-2.5 text-gray-400 transition-all rounded-2xl hover:bg-gray-100 hover:text-gray-600 disabled:opacity-50"
+            whileHover={refreshing ? {} : { y: -1 }}
+            whileTap={refreshing ? {} : { scale: 0.97 }}
+            transition={springSnappy}
+            className={fmBtnSecondary}
           >
             <RefreshCw
-              className={`w-5 h-5 ${refreshing ? "animate-spin" : ""}`}
+              className={`h-4 w-4 ${refreshing ? "animate-spin text-[#e85d3a]" : ""}`}
             />
-          </button>
-        </div>
-      </div>
+            Refresh
+          </motion.button>
+        }
+      />
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-        <StatCard
-          label="Total Orders"
-          value={stats.total}
-          icon={ShoppingBag}
-          color="gray"
-          change="+8%"
-          changeType="up"
-        />
-        <StatCard
-          label="Pending"
-          value={stats.pending}
-          icon={Clock}
-          color="amber"
-          change="-2%"
-          changeType="down"
-        />
-        <StatCard
-          label="Preparing"
-          value={stats.preparing}
-          icon={Package}
-          color="purple"
-          change="+5%"
-          changeType="up"
-        />
-        <StatCard
-          label="Ready"
-          value={stats.ready}
-          icon={CheckCircle}
-          color="green"
-          change="+12%"
-          changeType="up"
-        />
-        <StatCard
-          label="Delivered"
-          value={stats.delivered}
-          icon={Truck}
-          color="emerald"
-          change="+18%"
-          changeType="up"
-        />
-        <StatCard
-          label="Cancelled"
-          value={stats.cancelled}
-          icon={XCircle}
-          color="red"
-          change="+3%"
-          changeType="down"
-        />
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by order ID, customer, or vendor..."
-            className="w-full rounded-2xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-2xl border border-gray-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-        >
-          <option value="all">All Statuses</option>
-          {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-            <option key={key} value={key}>
-              {config.label}
-            </option>
-          ))}
-        </select>
-        <div className="text-xs text-gray-400">
-          {filteredOrders.length} orders found
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="overflow-hidden border shadow-lg bg-white/80 backdrop-blur-sm border-gray-200/60 shadow-gray-200/40 rounded-3xl">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b bg-gray-50/50 border-gray-200/60">
-              <tr>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Order ID
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Customer
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Vendor
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Total
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Items
-                </th>
-                <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Action
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100/60">
-              <AnimatePresence>
-                {filteredOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan="7">
-                      <div className="flex items-center justify-center py-12 text-gray-400">
-                        <AlertCircle className="w-5 h-5 mr-2" />
-                        No orders found
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredOrders.map((order) => (
-                    <motion.tr
-                      key={order._id}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.2 }}
-                      className="transition-colors cursor-pointer group hover:bg-orange-50/40"
-                      onClick={() => handleViewOrder(order._id)}
-                    >
-                      <td className="px-4 py-3">
-                        <span className="font-mono text-xs font-bold text-gray-900">
-                          {order.orderNumber}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="flex items-center justify-center text-xs font-bold text-gray-600 bg-gray-100 rounded-full h-7 w-7">
-                            {order.customer?.firstName?.charAt(0) || "U"}
-                          </div>
-                          <span className="text-sm font-medium text-gray-900">
-                            {order.customer?.firstName}{" "}
-                            {order.customer?.lastName}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-sm text-gray-600">
-                          {order.vendor?.businessName}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-bold text-gray-900">
-                          ₹{order.pricing?.grandTotal}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={order.status} />
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="text-xs text-gray-500">
-                          {order.items?.length || 0} items
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleViewOrder(order._id);
-                          }}
-                          className="p-2 text-orange-500 transition-all rounded-xl hover:bg-orange-100 hover:scale-110"
-                          title="View details"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </motion.tr>
-                  ))
-                )}
-              </AnimatePresence>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Modal */}
       <AnimatePresence>
-        {selectedOrder && (
-          <OrderDetailModal
-            order={selectedOrder}
-            onClose={() => setSelectedOrder(null)}
-            onUpdateStatus={handleUpdateStatus}
-          />
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={springSoft}
+          >
+            <AdminErrorBanner message={error} onRetry={handleRefresh} />
+          </motion.div>
         )}
       </AnimatePresence>
+
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        {STAT_CARDS.map((card, idx) => {
+          const Icon = card.icon;
+          return (
+            <motion.div
+              key={card.label}
+              initial={{ opacity: 0, y: 12, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{
+                delay: idx * 0.045,
+                type: "spring",
+                stiffness: 300,
+                damping: 24,
+              }}
+            >
+              <AdminStatCard
+                label={card.label}
+                value={stats[card.key]}
+                icon={Icon}
+                tone={card.tone}
+              />
+            </motion.div>
+          );
+        })}
+      </div>
+
+      <AdminSurface>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <AdminSearchInput
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery("")}
+            placeholder="Search this page by order ID, customer, or vendor..."
+            ariaLabel="Search orders"
+          />
+
+          <select
+            aria-label="Filter orders by status"
+            value={statusFilter}
+            onChange={(e) => {
+              setPage(1);
+              setStatusFilter(e.target.value);
+            }}
+            className={`${fmInputClass} sm:w-52`}
+          >
+            <option value="all">All Statuses</option>
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <span className="text-xs font-medium shrink-0 text-slate-500">
+            {pagination?.total ?? filteredOrders.length} orders found
+          </span>
+        </div>
+      </AdminSurface>
+
+      <AdminTableWrapper ariaLabel="All orders table">
+        <table className="w-full text-sm text-left border-collapse">
+          <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold tracking-wider text-slate-500 uppercase backdrop-blur-xs">
+            <tr>
+              <th className="px-4 py-3.5">Order ID</th>
+              <th className="px-4 py-3.5">Customer</th>
+              <th className="px-4 py-3.5">Vendor</th>
+              <th className="px-4 py-3.5">Total</th>
+              <th className="px-4 py-3.5">Status</th>
+              <th className="px-4 py-3.5">Items</th>
+              <th className="px-4 py-3.5 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {filteredOrders.length === 0 ? (
+              <tr>
+                <td colSpan={7}>
+                  <AdminEmptyState
+                    icon={ShoppingBag}
+                    title="No matching orders"
+                    description="Try clearing filters or moving to another page."
+                  />
+                </td>
+              </tr>
+            ) : (
+              filteredOrders.map((order, idx) => (
+                <motion.tr
+                  key={order._id}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    delay: Math.min(idx * 0.02, 0.25),
+                    duration: 0.32,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  onClick={() => handleViewOrder(order._id)}
+                  className="group cursor-pointer transition-colors duration-150 hover:bg-[#fdf6f0]/60 active:bg-[#fdf6f0]"
+                >
+                  <td className="px-4 py-3.5">
+                    <span className="font-mono text-xs font-bold text-[#e85d3a]">
+                      #{order.orderNumber}
+                    </span>
+                    {order.parentOrderId && (
+                      <span className="mt-0.5 block text-[11px] text-slate-400">
+                        Parent {String(order.parentOrderId).slice(-8)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700 transition-colors group-hover:bg-[#e85d3a]/10 group-hover:text-[#d44d2b]">
+                        {order.customer?.firstName?.charAt(0)?.toUpperCase() ||
+                          "U"}
+                      </div>
+                      <span className="font-medium text-slate-900">
+                        {order.customer?.firstName} {order.customer?.lastName}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3.5 text-slate-600">
+                    {order.vendor?.businessName || "—"}
+                  </td>
+                  <td className="fm-tabular px-4 py-3.5 font-bold text-slate-900">
+                    ₹
+                    {Number(order.pricing?.grandTotal || 0).toLocaleString(
+                      "en-IN",
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <AdminBadge status={order.status} />
+                  </td>
+                  <td className="px-4 py-3.5 text-xs text-slate-500">
+                    {order.items?.length || 0} items
+                  </td>
+                  <td className="px-4 py-3.5 text-right">
+                    <motion.button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleViewOrder(order._id);
+                      }}
+                      whileHover={{ y: -1, scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={springSnappy}
+                      title="View details"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#fdf6f0] px-2.5 py-1.5 text-xs font-semibold text-[#d44d2b] ring-1 ring-[#e85d3a]/20 transition-colors hover:bg-[#e85d3a] hover:text-white"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      View
+                    </motion.button>
+                  </td>
+                </motion.tr>
+              ))
+            )}
+          </tbody>
+        </table>
+
+        <AdminPagination
+          page={pagination?.page || page}
+          totalPages={pagination?.pages || 1}
+          total={pagination?.total}
+          onPageChange={setPage}
+          itemLabel="orders"
+        />
+      </AdminTableWrapper>
+
+      {selectedOrder && (
+        <OrderDetailModal
+          order={selectedOrder}
+          onClose={() => setSelectedOrder(null)}
+          onUpdateStatus={handleUpdateStatus}
+        />
+      )}
     </div>
   );
 }

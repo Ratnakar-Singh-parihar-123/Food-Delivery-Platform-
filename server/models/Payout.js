@@ -11,6 +11,7 @@ const payoutSchema = new mongoose.Schema({
     type: Number,
     required: true,
   },
+  amountPaise: { type: Number, min: 1 },
 
   bankDetails: {
     accountHolderName: String,

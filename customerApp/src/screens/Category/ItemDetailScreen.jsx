@@ -1,89 +1,112 @@
-import React, { useState, useRef } from 'react';
-import {
-  View,
-  Text,
-  Image,
-  Pressable,
-  StyleSheet,
-  StatusBar,
-  ScrollView,
-  Dimensions,
-  Animated,
-  TouchableOpacity,
-  Alert,
-} from 'react-native';
+import AppText from '../../components/common/AppText';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import { View, Image, StyleSheet, StatusBar, ScrollView, Animated, TouchableOpacity, Pressable, Alert, Platform, useWindowDimensions } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
+
 import { useAppUI } from '../../context/AppUIContext';
-
-const { width, height } = Dimensions.get('window');
-const HEADER_HEIGHT = height * 0.42;
-
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryLight: '#FF8A5C',
-  primaryDark: '#E04A1A',
-  white: '#FFFFFF',
-  background: '#F8F9FC',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  border: '#EAEAEF',
-  soft: '#FFF0EA',
-  success: '#22C55E',
-  shadow: 'rgba(0,0,0,0.08)',
-};
-
-const FALLBACK_IMAGE =
-  'https://via.placeholder.com/400x300/ff5a1f/ffffff?text=Item';
-
-// ─── Helper: Build full image URL ──────────────────────────
-const buildImageUrl = imagePath => {
-  if (!imagePath) return FALLBACK_IMAGE;
-  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-    return imagePath;
-  }
-  const baseUrl = 'https://food-delivery-platform-ypx6.onrender.com'; // change to your server
-  const path = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
-  return `${baseUrl}${path}`;
-};
+import { useAppTheme } from '../../theme/ThemeContext';
+import DietaryBadge from '../../components/DietaryBadge';
+import RatingBadge from '../../components/RatingBadge';
+import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 
 export default function ItemDetailScreen({ route, navigation }) {
+  const { colors, isDark } = useAppTheme();
+  const { width, height } = useWindowDimensions();
+  const heroHeight = Math.min(Math.max(height * 0.44, 280), 440);
+  const styles = useMemo(
+    () => createStyles(colors, isDark, width, heroHeight),
+    [colors, isDark, width, heroHeight],
+  );
   const { item } = route.params || {};
-  const { addToCart, cartItems } = useAppUI();
+  const { vendorId: routeVendorId, vendorType: routeVendorType } =
+    route.params || {};
+  const { addToCart, isFavourite, toggleFavourite } = useAppUI();
+  const itemId = item?.id || item?._id;
+  const vendorId =
+    item?.vendorId ||
+    (typeof item?.vendor === 'object' ? item.vendor?._id : item?.vendor) ||
+    routeVendorId;
+  const vendorType =
+    item?.vendorType ||
+    item?.vendor?.vendorType ||
+    routeVendorType ||
+    (item?.tiffinHouse ? 'tiffinHouse' : 'vendor');
+  const isFavorite = isFavourite({
+    ...item,
+    id: itemId,
+    vendorId,
+    vendorType,
+  });
 
   const [quantity, setQuantity] = useState(1);
-  const [isFavorite, setIsFavorite] = useState(false);
   const [isAdded, setIsAdded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
 
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
-  // ─── Fallbacks ──────────────────────────────────────────────
-  const itemId = item?.id || item?._id;
-  const itemName = item?.name || 'Item';
-  const itemPrice = item?.price || 0;
-  const itemImage = buildImageUrl(item?.image);
-  const itemRating = item?.rating || 0;
+  const itemName = item?.name || 'Meal';
+  const parsedPrice = Number(item?.price);
+  const itemPrice = Number.isFinite(parsedPrice) ? parsedPrice : null;
+  const itemImage = getFoodItemImageUri(item);
+  useEffect(() => setImageFailed(false), [itemImage]);
+  const itemRating = item?.rating;
   const itemDescription =
-    item?.description || 'A delicious dish prepared with fresh ingredients.';
-  const vendorId = item?.vendorId || item?.vendor?._id;
+    item?.description || 'No description provided.';
+  const vendorName =
+    item?.vendorName || item?.vendor?.businessName || item?.restaurant || 'Kitchen';
+  const isVeg =
+    item?.isVeg ??
+    (item?.dietary
+      ? item.dietary === 'veg'
+      : item?.foodType
+        ? item.foodType === 'veg'
+        : item?.category === 'veg'
+          ? true
+          : item?.category === 'non-veg'
+            ? false
+            : null);
+  const highlights = [
+    item?.preparationTime && {
+      icon: 'time-outline',
+      label: `${item.preparationTime} min preparation`,
+    },
+    item?.mealType && {
+      icon: 'restaurant-outline',
+      label: item.mealType[0].toUpperCase() + item.mealType.slice(1),
+    },
+    item?.calories && {
+      icon: 'flame-outline',
+      label: `${item.calories} kcal`,
+    },
+    item?.isSubscriptionItem && {
+      icon: 'calendar-outline',
+      label: 'Subscription eligible',
+    },
+  ].filter(Boolean);
 
   const increaseQuantity = () => setQuantity(prev => prev + 1);
   const decreaseQuantity = () => {
     if (quantity > 1) setQuantity(prev => prev - 1);
   };
 
-  const totalPrice = itemPrice * quantity;
+  const totalPrice = (itemPrice || 0) * quantity;
 
-  // ─── Add to Cart ──────────────────────────────────────────
   const handleAddToCart = () => {
     if (!itemId) {
-      Alert.alert('Error', 'Invalid item.');
+      Alert.alert('Error', 'Invalid dish item.');
       return;
     }
+    const cartItem = {
+      ...item,
+      id: itemId,
+      vendorId,
+      vendorType,
+      vendorName,
+    };
     for (let i = 0; i < quantity; i++) {
-      addToCart({ ...item, id: itemId });
+      addToCart(cartItem);
     }
     Animated.sequence([
       Animated.timing(scaleAnim, {
@@ -104,7 +127,7 @@ export default function ItemDetailScreen({ route, navigation }) {
 
   const handleBookNow = () => {
     if (!vendorId) {
-      Alert.alert('Error', 'Vendor information missing. Cannot proceed.');
+      Alert.alert('Notice', 'Kitchen information missing for this dish.');
       return;
     }
     navigation.navigate('SelectAddress', {
@@ -114,438 +137,510 @@ export default function ItemDetailScreen({ route, navigation }) {
         quantity,
         totalPrice,
         vendorId,
+        vendorType,
+        vendorName,
       },
       directOrder: true,
     });
   };
-  // ... rest unchanged
-
-  const renderStars = rating => {
-    const fullStars = Math.floor(rating);
-    const halfStar = rating % 1 >= 0.5;
-    const stars = [];
-    for (let i = 0; i < fullStars; i++) {
-      stars.push(<Ionicons key={i} name="star" size={14} color="#F59E0B" />);
-    }
-    if (halfStar) {
-      stars.push(
-        <Ionicons key="half" name="star-half" size={14} color="#F59E0B" />,
-      );
-    }
-    return stars;
-  };
-
-  if (!item) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Item Details</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <View style={styles.emptyContainer}>
-          <Ionicons name="fast-food-outline" size={48} color={COLORS.muted} />
-          <Text style={styles.emptyText}>Item not found</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <View style={styles.container}>
       <StatusBar
         barStyle="light-content"
-        backgroundColor="transparent"
         translucent
+        backgroundColor="transparent"
       />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContainer}
+        contentContainerStyle={styles.scrollContent}
+        bounces={false}
       >
-        {/* Image Section */}
-        <View style={styles.imageWrapper}>
-          <Image source={{ uri: itemImage }} style={styles.image} />
+        {/* HERO IMAGE BANNER */}
+        <View style={styles.heroWrapper}>
+          {itemImage && !imageFailed ? (
+            <Image
+              source={{ uri: itemImage }}
+              style={styles.heroImage}
+              onError={() => setImageFailed(true)}
+            />
+          ) : (
+            <View style={[styles.heroImage, styles.heroImagePlaceholder]}>
+              <Ionicons name="restaurant-outline" size={58} color="#FFFFFF" />
+            </View>
+          )}
           <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.6)']}
-            style={styles.gradientOverlay}
+            colors={['rgba(0,0,0,0.45)', 'transparent', 'rgba(0,0,0,0.7)']}
+            style={styles.heroGradient}
           />
-          {/* Header Buttons */}
-          <View style={styles.headerButtons}>
-            <TouchableOpacity
-              style={styles.iconButton}
+
+          {/* Floating Top Nav Icons */}
+          <SafeAreaView style={styles.navBar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
               onPress={() => navigation.goBack()}
-              activeOpacity={0.7}
+              style={styles.floatingNavBtn}
             >
-              <Ionicons name="arrow-back" size={24} color={COLORS.white} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.iconButton}
-              onPress={() => setIsFavorite(!isFavorite)}
-              activeOpacity={0.7}
-            >
-              <Ionicons
-                name={isFavorite ? 'heart' : 'heart-outline'}
-                size={24}
-                color={isFavorite ? '#EF4444' : COLORS.white}
-              />
-            </TouchableOpacity>
-          </View>
-          {/* Badges */}
-          <View style={styles.badgeContainer}>
-            {itemRating > 0 && (
-              <View style={styles.ratingBadge}>
-                {renderStars(itemRating)}
-                <Text style={styles.ratingText}>{itemRating.toFixed(1)}</Text>
-              </View>
-            )}
-            {item.offer && (
-              <View style={styles.offerBadge}>
-                <Text style={styles.offerText}>{item.offer}</Text>
-              </View>
-            )}
-          </View>
+              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+            </Pressable>
+
+            <View style={styles.navRight}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Toggle favorite"
+                onPress={() => {
+                  toggleFavourite({
+                    ...item,
+                    id: itemId,
+                    name: itemName,
+                    price: itemPrice,
+                    image: item?.image,
+                    vendorId,
+                    vendorType,
+                    vendorName,
+                  });
+                }}
+                style={styles.floatingNavBtn}
+              >
+                <Ionicons
+                  name={isFavorite ? 'heart' : 'heart-outline'}
+                  size={20}
+                  color={isFavorite ? colors.danger : '#FFFFFF'}
+                />
+              </Pressable>
+            </View>
+          </SafeAreaView>
         </View>
 
-        {/* Content Card */}
-        <View style={styles.contentCard}>
-          <View style={styles.titleRow}>
-            <View style={styles.nameContainer}>
-              <Text style={styles.restaurantName}>
-                {item.restaurant || 'Popular Dish'}
-              </Text>
-              <Text style={styles.dishName}>{itemName}</Text>
-            </View>
-            <Text style={styles.price}>₹{itemPrice}</Text>
+        {/* DETAILS CARD */}
+        <View style={styles.detailsCard}>
+          {/* Header row: dietary badge & rating */}
+          <View style={styles.dishHeaderRow}>
+            {typeof isVeg === 'boolean' ? (
+              <DietaryBadge isVeg={isVeg} size={18} showLabel={true} />
+            ) : null}
+            {itemRating ? <RatingBadge rating={itemRating} size="md" /> : null}
           </View>
 
-          <View style={styles.divider} />
+          {/* Dish Title */}
+          <AppText style={styles.dishTitle}>{itemName}</AppText>
+          <AppText style={styles.dishPrice}>
+            {itemPrice === null ? 'Price unavailable' : `₹${itemPrice.toFixed(0)}`}
+          </AppText>
 
-          <Text style={styles.sectionLabel}>Description</Text>
-          <Text style={styles.description}>{itemDescription}</Text>
+          {/* Restaurant attribution link */}
+          {vendorId && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`View kitchen ${vendorName}`}
+              onPress={() =>
+                navigation.navigate('VendorDetail', { vendorId, vendorType })
+              }
+              style={styles.vendorAttribution}
+            >
+              <View style={styles.vendorAttributionIcon}>
+                <Ionicons name="restaurant" size={16} color={colors.primary} />
+              </View>
+              <View style={styles.vendorAttributionInfo}>
+                <AppText style={styles.vendorAttributionSub}>PREPARED BY</AppText>
+                <AppText numberOfLines={1} style={styles.vendorAttributionName}>
+                  {vendorName}
+                </AppText>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={colors.primary}
+              />
+            </Pressable>
+          )}
 
-          <View style={styles.divider} />
+          {/* Description */}
+          <View style={styles.sectionWrap}>
+            <AppText style={styles.sectionTitle}>About this Dish</AppText>
+            <AppText style={styles.descriptionText}>{itemDescription}</AppText>
+          </View>
 
-          {/* Quantity Selector */}
+          {/* Highlights / Features */}
+          {highlights.length > 0 ? (
+            <View style={styles.sectionWrap}>
+              <AppText style={styles.sectionTitle}>Meal details</AppText>
+              <View style={styles.highlightsGrid}>
+                {highlights.map(highlight => (
+                  <View key={highlight.label} style={styles.highlightPill}>
+                    <Ionicons
+                      name={highlight.icon}
+                      size={15}
+                      color={colors.primary}
+                    />
+                    <AppText style={styles.highlightText}>{highlight.label}</AppText>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Quantity Stepper Row */}
           <View style={styles.quantitySection}>
-            <Text style={styles.sectionLabel}>Quantity</Text>
-            <View style={styles.quantitySelector}>
-              <TouchableOpacity
-                style={[
-                  styles.quantityBtn,
-                  quantity <= 1 && styles.quantityBtnDisabled,
-                ]}
+            <View>
+              <AppText style={styles.quantitySectionLabel}>Select Quantity</AppText>
+              <AppText style={styles.quantitySectionSub}>
+                Subtotal: ₹{totalPrice.toFixed(0)}
+              </AppText>
+            </View>
+
+            <View style={styles.stepperContainer}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Decrease quantity"
                 onPress={decreaseQuantity}
                 disabled={quantity <= 1}
-                activeOpacity={0.6}
+                style={[
+                  styles.stepperBtn,
+                  quantity <= 1 && styles.stepperBtnDisabled,
+                ]}
               >
                 <Ionicons
                   name="remove"
-                  size={20}
-                  color={quantity > 1 ? COLORS.primary : '#D1D5DB'}
+                  size={16}
+                  color={quantity <= 1 ? colors.muted : colors.title}
                 />
-              </TouchableOpacity>
-              <Text style={styles.quantityValue}>{quantity}</Text>
-              <TouchableOpacity
-                style={styles.quantityBtn}
+              </Pressable>
+              <AppText style={styles.quantityValue}>{quantity}</AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Increase quantity"
                 onPress={increaseQuantity}
-                activeOpacity={0.6}
+                style={styles.stepperBtn}
               >
-                <Ionicons name="add" size={20} color={COLORS.primary} />
-              </TouchableOpacity>
+                <Ionicons name="add" size={16} color={colors.title} />
+              </Pressable>
             </View>
           </View>
 
-          {/* ─── Action Buttons ─────────────────────────────── */}
-          <View style={styles.actionButtonsContainer}>
-            {/* Add to Cart */}
-            <Animated.View
-              style={{ flex: 1, transform: [{ scale: scaleAnim }] }}
-            >
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  styles.addToCartBtn,
-                  isAdded && styles.addButtonSuccess,
-                ]}
-                onPress={handleAddToCart}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={isAdded ? 'checkmark' : 'cart-outline'}
-                  size={20}
-                  color={COLORS.white}
-                  style={styles.buttonIcon}
-                />
-                <Text style={styles.actionButtonText}>
-                  {isAdded ? 'Added!' : 'Add to Cart'}
-                </Text>
-              </TouchableOpacity>
-            </Animated.View>
-
-            {/* Book Now */}
-            <TouchableOpacity
-              style={[styles.actionButton, styles.bookNowBtn]}
-              onPress={handleBookNow}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name="bag-check-outline"
-                size={20}
-                color={COLORS.white}
-                style={styles.buttonIcon}
-              />
-              <Text style={styles.actionButtonText}>
-                Book Now • ₹{totalPrice}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Extra Info */}
-          <View style={styles.infoRow}>
-            <View style={styles.infoItem}>
-              <Ionicons name="time-outline" size={16} color={COLORS.muted} />
-              <Text style={styles.infoText}>25–30 min</Text>
-            </View>
-            <View style={styles.infoDivider} />
-            <View style={styles.infoItem}>
-              <Ionicons name="bicycle-outline" size={16} color={COLORS.muted} />
-              <Text style={styles.infoText}>Free delivery</Text>
-            </View>
-            <View style={styles.infoDivider} />
-            <View style={styles.infoItem}>
-              <Ionicons
-                name="shield-checkmark-outline"
-                size={16}
-                color={COLORS.muted}
-              />
-              <Text style={styles.infoText}>Fresh</Text>
-            </View>
-          </View>
+          <View style={{ height: 120 }} />
         </View>
       </ScrollView>
-    </SafeAreaView>
+
+      {/* FIXED STICKY ACTION BAR */}
+      <View style={styles.bottomBar}>
+        <View style={styles.bottomBarLeft}>
+          <AppText style={styles.bottomBarTotalLabel}>TOTAL</AppText>
+          <AppText style={styles.bottomBarTotal}>₹{totalPrice.toFixed(0)}</AppText>
+        </View>
+
+        <View style={styles.bottomBarActions}>
+          <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleAddToCart}
+              style={[
+                styles.addToCartBtn,
+                isAdded && { backgroundColor: colors.success },
+              ]}
+            >
+              <Ionicons
+                name={isAdded ? 'checkmark' : 'cart-outline'}
+                size={18}
+                color={colors.primary}
+              />
+              <AppText style={styles.addToCartText}>
+                {isAdded ? 'Added!' : 'Add to Cart'}
+              </AppText>
+            </TouchableOpacity>
+          </Animated.View>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={handleBookNow}
+            style={styles.orderNowBtn}
+          >
+            <AppText style={styles.orderNowText}>Order Now</AppText>
+            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  scrollContainer: { flexGrow: 1 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.title,
-    textAlign: 'center',
-  },
-  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  emptyText: {
-    marginTop: 12,
-    fontSize: 16,
-    fontWeight: '600',
-    color: COLORS.muted,
-  },
+const createStyles = (colors, isDark, screenWidth, heroHeight) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      paddingBottom: 20,
+    },
+    heroWrapper: {
+      width: screenWidth,
+      height: heroHeight,
+      backgroundColor: '#000000',
+    },
+    heroImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
+    },
+    heroImagePlaceholder: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryDark,
+    },
+    heroGradient: {
+      ...StyleSheet.absoluteFillObject,
+    },
+    navBar: {
+      position: 'absolute',
+      top: 0,
+      left: 16,
+      right: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 10 : 0,
+    },
+    floatingNavBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: 21,
+      backgroundColor: 'rgba(0,0,0,0.5)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.2)',
+    },
+    navRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
 
-  // ─── Image ──────────────────────────────────────────────────
-  imageWrapper: {
-    height: HEADER_HEIGHT,
-    width: width,
-    position: 'relative',
-    backgroundColor: '#E5E7EB',
-  },
-  image: { width: '100%', height: '100%', resizeMode: 'cover' },
-  gradientOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '50%',
-  },
-  headerButtons: {
-    position: 'absolute',
-    top: 48,
-    left: 16,
-    right: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    zIndex: 1,
-  },
-  iconButton: {
-    backgroundColor: 'rgba(0,0,0,0.35)',
-    borderRadius: 30,
-    padding: 10,
-  },
-  badgeContainer: {
-    position: 'absolute',
-    bottom: 16,
-    left: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  ratingBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  ratingText: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: '700',
-    marginLeft: 4,
-  },
-  offerBadge: {
-    backgroundColor: '#EF4444',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  offerText: { color: COLORS.white, fontSize: 10, fontWeight: '800' },
+    // ─── DETAILS CARD ──────────────────────────────────────────
+    detailsCard: {
+      flex: 1,
+      backgroundColor: colors.background,
+      borderTopLeftRadius: 32,
+      borderTopRightRadius: 32,
+      marginTop: -30,
+      paddingHorizontal: 22,
+      paddingTop: 26,
+    },
+    dishHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    dishTitle: {
+      fontSize: screenWidth < 360 ? 24 : 27,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.4,
+      marginTop: 10,
+    },
+    dishPrice: {
+      fontSize: 22,
+      fontWeight: '900',
+      color: colors.primary,
+      marginTop: 4,
+    },
+    vendorAttribution: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 12,
+      marginTop: 16,
+    },
+    vendorAttributionIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    vendorAttributionInfo: {
+      flex: 1,
+      marginLeft: 10,
+      marginRight: 6,
+    },
+    vendorAttributionSub: {
+      fontSize: 9,
+      fontWeight: '900',
+      letterSpacing: 0.6,
+      color: colors.muted,
+    },
+    vendorAttributionName: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.title,
+      marginTop: 1,
+    },
+    sectionWrap: {
+      marginTop: 20,
+    },
+    sectionTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.title,
+      letterSpacing: -0.2,
+      marginBottom: 8,
+    },
+    descriptionText: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.text,
+      lineHeight: 20,
+    },
+    highlightsGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    highlightPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.elevatedSurface,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 14,
+      gap: 6,
+    },
+    highlightText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.title,
+    },
+    quantitySection: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.primaryLight,
+      borderRadius: 18,
+      padding: 16,
+      marginTop: 22,
+    },
+    quantitySectionLabel: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    quantitySectionSub: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 2,
+    },
+    stepperContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.elevatedSurface,
+      borderRadius: 12,
+      padding: 4,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    stepperBtn: {
+      width: 34,
+      height: 34,
+      borderRadius: 8,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.08,
+      shadowRadius: 2,
+      elevation: 1,
+    },
+    stepperBtnDisabled: {
+      opacity: 0.4,
+    },
+    quantityValue: {
+      fontSize: 15,
+      fontWeight: '900',
+      color: colors.title,
+      minWidth: 32,
+      textAlign: 'center',
+    },
 
-  // ─── Content ──────────────────────────────────────────────
-  contentCard: {
-    backgroundColor: COLORS.white,
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    marginTop: -20,
-    paddingHorizontal: 20,
-    paddingTop: 24,
-    paddingBottom: 40,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.06,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  nameContainer: { flex: 1, marginRight: 12 },
-  restaurantName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.muted,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  dishName: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.title,
-    marginTop: 4,
-    lineHeight: 30,
-  },
-  price: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.primary,
-    marginTop: 4,
-  },
-  divider: { height: 1, backgroundColor: COLORS.border, marginVertical: 20 },
-  sectionLabel: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginBottom: 8,
-  },
-  description: { fontSize: 15, lineHeight: 24, color: COLORS.text },
-
-  quantitySection: { marginTop: 4 },
-  quantitySelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 8,
-    gap: 12,
-  },
-  quantityBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.white,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  quantityBtnDisabled: { borderColor: '#E5E7EB', opacity: 0.5 },
-  quantityValue: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: COLORS.title,
-    minWidth: 40,
-    textAlign: 'center',
-  },
-
-  // ─── Action Buttons ──────────────────────────────────────
-  actionButtonsContainer: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 28,
-  },
-  actionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 30,
-    paddingVertical: 16,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  addToCartBtn: {
-    backgroundColor: COLORS.primary,
-    shadowColor: COLORS.primary,
-  },
-  bookNowBtn: {
-    backgroundColor: '#1A1A2E',
-    shadowColor: '#1A1A2E',
-  },
-  addButtonSuccess: { backgroundColor: COLORS.success },
-  buttonIcon: { marginRight: 8 },
-  actionButtonText: {
-    color: COLORS.white,
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.2,
-  },
-
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    marginTop: 24,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    backgroundColor: COLORS.background,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  infoItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  infoText: { fontSize: 12, fontWeight: '500', color: COLORS.muted },
-  infoDivider: { width: 1, height: 20, backgroundColor: COLORS.border },
-});
+    // ─── BOTTOM ACTION BAR ─────────────────────────────────────
+    bottomBar: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: Platform.OS === 'ios' ? 28 : 14,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: -4 },
+      shadowOpacity: isDark ? 0.3 : 0.08,
+      shadowRadius: 12,
+      elevation: 7,
+    },
+    bottomBarLeft: {
+      marginRight: 12,
+    },
+    bottomBarTotalLabel: {
+      fontSize: 10,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+      color: colors.muted,
+    },
+    bottomBarTotal: {
+      fontSize: 22,
+      fontWeight: '900',
+      color: colors.title,
+    },
+    bottomBarActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    addToCartBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      borderWidth: 1.5,
+      borderColor: colors.primaryBorder,
+      gap: 6,
+    },
+    addToCartText: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    orderNowBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 18,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: colors.primary,
+      gap: 6,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      elevation: 4,
+    },
+    orderNowText: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: '#FFFFFF',
+    },
+  });

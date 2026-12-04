@@ -1,51 +1,31 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  Image,
-  ImageBackground,
-  Pressable,
-  StyleSheet,
-  StatusBar,
-  Dimensions,
-  ActivityIndicator,
-  TouchableOpacity,
-  TextInput,
-  RefreshControl,
-  Alert,
-} from 'react-native';
+import AppText from '../../components/common/AppText';
+import AppTextInput from '../../components/common/AppTextInput';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import { View, FlatList, Pressable, ImageBackground, StyleSheet, StatusBar, ActivityIndicator, TouchableOpacity, RefreshControl, Alert } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import { getNearbyVendors } from '../../api/vendorApi';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
+import RatingBadge from '../../components/RatingBadge';
+import EmptyState from '../../components/EmptyState';
+import { getFormattedDistance } from '../../utils/distanceUtils';
+import { SOCKET_BASE } from '../../config/api';
 
-const { width } = Dimensions.get('window');
-
-const COLORS = {
-  primary: '#ff5a1f',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  text: '#374151',
-  muted: '#8b929f',
-  border: '#eee5df',
-  success: '#15803d',
-};
-
-// ─── Inlined image URL builder ──────────────────────────────
 const buildImageUrl = imagePath => {
   if (!imagePath) return null;
   if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
     return imagePath;
   }
-  const baseUrl = 'https://food-delivery-platform-ypx6.onrender.com'; // ⚠️ CHANGE THIS
+  const baseUrl = SOCKET_BASE || 'http://192.168.2.137:9000';
   return `${baseUrl}${imagePath.startsWith('/') ? '' : '/'}${imagePath}`;
 };
 
-const FALLBACK_IMAGE =
-  'https://via.placeholder.com/400x200/ff5a1f/ffffff?text=Food';
-
 export default function NearbyVendorsScreen({ navigation, route }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const { lat, lng } = route.params || {};
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -55,78 +35,93 @@ export default function NearbyVendorsScreen({ navigation, route }) {
   const [sortBy, setSortBy] = useState('distance');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [failedImageKeys, setFailedImageKeys] = useState({});
   const searchTimeout = useRef(null);
 
-  // ─── Debounce search ──────────────────────────────────────
+  // Debounce search
   useEffect(() => {
     if (searchTimeout.current) clearTimeout(searchTimeout.current);
     searchTimeout.current = setTimeout(() => {
       setDebouncedQuery(searchQuery);
-    }, 300);
+    }, 280);
     return () => clearTimeout(searchTimeout.current);
   }, [searchQuery]);
 
-  // ─── Fetch vendors ────────────────────────────────────────
-  const fetchVendors = async (pageNum = 1, refresh = false) => {
-    if (!lat || !lng) {
-      setLoading(false);
-      setRefreshing(false);
-      return;
-    }
-
-    try {
-      if (refresh) setRefreshing(true);
-      else if (pageNum === 1) setLoading(true);
-
-      const response = await getNearbyVendors({
-        lat,
-        lng,
-        radius: 5,
-        sortBy,
-        limit: 10,
-        page: pageNum,
-      });
-
-      const data = response?.data || {};
-      const vendorList = data.vendors || [];
-      const pagination = data.pagination || {};
-
-      const formatted = vendorList.map(v => ({
-        id: v._id || v.id || Math.random().toString(),
-        name: v.businessName || 'Unknown Vendor',
-        cuisine: v.businessType || 'Restaurant',
-        image: buildImageUrl(v.profileImage) || FALLBACK_IMAGE,
-        rating: v.rating || 0,
-        ratingCount: v.totalRatings || 0,
-        distance:
-          v.distance !== undefined ? `${v.distance.toFixed(1)} km` : 'Nearby',
-        priceForTwo: `₹${v.minimumOrderAmount || 100} for two`,
-        time: `${v.averagePreparationTime || 20} min`,
-        offer: v.isOnline ? 'Online' : 'Closed',
-        deliveryFee: v.minimumOrderAmount > 0 ? 'Free' : '₹29',
-        promoted: (v.rating || 0) > 4.5,
-      }));
-
-      if (pageNum === 1) {
-        setVendors(formatted);
-      } else {
-        setVendors(prev => [...prev, ...formatted]);
+  // Fetch vendors
+  const fetchVendors = useCallback(
+    async (pageNum = 1, refresh = false) => {
+      if (!lat || !lng) {
+        setLoading(false);
+        setRefreshing(false);
+        return;
       }
 
-      setTotalPages(pagination.pages || 1);
-      setPage(pageNum);
-    } catch (error) {
-      console.error('Failed to fetch vendors:', error);
-      Alert.alert('Error', 'Unable to load vendors. Please try again.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+      try {
+        if (refresh) setRefreshing(true);
+        else if (pageNum === 1) setLoading(true);
+
+        const response = await getNearbyVendors({
+          lat,
+          lng,
+          radius: 10,
+          sortBy,
+          limit: 12,
+          page: pageNum,
+        });
+
+        const data = response?.data || {};
+        const vendorList = data.vendors || [];
+        const pagination = data.pagination || {};
+        const userCoords = { lat: Number(lat), lng: Number(lng) };
+
+        const formatted = vendorList.map(v => ({
+          id: v._id || v.id,
+          name: v.businessName || 'Kitchen',
+          cuisine: v.businessType || 'Multi-Cuisine',
+          image: buildImageUrl(v.profileImage || v.coverImage),
+          rating: Number.isFinite(v.rating) && v.rating > 0 ? v.rating : null,
+          ratingCount: Number.isFinite(v.totalRatings) ? v.totalRatings : 0,
+          distance: getFormattedDistance(v, userCoords),
+          address: v.address,
+          location: v.location,
+          minimumOrder:
+            Number.isFinite(v.minimumOrderAmount) && v.minimumOrderAmount > 0
+              ? `Min ₹${v.minimumOrderAmount}`
+              : null,
+          time: Number.isFinite(v.averagePreparationTime) && v.averagePreparationTime > 0
+            ? `${v.averagePreparationTime} min`
+            : null,
+          availability:
+            typeof v.isOnline === 'boolean'
+              ? v.isOnline
+                ? 'Open'
+                : 'Closed'
+              : 'Status unavailable',
+          promoted: v.isPromoted === true,
+        }));
+
+        if (pageNum === 1) {
+          setVendors(formatted);
+        } else {
+          setVendors(prev => [...prev, ...formatted]);
+        }
+
+        setTotalPages(pagination.pages || 1);
+        setPage(pageNum);
+      } catch (error) {
+        console.error('Failed to fetch vendors:', error);
+        Alert.alert('Notice', 'Unable to fetch nearby restaurants right now.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [lat, lng, sortBy],
+  );
 
   useEffect(() => {
     fetchVendors(1);
-  }, [sortBy, lat, lng]);
+  }, [fetchVendors]);
 
   const handleRefresh = () => {
     fetchVendors(1, true);
@@ -138,134 +133,149 @@ export default function NearbyVendorsScreen({ navigation, route }) {
     }
   };
 
-  // ─── Filter vendors locally ──────────────────────────────
-  const filteredVendors = vendors.filter(v =>
-    v.name.toLowerCase().includes(debouncedQuery.toLowerCase()),
-  );
+  const filteredVendors = useMemo(() => {
+    if (!debouncedQuery.trim()) return vendors;
+    const q = debouncedQuery.toLowerCase();
+    return vendors.filter(
+      v =>
+        v.name?.toLowerCase().includes(q) ||
+        v.cuisine?.toLowerCase().includes(q),
+    );
+  }, [vendors, debouncedQuery]);
 
-  // ─── Render vendor card (compact & polished) ─────────────
-  const renderVendor = ({ item }) => (
-    <Pressable
-      style={({ pressed }) => [
-        styles.vendorCard,
-        pressed && styles.vendorPressed,
-      ]}
-      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
-    >
-      <ImageBackground
-        source={{ uri: item.image }}
-        style={styles.vendorImage}
-        imageStyle={styles.vendorImageStyle}
+  const renderVendor = ({ item }) => {
+    const imageKey = `${item.id}:${item.image}`;
+    const showImage = item.image && !failedImageKeys[imageKey];
+
+    return (
+      <Pressable
+        style={({ pressed }) => [
+          styles.vendorCard,
+          pressed && styles.vendorPressed,
+        ]}
+        onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
       >
-        <View style={styles.vendorImageOverlay} />
+      <View
+        style={[
+          styles.vendorImage,
+          !showImage && styles.vendorImagePlaceholder,
+        ]}
+      >
+        {showImage ? (
+          <ImageBackground
+            source={{ uri: item.image }}
+            style={StyleSheet.absoluteFillObject}
+            imageStyle={styles.vendorImageStyle}
+            onError={() =>
+              setFailedImageKeys(previous => ({
+                ...previous,
+                [imageKey]: true,
+              }))
+            }
+          >
+            <LinearGradient
+              colors={['rgba(0,0,0,0.3)', 'transparent', 'rgba(0,0,0,0.7)']}
+              style={styles.imageGradient}
+            />
+          </ImageBackground>
+        ) : (
+          <Ionicons
+            name="restaurant-outline"
+            size={42}
+            color={COLORS.primary}
+            style={styles.vendorImageFallbackIcon}
+          />
+        )}
+
         {item.promoted && (
           <View style={styles.promotedBadge}>
-            <Ionicons name="megaphone" size={8} color={COLORS.white} />
-            <Text style={styles.promotedText}>PROMOTED</Text>
+            <Ionicons name="sparkles" size={10} color="#FFFFFF" />
+            <AppText style={styles.promotedText}>FEATURED</AppText>
           </View>
         )}
-        <View style={styles.offerTag}>
-          <Ionicons name="pricetag" size={10} color={COLORS.white} />
-          <Text numberOfLines={1} style={styles.offerTagText}>
-            {item.offer}
-          </Text>
+
+        <View style={styles.topRightPills}>
+          <View style={styles.availabilityPill}>
+            <View
+              style={[
+                styles.availDot,
+                item.availability === 'Closed' && styles.closedDot,
+                item.availability === 'Status unavailable' &&
+                  styles.unknownAvailabilityDot,
+              ]}
+            />
+            <AppText style={styles.availabilityText}>{item.availability}</AppText>
+          </View>
         </View>
-        <View style={styles.timeBadge}>
-          <Ionicons name="time-outline" size={11} color={COLORS.title} />
-          <Text style={styles.timeBadgeText}>{item.time}</Text>
+
+        <View style={styles.imageBottomRow}>
+          {item.time ? (
+            <View style={styles.deliveryPill}>
+              <Ionicons name="bicycle" size={12} color="#FFFFFF" />
+              <AppText style={styles.deliveryPillText}>{item.time}</AppText>
+            </View>
+          ) : null}
+          {item.distance ? (
+            <View style={styles.distancePill}>
+              <Ionicons name="navigate-outline" size={12} color="#FFFFFF" />
+              <AppText style={styles.deliveryPillText}>{item.distance}</AppText>
+            </View>
+          ) : null}
         </View>
-      </ImageBackground>
+      </View>
+
       <View style={styles.vendorBody}>
         <View style={styles.vendorHeadingRow}>
           <View style={styles.vendorTitleWrapper}>
-            <Text numberOfLines={1} style={styles.vendorName}>
+            <AppText numberOfLines={1} style={styles.vendorName}>
               {item.name}
-            </Text>
-            <Text numberOfLines={1} style={styles.vendorCuisine}>
+            </AppText>
+            <AppText numberOfLines={1} style={styles.vendorCuisine}>
               {item.cuisine}
-            </Text>
+            </AppText>
           </View>
-          <View style={styles.ratingBadge}>
-            <Text style={styles.ratingText}>{item.rating}</Text>
-            <Ionicons name="star" size={8} color={COLORS.white} />
-          </View>
+          <RatingBadge rating={item.rating} reviewsCount={item.ratingCount} />
         </View>
-        <View style={styles.vendorMetaRow}>
-          <View style={styles.metaItem}>
-            <Ionicons name="location-outline" size={12} color={COLORS.muted} />
-            <Text style={styles.metaText}>{item.distance}</Text>
+
+        <View style={styles.vendorFooterRow}>
+          <AppText style={styles.minOrderText}>{item.minimumOrder}</AppText>
+          <View style={styles.exploreAction}>
+            <AppText style={styles.exploreActionText}>View Menu</AppText>
+            <Ionicons name="arrow-forward" size={13} color={COLORS.primary} />
           </View>
-          <View style={styles.metaDot} />
-          <Text style={styles.metaText}>{item.priceForTwo}</Text>
-          <View style={styles.metaDot} />
-          <Text style={styles.metaText}>{item.ratingCount} ratings</Text>
         </View>
       </View>
-    </Pressable>
-  );
-
-  // ─── Loading state ──────────────────────────────────────────
-  if (loading && vendors.length === 0) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Nearby Vendors</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <View
-          style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-        >
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
-      </SafeAreaView>
+      </Pressable>
     );
-  }
+  };
 
-  // ─── No location ────────────────────────────────────────────
-  if (!lat || !lng) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Nearby Vendors</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <View
-          style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-        >
-          <Ionicons name="location-outline" size={48} color={COLORS.muted} />
-          <Text style={styles.emptyText}>Location not available</Text>
-          <Text style={{ color: COLORS.muted, marginTop: 6, fontSize: 14 }}>
-            Please enable location services.
-          </Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  // ─── Main render ────────────────────────────────────────────
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.surface}
+      />
+
+      {/* Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-        </Pressable>
-        <Text style={styles.headerTitle}>Nearby Vendors</Text>
-        <View style={{ width: 24 }} />
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={styles.backBtn}
+        >
+          <Ionicons name="arrow-back" size={20} color={COLORS.title} />
+        </TouchableOpacity>
+        <AppText style={styles.headerTitle}>Nearby Restaurants</AppText>
+        <View style={{ width: 38 }} />
       </View>
 
+      {/* Search & Sort Controls */}
       <View style={styles.controls}>
         <View style={styles.searchWrapper}>
           <Ionicons name="search" size={16} color={COLORS.muted} />
-          <TextInput
+          <AppTextInput
             style={styles.searchInput}
-            placeholder="Search by name..."
+            placeholder="Search restaurants, cuisines..."
+            placeholderTextColor={COLORS.muted}
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
@@ -275,23 +285,26 @@ export default function NearbyVendorsScreen({ navigation, route }) {
             </Pressable>
           )}
         </View>
+
         <TouchableOpacity
           style={styles.sortButton}
           onPress={() =>
-            setSortBy(sortBy === 'distance' ? 'rating' : 'distance')
+            setSortBy(prev => (prev === 'distance' ? 'rating' : 'distance'))
           }
+          activeOpacity={0.7}
         >
           <Ionicons
-            name={sortBy === 'distance' ? 'swap-vertical' : 'star-outline'}
-            size={16}
+            name={sortBy === 'distance' ? 'swap-vertical' : 'star'}
+            size={14}
             color={COLORS.primary}
           />
-          <Text style={styles.sortButtonText}>
+          <AppText style={styles.sortButtonText}>
             {sortBy === 'distance' ? 'Distance' : 'Rating'}
-          </Text>
+          </AppText>
         </TouchableOpacity>
       </View>
 
+      {/* List */}
       <FlatList
         data={filteredVendors}
         keyExtractor={item => item.id}
@@ -299,8 +312,14 @@ export default function NearbyVendorsScreen({ navigation, route }) {
         contentContainerStyle={styles.listContent}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.3}
+        showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            colors={[COLORS.primary]}
+            tintColor={COLORS.primary}
+          />
         }
         ListFooterComponent={
           loading && vendors.length > 0 ? (
@@ -311,202 +330,264 @@ export default function NearbyVendorsScreen({ navigation, route }) {
           ) : null
         }
         ListEmptyComponent={
-          <View style={styles.emptyState}>
-            <Ionicons
-              name="restaurant-outline"
-              size={48}
-              color={COLORS.muted}
+          loading ? (
+            <View style={styles.loaderWrap}>
+              <ActivityIndicator size="large" color={COLORS.primary} />
+              <AppText style={styles.loaderText}>Discovering restaurants...</AppText>
+            </View>
+          ) : (
+            <EmptyState
+              icon="restaurant-outline"
+              title={searchQuery ? 'No matching restaurants' : 'No restaurants nearby'}
+              subtitle={
+                searchQuery
+                  ? 'Try searching with a different cuisine or name'
+                  : 'We could not find restaurants within delivery range'
+              }
+              actionLabel="Reset Search"
+              onAction={() => setSearchQuery('')}
             />
-            <Text style={styles.emptyText}>
-              {searchQuery ? 'No matching vendors' : 'No vendors found nearby'}
-            </Text>
-          </View>
+          )
         }
       />
     </SafeAreaView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerTitle: { fontSize: 17, fontWeight: '900', color: COLORS.title },
-  controls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  searchWrapper: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    height: 40,
-  },
-  searchInput: {
-    flex: 1,
-    marginLeft: 6,
-    fontSize: 13,
-    color: COLORS.title,
-    padding: 0,
-  },
-  sortButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    height: 40,
-    gap: 4,
-  },
-  sortButtonText: { fontSize: 12, fontWeight: '700', color: COLORS.primary },
-  listContent: { paddingHorizontal: 16, paddingBottom: 30, gap: 12 },
-  vendorCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
-    shadowColor: '#7c2d12',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 4,
-  },
-  vendorPressed: { opacity: 0.95, transform: [{ scale: 0.99 }] },
-  vendorImage: { height: 150 },
-  vendorImageStyle: { borderTopLeftRadius: 20, borderTopRightRadius: 20 },
-  vendorImageOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.10)',
-  },
-  promotedBadge: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: 'rgba(17,24,39,0.75)',
-  },
-  promotedText: {
-    marginLeft: 3,
-    color: COLORS.white,
-    fontSize: 6,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-  },
-  offerTag: {
-    position: 'absolute',
-    left: 10,
-    bottom: 10,
-    maxWidth: '55%',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: '#2563eb',
-  },
-  offerTagText: {
-    flexShrink: 1,
-    marginLeft: 4,
-    color: COLORS.white,
-    fontSize: 7.5,
-    fontWeight: '900',
-  },
-  timeBadge: {
-    position: 'absolute',
-    right: 10,
-    bottom: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.92)',
-  },
-  timeBadgeText: {
-    marginLeft: 3,
-    color: COLORS.title,
-    fontSize: 8,
-    fontWeight: '800',
-  },
-  vendorBody: { padding: 12 },
-  vendorHeadingRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  vendorTitleWrapper: { flex: 1, marginRight: 8 },
-  vendorName: { fontSize: 15, fontWeight: '900', color: COLORS.title },
-  vendorCuisine: {
-    marginTop: 3,
-    fontSize: 10,
-    fontWeight: '500',
-    color: COLORS.muted,
-  },
-  ratingBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: COLORS.success,
-  },
-  ratingText: {
-    marginRight: 2,
-    color: COLORS.white,
-    fontSize: 9,
-    fontWeight: '900',
-  },
-  vendorMetaRow: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  metaItem: { flexDirection: 'row', alignItems: 'center' },
-  metaText: {
-    marginLeft: 2,
-    color: COLORS.muted,
-    fontSize: 9,
-    fontWeight: '600',
-  },
-  metaDot: {
-    width: 3,
-    height: 3,
-    marginHorizontal: 6,
-    borderRadius: 2,
-    backgroundColor: '#d1d5db',
-  },
-  emptyState: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 60,
-  },
-  emptyText: {
-    marginTop: 12,
-    fontSize: 15,
-    fontWeight: '600',
-    color: COLORS.muted,
-  },
-});
+const createStyles = (COLORS, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: COLORS.background,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 20,
+      paddingTop: 16,
+      paddingBottom: 8,
+      backgroundColor: COLORS.background,
+    },
+    backBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: COLORS.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: COLORS.title,
+    },
+    controls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      gap: 10,
+      backgroundColor: COLORS.background,
+    },
+    searchWrapper: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: COLORS.surface,
+      borderRadius: 16,
+      paddingHorizontal: 12,
+      height: 46,
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 13,
+      color: COLORS.title,
+      padding: 0,
+    },
+    sortButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      height: 46,
+      borderRadius: 16,
+      backgroundColor: COLORS.primaryLight,
+    },
+    sortButtonText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: COLORS.primary,
+    },
+    listContent: {
+      padding: 16,
+      gap: 16,
+    },
+    vendorCard: {
+      backgroundColor: COLORS.surface,
+      borderRadius: 22,
+      overflow: 'hidden',
+      shadowColor: COLORS.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.2 : 0.05,
+      shadowRadius: 10,
+      elevation: 2,
+    },
+    vendorPressed: {
+      transform: [{ scale: 0.985 }],
+      opacity: 0.95,
+    },
+    vendorImage: {
+      width: '100%',
+      height: 184,
+      justifyContent: 'space-between',
+      padding: 12,
+    },
+    vendorImagePlaceholder: {
+      alignItems: 'center',
+      backgroundColor: COLORS.primaryLight,
+    },
+    vendorImageFallbackIcon: {
+      position: 'absolute',
+      alignSelf: 'center',
+      top: '35%',
+    },
+    vendorImageStyle: {
+      resizeMode: 'cover',
+    },
+    imageGradient: {
+      ...StyleSheet.absoluteFillObject,
+    },
+    promotedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      alignSelf: 'flex-start',
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6,
+    },
+    promotedText: {
+      color: '#FFFFFF',
+      fontSize: 9,
+      fontWeight: '800',
+      letterSpacing: 0.6,
+    },
+    topRightPills: {
+      position: 'absolute',
+      top: 12,
+      right: 12,
+    },
+    availabilityPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: 'rgba(0,0,0,0.6)',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 12,
+    },
+    availDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#4ADE80',
+    },
+    closedDot: {
+      backgroundColor: '#F87171',
+    },
+    unknownAvailabilityDot: {
+      backgroundColor: COLORS.muted,
+    },
+    availabilityText: {
+      color: '#FFFFFF',
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    imageBottomRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    deliveryPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    distancePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: 'rgba(0,0,0,0.65)',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+    },
+    deliveryPillText: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    vendorBody: {
+      padding: 14,
+      gap: 10,
+    },
+    vendorHeadingRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    vendorTitleWrapper: {
+      flex: 1,
+    },
+    vendorName: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: COLORS.title,
+    },
+    vendorCuisine: {
+      fontSize: 12,
+      color: COLORS.muted,
+      marginTop: 2,
+    },
+    vendorFooterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: COLORS.borderLight,
+      paddingTop: 10,
+    },
+    minOrderText: {
+      fontSize: 12,
+      color: COLORS.muted,
+      fontWeight: '500',
+    },
+    exploreAction: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    exploreActionText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: COLORS.primary,
+    },
+    loaderWrap: {
+      paddingVertical: 60,
+      alignItems: 'center',
+      gap: 12,
+    },
+    loaderText: {
+      fontSize: 14,
+      color: COLORS.muted,
+      fontWeight: '500',
+    },
+  });

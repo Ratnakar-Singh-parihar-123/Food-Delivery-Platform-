@@ -1,14 +1,8 @@
-import React from 'react';
-
-import {
-  Pressable,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
-
+import AppText from './common/AppText';
+import React, { useMemo } from 'react';
+import { Pressable, StyleSheet, Switch, View } from "react-native";
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { useAppTheme } from '../theme/ThemeContext';
 
 export default function SettingRow({
   icon,
@@ -19,10 +13,14 @@ export default function SettingRow({
   onSwitchChange,
   danger = false,
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const hasSwitch = typeof switchValue === 'boolean';
 
   return (
     <Pressable
+      accessibilityRole={hasSwitch ? 'switch' : 'button'}
+      accessibilityState={hasSwitch ? { checked: switchValue } : undefined}
       disabled={hasSwitch}
       onPress={onPress}
       style={({ pressed }) => [
@@ -34,68 +32,83 @@ export default function SettingRow({
         <Ionicons
           name={icon}
           size={20}
-          color={danger ? '#dc2626' : '#ff5a1f'}
+          color={danger ? colors.danger : colors.primary}
         />
       </View>
 
       <View style={styles.content}>
-        <Text style={[styles.label, danger && styles.dangerLabel]}>{label}</Text>
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        <AppText style={[styles.label, danger && styles.dangerLabel]}>{label}</AppText>
+        {subtitle ? <AppText style={styles.subtitle}>{subtitle}</AppText> : null}
       </View>
 
       {hasSwitch ? (
         <Switch
           value={switchValue}
           onValueChange={onSwitchChange}
-          trackColor={{ false: '#ddd6d1', true: '#ffc5ac' }}
-          thumbColor={switchValue ? '#ff5a1f' : '#ffffff'}
+          trackColor={{ false: colors.border, true: colors.primaryBorder }}
+          thumbColor={switchValue ? colors.primary : colors.surface}
         />
       ) : (
-        <Ionicons name="chevron-forward" size={18} color="#c7c1bd" />
+        <View style={styles.chevronWrapper}>
+          <Ionicons name="chevron-forward" size={18} color={colors.subtle} />
+        </View>
       )}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    minHeight: 74,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-  },
-  pressed: {
-    backgroundColor: '#fff8f4',
-  },
-  icon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff0e9',
-  },
-  dangerIcon: {
-    backgroundColor: '#fee2e2',
-  },
-  content: {
-    flex: 1,
-    marginLeft: 12,
-    marginRight: 10,
-  },
-  label: {
-    color: '#171717',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  dangerLabel: {
-    color: '#dc2626',
-  },
-  subtitle: {
-    marginTop: 4,
-    color: '#8f8f98',
-    fontSize: 9,
-    lineHeight: 13,
-  },
-});
+const createStyles = colors =>
+  StyleSheet.create({
+    row: {
+      minHeight: 72,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.borderLight,
+    },
+    pressed: {
+      backgroundColor: colors.elevatedSurface,
+    },
+    icon: {
+      width: 42,
+      height: 42,
+      borderRadius: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+    },
+    dangerIcon: {
+      backgroundColor: colors.dangerLight,
+    },
+    content: {
+      flex: 1,
+      marginLeft: 14,
+      marginRight: 10,
+    },
+    label: {
+      color: colors.title,
+      fontSize: 15,
+      fontWeight: '700',
+      letterSpacing: -0.2,
+    },
+    dangerLabel: {
+      color: colors.danger,
+    },
+    subtitle: {
+      marginTop: 3,
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 16,
+      fontWeight: '400',
+    },
+    chevronWrapper: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });

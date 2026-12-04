@@ -1,25 +1,33 @@
 import twilio from "twilio";
 
-const accountSid = process.env.TWILIO_ACCOUNT_SID;
-const apiKeySid = process.env.TWILIO_API_KEY_SID;
-const apiKeySecret = process.env.TWILIO_API_KEY_SECRET;
-const verifyServiceSid = process.env.TWILIO_VERIFY_SERVICE_SID; // ✅ New env variable
+let twilioClient = null;
 
-if (!accountSid || !apiKeySid || !apiKeySecret || !verifyServiceSid) {
-  throw new Error(
-    "Missing Twilio env vars. Please set TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_VERIFY_SERVICE_SID",
-  );
-}
+const getTwilioClient = () => {
+  if (twilioClient) return twilioClient;
 
-if (!accountSid.startsWith("AC") || !apiKeySid.startsWith("SK")) {
-  throw new Error("Invalid Twilio credentials");
-}
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
+  const apiKeySid = process.env.TWILIO_API_KEY_SID;
+  const apiKeySecret = process.env.TWILIO_API_KEY_SECRET;
+  const verifyServiceSid = process.env.TWILIO_VERIFY_SERVICE_SID;
 
-const client = twilio(apiKeySid, apiKeySecret, { accountSid });
+  if (!accountSid || !apiKeySid || !apiKeySecret || !verifyServiceSid) {
+    throw new Error(
+      "Missing Twilio env vars. Please set TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET, and TWILIO_VERIFY_SERVICE_SID",
+    );
+  }
+
+  if (!accountSid.startsWith("AC") || !apiKeySid.startsWith("SK")) {
+    throw new Error("Invalid Twilio credentials");
+  }
+
+  const client = twilio(apiKeySid, apiKeySecret, { accountSid });
+  twilioClient = { client, verifyServiceSid };
+  return twilioClient;
+};
 
 export const sendSmsOtp = async (phone, otp) => {
   try {
-    // ✅ Using Verify Service – Twilio auto‑generates OTP, no custom body needed
+    const { client, verifyServiceSid } = getTwilioClient();
     const verification = await client.verify
       .services(verifyServiceSid)
       .verifications.create({
@@ -35,9 +43,9 @@ export const sendSmsOtp = async (phone, otp) => {
   }
 };
 
-// ─── NEW: Verify the OTP entered by user ─────────────────
 export const verifyOtp = async (phone, code) => {
   try {
+    const { client, verifyServiceSid } = getTwilioClient();
     const verificationCheck = await client.verify
       .services(verifyServiceSid)
       .verificationChecks.create({

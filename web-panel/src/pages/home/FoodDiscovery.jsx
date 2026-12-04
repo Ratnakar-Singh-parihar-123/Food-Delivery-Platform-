@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -7,8 +8,8 @@ import {
   Sparkles,
 } from "lucide-react";
 
-import { categories } from "../../data/categories";
 import SectionHeading from "../../components/common/SectionHeading";
+import api from "../../api/axios";
 
 const containerVariants = {
   hidden: {},
@@ -37,6 +38,29 @@ const cardVariants = {
 };
 
 export default function FoodDiscovery() {
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    api
+      .get("/customers/categories")
+      .then((response) => {
+        if (mounted) {
+          setCategories(response.data?.data || []);
+        }
+      })
+      .catch(() => {
+        if (mounted) setCategories([]);
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const handleCategoryClick = (category) => {
     console.log("Selected category:", category.name);
 
@@ -121,7 +145,15 @@ export default function FoodDiscovery() {
           viewport={{ once: true, amount: 0.15 }}
           className="flex gap-4 pb-6 mt-12 overflow-x-auto scrollbar-hide snap-x snap-mandatory sm:gap-5 lg:grid lg:grid-cols-6 lg:overflow-visible"
         >
-          {categories.map((category, index) => (
+          {loading ? (
+            Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} className="h-52 min-w-[145px] animate-pulse rounded-[26px] bg-slate-100" />
+            ))
+          ) : categories.length === 0 ? (
+            <div className="col-span-6 rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-6 py-10 text-center text-sm text-slate-500">
+              Food categories are not available yet.
+            </div>
+          ) : categories.map((category, index) => (
             <motion.button
               type="button"
               key={category.id || category.name || index}
@@ -135,7 +167,12 @@ export default function FoodDiscovery() {
                 {/* Category image */}
                 <div className="relative aspect-[4/4.3] overflow-hidden rounded-[20px] bg-orange-50">
                   <img
-                    src={category.image}
+                    src={
+                      category.image ||
+                      (typeof category.icon === "string" && /^https?:/.test(category.icon)
+                        ? category.icon
+                        : "")
+                    }
                     alt={category.name}
                     loading="lazy"
                     className="object-cover w-full h-full transition-transform duration-700 group-hover:scale-110"
@@ -161,14 +198,8 @@ export default function FoodDiscovery() {
                     </h3>
 
                     <div className="mt-1.5 flex items-center justify-between">
-                      <p className="text-[11px] text-white/75">
-                        {category.itemCount ||
-                          category.restaurantCount ||
-                          `${12 + index * 3}+ options`}
-                      </p>
-
                       <span className="rounded-full bg-white/15 px-2 py-1 text-[9px] font-semibold backdrop-blur">
-                        Explore
+                        Discover
                       </span>
                     </div>
                   </div>

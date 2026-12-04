@@ -9,14 +9,11 @@ import {
   ChevronRight,
   Clock3,
   Download,
-  Headphones,
   IndianRupee,
   MapPin,
   Navigation,
-  ShieldCheck,
   Smartphone,
   Sparkles,
-  TrendingUp,
   WalletCards,
   Zap,
 } from "lucide-react";
@@ -159,7 +156,7 @@ export default function Riders() {
               </div>
             </div>
 
-            {/* Earnings card */}
+            {/* Rider app capability card */}
             <motion.div
               animate={{ y: [0, -10, 0] }}
               transition={{
@@ -171,33 +168,32 @@ export default function Riders() {
             >
               <div className="flex items-center gap-3">
                 <span className="flex items-center justify-center h-11 w-11 rounded-xl bg-green-50">
-                  <TrendingUp className="w-5 h-5 text-green-600" />
+                  <Smartphone className="w-5 h-5 text-orange-600" />
                 </span>
                 <div>
                   <p className="text-[10px] font-medium text-gray-400">
-                    Today&apos;s earnings
+                    FoodMitra
                   </p>
-                  <p className="mt-0.5 text-lg font-extrabold text-gray-900">
-                    ₹520
+                  <p className="mt-0.5 text-sm font-extrabold text-gray-900">
+                    Rider app
                   </p>
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-green-50 px-2 py-1.5 text-[10px] font-bold text-green-600">
-                <TrendingUp className="w-3 h-3" />
-                +12% from yesterday
+              <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-orange-50 px-2 py-1.5 text-[10px] font-bold text-orange-700">
+                Orders · navigation · earnings
               </div>
             </motion.div>
 
-            {/* Rating badge */}
+            {/* Flexible hours badge */}
             <motion.div
               animate={{ rotate: [-3, 3, -3] }}
               transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-              className="absolute -left-4 top-[9%] z-20 hidden h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-yellow-300 to-orange-400 text-center text-gray-950 shadow-xl shadow-orange-500/20 sm:flex"
+              className="absolute -left-4 top-[9%] z-20 hidden h-24 w-24 items-center justify-center rounded-full border border-orange-100 bg-white text-center text-gray-950 shadow-xl shadow-orange-500/20 sm:flex"
             >
               <div>
-                <p className="text-lg font-black">4.9★</p>
-                <p className="text-[8px] font-bold uppercase tracking-wider">
-                  Rider rating
+                <Clock3 className="w-5 h-5 mx-auto text-orange-500" />
+                <p className="mt-1 text-[9px] font-extrabold uppercase tracking-wider">
+                  Flexible hours
                 </p>
               </div>
             </motion.div>
@@ -336,16 +332,16 @@ export default function Riders() {
             {/* Trust information */}
             <div className="flex flex-wrap pt-6 border-t border-gray-100 mt-7 gap-x-6 gap-y-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
-                <ShieldCheck className="w-4 h-4 text-green-500" />
-                Accident protection
+                <Clock3 className="w-4 h-4 text-orange-500" />
+                Flexible hours
               </div>
               <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
                 <WalletCards className="w-4 h-4 text-orange-500" />
-                Regular payouts
+                Payment visibility
               </div>
               <div className="flex items-center gap-2 text-xs font-semibold text-gray-500">
-                <Headphones className="w-4 h-4 text-blue-500" />
-                Rider support
+                <Navigation className="w-4 h-4 text-orange-500" />
+                In-app navigation
               </div>
             </div>
           </div>

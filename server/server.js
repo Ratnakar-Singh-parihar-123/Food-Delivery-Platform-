@@ -1,8 +1,10 @@
 import "dotenv/config";
 import http from "http";
-import app from "./app.js";
+import mongoose from "mongoose";
+import app, { corsOptions } from "./app.js";
 import connectDB from "./config/db.js";
 import { initializeSocket } from "./socket/socket.js";
+import { processExpiredVendorOrders } from "./services/orderTimeoutService.js";
 
 /* =====================================================
    ENV VALIDATION
@@ -14,6 +16,7 @@ const requiredEnv = [
   "JWT_VENDOR_SECRET",
   "JWT_CUSTOMER_SECRET",
   "JWT_RIDER_SECRET",
+  "JWT_HOUSE_TIFFIN_SECRET",
 ];
 
 const missing = requiredEnv.filter((key) => !process.env[key]);
@@ -31,7 +34,7 @@ const PORT = Number(process.env.PORT) || 9000;
 const server = http.createServer(app);
 
 // Initialize Socket.IO and attach to app
-const io = initializeSocket(server, app);
+const io = initializeSocket(server, app, corsOptions);
 
 /* =====================================================
    START SERVER
@@ -41,6 +44,16 @@ const startServer = async () => {
   try {
     await connectDB();
     console.log("✅ Database connected successfully");
+
+    const orderTimeoutInterval = setInterval(() => {
+      processExpiredVendorOrders().catch((error) => {
+        console.error("Vendor acceptance timeout processing failed:", error);
+      });
+    }, 30_000);
+    orderTimeoutInterval.unref();
+    processExpiredVendorOrders().catch((error) => {
+      console.error("Initial vendor acceptance timeout processing failed:", error);
+    });
 
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`🚀 Server running on port ${PORT}`);
@@ -63,8 +76,16 @@ startServer();
 const shutdown = (signal) => {
   console.log(`\n🛑 ${signal} received. Shutting down gracefully...`);
 
-  server.close(() => {
+  server.close(async () => {
     console.log("✅ HTTP server closed.");
+    try {
+      if (mongoose.connection.readyState !== 0) {
+        await mongoose.connection.close(false);
+        console.log("✅ MongoDB connection closed.");
+      }
+    } catch (err) {
+      console.error("Error closing MongoDB connection:", err);
+    }
     if (io) {
       io.close(() => {
         console.log("✅ Socket.IO server closed.");

@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
-  Clock3,
   Download,
   MapPin,
   Navigation,
@@ -17,7 +16,6 @@ import {
   Search,
   ShieldCheck,
   ShoppingBag,
-  Star,
   X,
   ChevronDown,
   Smartphone,
@@ -92,16 +90,12 @@ const foodCategories = [
 
 const menuItems = [
   {
-    name: "Cheese Burger",
-    price: "₹149",
-    rating: "4.8",
+    name: "Featured dish",
     image:
       "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?auto=format&fit=crop&w=300&q=80",
   },
   {
-    name: "Farmhouse Pizza",
-    price: "₹249",
-    rating: "4.7",
+    name: "Popular dish",
     image:
       "https://images.unsplash.com/photo-1574071318508-1cdbab80d002?auto=format&fit=crop&w=300&q=80",
   },
@@ -116,14 +110,14 @@ function HomeScreen() {
       <div className="px-3 pt-4 pb-5 text-white bg-gradient-to-br from-orange-500 to-red-500">
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-[7px] text-white/75">Delivering to</p>
+            <p className="text-[7px] text-white/75">Delivery location</p>
             <div className="mt-0.5 flex items-center gap-1">
               <MapPin className="h-2.5 w-2.5" />
-              <span className="text-[9px] font-bold">Home, Nagod</span>
+              <span className="text-[9px] font-bold">Choose your address</span>
             </div>
           </div>
           <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white/20 text-[9px] font-bold backdrop-blur">
-            RS
+            FM
           </div>
         </div>
         <p className="mt-3 text-[13px] font-extrabold leading-tight">
@@ -165,28 +159,19 @@ function HomeScreen() {
           </div>
           <div className="overflow-hidden bg-white shadow-sm rounded-xl">
             <img
-              src="https://images.unsplash.com/photo-1555396273-367ea4eb4f77?auto=format&fit=crop&w=500&q=80"
-              alt="Restaurant"
+              src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=500&q=80"
+              alt="Food shared around a table"
               className="object-cover w-full h-20"
             />
             <div className="p-2">
               <div className="flex items-center justify-between">
-                <p className="text-[8px] font-extrabold">The Food Corner</p>
-                <span className="flex items-center gap-0.5 rounded bg-green-500 px-1 py-0.5 text-[6px] font-bold text-white">
-                  4.8
-                  <Star className="h-1.5 w-1.5 fill-white" />
-                </span>
+                <p className="text-[8px] font-extrabold">Local restaurant</p>
               </div>
               <p className="mt-1 text-[6px] text-gray-400">
                 Burger • Pizza • Fast Food
               </p>
               <div className="mt-1.5 flex items-center gap-2 text-[6px] text-gray-500">
-                <span className="flex items-center gap-0.5">
-                  <Clock3 className="w-2 h-2" />
-                  25 min
-                </span>
-                <span>•</span>
-                <span>1.2 km</span>
+                <span>Explore available menus</span>
               </div>
             </div>
           </div>
@@ -209,29 +194,22 @@ function RestaurantScreen() {
         <div className="absolute text-white bottom-3 left-3 right-3">
           <div className="flex items-end justify-between">
             <div>
-              <p className="text-[13px] font-extrabold">Spice Kitchen</p>
+              <p className="text-[13px] font-extrabold">Restaurant menu</p>
               <p className="mt-0.5 text-[6px] text-white/75">
-                Indian • Chinese • Fast Food
+                Browse dishes and details
               </p>
             </div>
-            <span className="flex items-center gap-0.5 rounded-md bg-green-500 px-1.5 py-1 text-[7px] font-bold">
-              4.8
-              <Star className="w-2 h-2 fill-white" />
-            </span>
           </div>
         </div>
       </div>
       <div className="px-3 py-2 bg-white border-b border-gray-100">
         <div className="flex items-center justify-between text-[6px] text-gray-500">
           <span className="flex items-center gap-1">
-            <Clock3 className="h-2.5 w-2.5 text-orange-500" />
-            20–30 min
+            <UtensilsCrossed className="h-2.5 w-2.5 text-orange-500" />
+            Menu
           </span>
-          <span className="flex items-center gap-1">
-            <MapPin className="h-2.5 w-2.5 text-orange-500" />
-            1.5 km
-          </span>
-          <span className="font-bold text-green-600">Free delivery</span>
+          <span>Available items</span>
+          <span className="font-bold text-orange-600">Order</span>
         </div>
       </div>
       <div className="p-3">
@@ -266,13 +244,11 @@ function RestaurantScreen() {
                   <p className="truncate text-[8px] font-extrabold">
                     {item.name}
                   </p>
-                  <p className="mt-0.5 flex items-center gap-0.5 text-[6px] text-gray-400">
-                    <Star className="w-2 h-2 text-yellow-400 fill-yellow-400" />
-                    {item.rating}
+                  <p className="mt-0.5 text-[6px] text-gray-400">
+                    View item details
                   </p>
                 </div>
                 <div className="flex items-center justify-between">
-                  <p className="text-[8px] font-extrabold">{item.price}</p>
                   <button className="rounded-md border border-orange-500 px-2 py-0.5 text-[6px] font-bold text-orange-500">
                     ADD
                   </button>
@@ -284,8 +260,7 @@ function RestaurantScreen() {
       </div>
       <div className="absolute flex items-center justify-between px-3 py-2 text-white bg-gray-900 shadow-xl inset-x-3 bottom-4 rounded-xl">
         <div>
-          <p className="text-[6px] text-white/60">2 items</p>
-          <p className="text-[8px] font-extrabold">₹398</p>
+          <p className="text-[8px] font-extrabold">Your order</p>
         </div>
         <span className="flex items-center gap-1 text-[7px] font-bold">
           View cart
@@ -312,15 +287,15 @@ function TrackingScreen() {
       </div>
       <div className="absolute inset-x-0 top-0 px-3 pt-4 pb-3 bg-white/90 backdrop-blur">
         <p className="text-[7px] font-semibold text-orange-500">
-          Order #FD1024
+          Order progress
         </p>
         <div className="flex items-center justify-between mt-1">
           <div>
             <p className="text-[12px] font-extrabold">
-              Your food is on the way
+              Updates for your order
             </p>
             <p className="mt-0.5 text-[6px] text-gray-400">
-              Arriving in approximately 12 minutes
+              Follow each step from the app
             </p>
           </div>
           <div className="flex items-center justify-center w-8 h-8 bg-orange-100 rounded-full">
@@ -330,13 +305,11 @@ function TrackingScreen() {
       </div>
       <div className="absolute p-3 bg-white shadow-2xl inset-x-2 bottom-2 rounded-2xl">
         <div className="flex items-center gap-2.5">
-          <img
-            src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80"
-            alt="Delivery rider"
-            className="object-cover rounded-full h-9 w-9"
-          />
+          <span className="grid h-9 w-9 place-items-center rounded-full bg-orange-100 text-orange-600">
+            <Bike className="h-4 w-4" />
+          </span>
           <div className="flex-1 min-w-0">
-            <p className="text-[8px] font-extrabold">Aman Patel</p>
+            <p className="text-[8px] font-extrabold">Delivery partner</p>
             <p className="mt-0.5 text-[6px] text-gray-400">
               Your delivery partner
             </p>
@@ -352,14 +325,12 @@ function TrackingScreen() {
         </div>
         <div className="flex justify-between">
           <div>
-            <p className="text-[6px] text-gray-400">Order picked up</p>
-            <p className="mt-0.5 text-[7px] font-bold">9:35 PM</p>
+            <p className="text-[6px] text-gray-400">Order updates</p>
+            <p className="mt-0.5 text-[7px] font-bold">In app</p>
           </div>
           <div className="text-right">
-            <p className="text-[6px] text-gray-400">Estimated delivery</p>
-            <p className="mt-0.5 text-[7px] font-bold text-orange-500">
-              9:47 PM
-            </p>
+            <p className="text-[6px] text-gray-400">Delivery status</p>
+            <p className="mt-0.5 text-[7px] font-bold text-orange-500">Track</p>
           </div>
         </div>
       </div>
@@ -709,22 +680,9 @@ export default function AppExperience() {
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center pt-6 mt-8 border-t border-orange-100 gap-x-6 gap-y-3">
-              <div>
-                <p className="text-xl font-extrabold text-gray-900">4.8/5</p>
-                <p className="text-xs text-gray-400">Customer rating</p>
-              </div>
-              <div className="w-px bg-gray-200 h-9" />
-              <div>
-                <p className="text-xl font-extrabold text-gray-900">10K+</p>
-                <p className="text-xs text-gray-400">App downloads</p>
-              </div>
-              <div className="w-px bg-gray-200 h-9" />
-              <div>
-                <p className="text-xl font-extrabold text-gray-900">30 min</p>
-                <p className="text-xs text-gray-400">Average delivery</p>
-              </div>
-            </div>
+            <p className="mt-8 border-t border-orange-100 pt-6 text-sm font-medium text-gray-500">
+              Preview the FoodMitra customer app and download the Android app below.
+            </p>
           </div>
         </div>
       </div>

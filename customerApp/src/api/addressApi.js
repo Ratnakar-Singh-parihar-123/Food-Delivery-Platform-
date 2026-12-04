@@ -1,15 +1,13 @@
 import axios from './axios';
 
 // ─── GET ALL ADDRESSES ────────────────────────────────────
-export const getAddresses = async () => {
-  console.log('Fetching addresses');
-  const { data } = await axios.get('/customers/addresses');
+export const getAddresses = async config => {
+  const { data } = await axios.get('/customers/addresses', config);
   return data;
 };
 
 // ─── ADD NEW ADDRESS ──────────────────────────────────────
 export const addAddress = async payload => {
-  console.log('Adding new address', payload);
   const { data } = await axios.post('/customers/addresses', payload);
   return data;
 };

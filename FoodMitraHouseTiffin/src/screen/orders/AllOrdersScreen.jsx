@@ -10,104 +10,81 @@ import {
   Image,
   TextInput,
   RefreshControl,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { COLORS } from '../../constants/colors';
-
-// Dummy orders (copy from HomeScreen)
-const ALL_ORDERS = [
-  {
-    id: '1',
-    customer: 'Rajesh Kumar',
-    items: '2 x Thali + 1 x Dal Rice',
-    time: '5 min ago',
-    image:
-      'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=200&q=80',
-    status: 'preparing',
-    total: '₹240',
-    address: '123, MG Road, Indore',
-    phone: '+91 98765 43210',
-  },
-  {
-    id: '2',
-    customer: 'Priya Sharma',
-    items: '1 x Paneer Sabzi + 3 Chapati',
-    time: '12 min ago',
-    image:
-      'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=200&q=80',
-    status: 'preparing',
-    total: '₹180',
-    address: '45, New Colony, Indore',
-    phone: '+91 98765 43211',
-  },
-  {
-    id: '3',
-    customer: 'Amit Singh',
-    items: '2 x Veg Biryani',
-    time: '25 min ago',
-    image:
-      'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=200&q=80',
-    status: 'ready',
-    total: '₹450',
-    address: '78, Saket Nagar, Indore',
-    phone: '+91 98765 43212',
-  },
-  // more...
-];
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import { normalizeTiffinOrder } from '../../utils/tiffinOrder';
 
 const AllOrdersScreen = ({ navigation }) => {
-  const [orders, setOrders] = useState(ALL_ORDERS);
-  const [filteredOrders, setFilteredOrders] = useState(ALL_ORDERS);
+  const [orders, setOrders] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const loadOrders = async () => {
+    try {
+      const response = await tiffinHouseApi.getOrders({ limit: 100 });
+      setOrders((response.data?.data || []).map(normalizeTiffinOrder));
+    } catch (error) {
+      Alert.alert('Orders unavailable', error.message || 'Unable to load orders');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
-    if (searchQuery.trim()) {
-      const filtered = ALL_ORDERS.filter(
-        order =>
-          order.customer.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          order.items.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          order.id.includes(searchQuery),
-      );
-      setFilteredOrders(filtered);
-    } else {
-      setFilteredOrders(ALL_ORDERS);
-    }
-  }, [searchQuery]);
+    loadOrders();
+  }, []);
 
   const onRefresh = () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setOrders(ALL_ORDERS);
-      setRefreshing(false);
-    }, 1200);
+    loadOrders();
   };
+
+  const query = searchQuery.trim().toLowerCase();
+  const filteredOrders = orders.filter(
+    order =>
+      !query ||
+      order.customerName.toLowerCase().includes(query) ||
+      order.itemsSummary.toLowerCase().includes(query) ||
+      order.displayId.toLowerCase().includes(query),
+  );
 
   const renderOrder = ({ item }) => (
     <Pressable
       style={styles.orderCard}
       onPress={() => navigation.navigate('OrderDetail', { order: item })}
     >
-      <Image source={{ uri: item.image }} style={styles.orderImage} />
+      <Image source={require('../../assets/logo.png')} style={styles.orderImage} />
       <View style={styles.orderContent}>
         <View style={styles.orderHeader}>
-          <Text style={styles.orderCustomer}>{item.customer}</Text>
+          <Text style={styles.orderCustomer}>{item.customerName}</Text>
           <Text style={styles.orderTime}>{item.time}</Text>
         </View>
-        <Text style={styles.orderItems}>{item.items}</Text>
+        <Text style={styles.orderItems}>{item.itemsSummary}</Text>
         <View style={styles.orderFooter}>
-          <Text style={styles.orderTotal}>{item.total}</Text>
+          <Text style={styles.orderTotal}>{item.totalText}</Text>
           <View
             style={[
               styles.statusBadge,
               {
                 backgroundColor:
-                  item.status === 'preparing' ? '#f59e0b' : '#3b82f6',
+                  item.status === 'delivered'
+                    ? COLORS.success
+                    : ['cancelled', 'rejected'].includes(item.status)
+                    ? '#ef4444'
+                    : item.status === 'preparing'
+                    ? '#f59e0b'
+                    : '#3b82f6',
               },
             ]}
           >
-            <Text style={styles.statusText}>{item.status}</Text>
+            <Text style={styles.statusText}>{item.status?.replace(/_/g, ' ')}</Text>
           </View>
         </View>
       </View>
@@ -142,20 +119,27 @@ const AllOrdersScreen = ({ navigation }) => {
           )}
         </View>
 
-        <FlatList
-          data={filteredOrders}
-          keyExtractor={item => item.id}
-          renderItem={renderOrder}
-          contentContainerStyle={{ paddingBottom: 80 }}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
-            />
-          }
-        />
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+        ) : (
+          <FlatList
+            data={filteredOrders}
+            keyExtractor={item => item.id}
+            renderItem={renderOrder}
+            contentContainerStyle={{ paddingBottom: 80 }}
+            ListEmptyComponent={
+              <Text style={styles.emptyText}>No orders found.</Text>
+            }
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -221,6 +205,8 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   orderTotal: { fontSize: 14, fontWeight: '700', color: COLORS.primary },
+  loader: { flex: 1, marginTop: 40 },
+  emptyText: { marginTop: 40, textAlign: 'center', color: COLORS.muted },
   statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
   statusText: {
     color: COLORS.white,

@@ -18,26 +18,9 @@ import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { COLORS } from '../../constants/colors';
 import { storeToken, storeUserData, setApproved } from '../../utils/storage';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const { width, height } = Dimensions.get('window');
-
-// ─── SIMULATED API ──────────────────────────────────────────
-const sendOtp = async phone => {
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  return { success: true, otp: '1234' };
-};
-
-const verifyOtp = async (phone, otp) => {
-  await new Promise(resolve => setTimeout(resolve, 1000));
-  const exists = phone.endsWith('9999');
-  const approved = phone.endsWith('9999');
-  return {
-    success: true,
-    exists,
-    approved,
-    user: { id: '1', name: 'Test Tiffin' },
-  };
-};
 
 // ─── MAIN COMPONENT ──────────────────────────────────────────
 const AuthScreen = ({ navigation }) => {
@@ -70,7 +53,7 @@ const AuthScreen = ({ navigation }) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, scaleAnim, slideUp]);
 
   const handleSendOtp = async () => {
     if (phone.length < 10) {
@@ -79,47 +62,44 @@ const AuthScreen = ({ navigation }) => {
     }
     setLoading(true);
     try {
-      const res = await sendOtp(phone);
-      if (res.success) {
-        setStep('otp');
-        Alert.alert('OTP Sent', 'Check your SMS (dummy: 1234)');
-      }
+      await tiffinHouseApi.sendOtp(phone);
+      setStep('otp');
+      Alert.alert('OTP Sent', 'Check your SMS for the verification code.');
     } catch (error) {
-      Alert.alert('Error', 'Failed to send OTP');
+      Alert.alert('Error', error.message || 'Failed to send OTP');
     } finally {
       setLoading(false);
     }
   };
 
   const handleVerifyOtp = async () => {
-    if (otp.length < 4) {
-      Alert.alert('Error', 'Enter 4-digit OTP');
+    if (otp.length < 6) {
+      Alert.alert('Error', 'Enter 6-digit OTP');
       return;
     }
     setLoading(true);
     try {
-      const res = await verifyOtp(phone, otp);
-      if (res.success) {
-        if (res.exists && res.approved) {
-          await storeToken('dummy_token');
-          await storeUserData(res.user);
-          await setApproved(true);
-          navigation.replace('PartnerTabs');
-        } else if (res.exists && !res.approved) {
-          await storeToken('dummy_token');
-          await storeUserData(res.user);
-          await setApproved(false);
-          navigation.replace('PendingApproval');
-        } else {
-          await storeToken('dummy_token');
-          await storeUserData({ phone });
-          navigation.replace('CreateProfile');
-        }
+      const res = await tiffinHouseApi.verifyOtp(phone, otp);
+      const user = res.data?.user || { phone };
+      const hasProfile = Boolean(user.hasProfile || user.businessName);
+      const isApproved = user.approvalStatus === 'approved';
+
+      await storeToken(res.data.token);
+      await storeUserData(user);
+      await setApproved(isApproved);
+
+      if (!hasProfile) {
+        navigation.replace('CreateProfile');
+      } else if (isApproved) {
+        navigation.replace('PartnerTabs');
       } else {
-        Alert.alert('Error', 'Invalid OTP');
+        navigation.replace('PendingApproval', {
+          approvalStatus: user.approvalStatus || 'pending',
+          rejectionReason: user.rejectionReason || '',
+        });
       }
     } catch (error) {
-      Alert.alert('Error', 'Verification failed');
+      Alert.alert('Error', error.message || 'Verification failed');
     } finally {
       setLoading(false);
     }
@@ -185,7 +165,7 @@ const AuthScreen = ({ navigation }) => {
           placeholder="Enter OTP"
           placeholderTextColor="#9ca3af"
           keyboardType="number-pad"
-          maxLength={4}
+          maxLength={6}
           value={otp}
           onChangeText={setOtp}
         />

@@ -5,12 +5,9 @@ import Rider from "../models/rider.js";
 
 let io;
 
-export const initializeSocket = (httpServer, app) => {
+export const initializeSocket = (httpServer, app, corsOptions) => {
   io = new Server(httpServer, {
-    cors: {
-      origin: process.env.CLIENT_URL || "*",
-      credentials: true,
-    },
+    cors: corsOptions,
     transports: ["websocket", "polling"],
   });
 
@@ -27,7 +24,7 @@ export const initializeSocket = (httpServer, app) => {
     socket.join(`user:${socket.userId}`);
     socket.join(`role:${socket.userType}`);
 
-    if (socket.userType === "vendor") {
+    if (socket.userType === "vendor" || socket.userType === "houseTiffin") {
       socket.join(`vendor:${socket.userId}`);
     }
 
@@ -84,7 +81,8 @@ export const initializeSocket = (httpServer, app) => {
   return io;
 };
 
-export const getIO = () => {
+export const getIO = ({ optional = false } = {}) => {
+  if (!io && optional) return null;
   if (!io) throw new Error("Socket not initialized");
   return io;
 };

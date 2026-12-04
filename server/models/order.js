@@ -41,6 +41,32 @@ const deliveryAddressSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const financialAllocationSchema = new mongoose.Schema(
+  {
+    itemTotalPaise: { type: Number, min: 0, required: true },
+    discountPaise: { type: Number, min: 0, required: true },
+    taxPaise: { type: Number, min: 0, required: true },
+    deliveryChargePaise: { type: Number, min: 0, required: true },
+    platformFeePaise: { type: Number, min: 0, required: true },
+    commissionEnabled: { type: Boolean, required: true, default: true },
+    commissionType: {
+      type: String,
+      enum: ["percentage", "fixed"],
+      required: true,
+      default: "percentage",
+    },
+    commissionBps: { type: Number, min: 0, max: 10000, required: true },
+    commissionFixedPaise: { type: Number, min: 0, required: true, default: 0 },
+    commissionPaise: { type: Number, min: 0, required: true },
+    vendorPayablePaise: { type: Number, min: 0, required: true },
+    riderDeliveryFeePaise: { type: Number, min: 0, required: true },
+    refundablePaise: { type: Number, min: 0, required: true },
+    configurationVersion: { type: String, default: null },
+    capturedAt: { type: Date, required: true },
+  },
+  { _id: false, immutable: true },
+);
+
 /* =====================================================
    ORDER SCHEMA
 ===================================================== */
@@ -57,6 +83,18 @@ const orderSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Vendor",
       required: true,
+      index: true,
+    },
+    vendorType: {
+      type: String,
+      enum: ["vendor", "tiffinHouse"],
+      default: "vendor",
+      index: true,
+    },
+    parentOrderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ParentOrder",
+      default: null,
       index: true,
     },
     rider: {
@@ -92,6 +130,35 @@ const orderSchema = new mongoose.Schema(
       amount: { type: Number, min: 0, default: 0 },
       vendorEarning: { type: Number, min: 0, default: 0 },
     },
+    financialSnapshot: {
+      configurationVersion: { type: String, default: null },
+      commissionEnabled: { type: Boolean, default: true },
+      commissionType: {
+        type: String,
+        enum: ["percentage", "fixed"],
+        default: "percentage",
+      },
+      commissionBps: { type: Number, min: 0, max: 10000, default: 0 },
+      commissionFixedPaise: { type: Number, min: 0, default: 0 },
+      commissionBasePaise: { type: Number, min: 0, default: 0 },
+      commissionPaise: { type: Number, min: 0, default: 0 },
+      vendorPayablePaise: { type: Number, min: 0, default: 0 },
+      packagingFeePaise: { type: Number, min: 0, default: 0 },
+      platformFeePaise: { type: Number, min: 0, default: 0 },
+      deliveryChargePaise: { type: Number, min: 0, default: 0 },
+      distanceMilliKm: { type: Number, min: 0, default: 0 },
+      riderBaseDeliveryPaise: { type: Number, min: 0, default: 0 },
+      riderPerKmPaise: { type: Number, min: 0, default: 0 },
+      riderMinimumDeliveryPaise: { type: Number, min: 0, default: 0 },
+      riderIncentivePerDeliveryPaise: { type: Number, min: 0, default: 0 },
+      capturedAt: { type: Date, default: null },
+    },
+    financialAllocation: {
+      type: financialAllocationSchema,
+      default: null,
+      immutable: true,
+    },
+    vendorAcceptanceDeadlineAt: { type: Date, default: null, index: true },
     payment: {
       method: {
         type: String,
@@ -100,7 +167,14 @@ const orderSchema = new mongoose.Schema(
       },
       status: {
         type: String,
-        enum: ["pending", "paid", "failed", "refunded", "partially_refunded"],
+        enum: [
+          "pending",
+          "processing",
+          "paid",
+          "failed",
+          "refunded",
+          "partially_refunded",
+        ],
         default: "pending",
       },
       transactionId: { type: String, default: "", trim: true },
@@ -163,6 +237,9 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
+    razorpayOrderId: { type: String, default: "", index: true },
+    paymentOrderCreationAt: { type: Date, default: null },
+    razorpayPaymentId: { type: String, default: "" },
     otpVerified: {
       type: Boolean,
       default: false,
@@ -283,7 +360,13 @@ orderSchema.index({ customer: 1, vendor: 1, status: 1 });
 orderSchema.index({ rider: 1, status: 1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ "payment.status": 1, createdAt: -1 });
-orderSchema.index({ vendor: 1, customer: 1, status: 1 });
+orderSchema.index(
+  { parentOrderId: 1, vendor: 1, vendorType: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { parentOrderId: { $type: "objectId" } },
+  },
+);
 
 const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 export default Order;

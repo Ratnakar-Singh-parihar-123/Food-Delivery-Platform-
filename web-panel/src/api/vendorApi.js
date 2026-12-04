@@ -1,11 +1,10 @@
 import axios from "axios";
+import { API_BASE_URL, SOCKET_URL } from "../config/serverUrls";
 
 // ─── Base URL ──────────────────────────────────────────────────
-const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:9000/api/2026";
+const API_BASE = API_BASE_URL;
 
-export const SOCKET_URL =
-  import.meta.env.VITE_SOCKET_URL || "http://localhost:9000";
+export { SOCKET_URL };
 
 // ─── Axios instance ──────────────────────────────────────────
 const api = axios.create({
@@ -29,13 +28,18 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = error.config?.url || "";
+    const isLoginRequest = requestUrl.includes("/vendors/login");
+
+    if (error.response?.status === 401 && !isLoginRequest) {
       localStorage.removeItem("vendorToken");
       localStorage.removeItem("vendor");
+
       if (window.location.pathname.includes("/vendor/")) {
         window.location.href = "/vendor/login";
       }
     }
+
     return Promise.reject(error);
   },
 );
@@ -81,6 +85,11 @@ export const updateVendorProfileApi = async (data) => {
   return response.data;
 };
 
+export const updateVendorBankApi = async (data) => {
+  const response = await api.patch("/vendors/bank", data);
+  return response.data;
+};
+
 export const updateVendorBusinessApi = async (data) => {
   const response = await api.patch("/vendors/business", data);
   return response.data;
@@ -98,11 +107,103 @@ export const updateVendorProfileImage = async (formData) => {
   return response.data;
 };
 
+export const updateVendorGalleryApi = async (formData, onUploadProgress) => {
+  const response = await api.patch("/vendors/profile/gallery", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+    onUploadProgress,
+  });
+  return response.data;
+};
+
+export const changeVendorPasswordApi = async (data) => {
+  const response = await api.patch("/vendors/change/password", data);
+  return response.data;
+};
+
 /* ============================================================
    DASHBOARD
 ============================================================ */
 export const getVendorDashboardApi = async () => {
   const response = await api.get("/vendors/dashboard");
+  return response.data;
+};
+
+export const getVendorSettlementSummaryApi = async () => {
+  const response = await api.get("/vendors/panel/settlements");
+  return response.data;
+};
+
+export const getVendorEventSettlementsApi = async () => {
+  const response = await api.get("/vendors/panel/settlements/events");
+  return response.data;
+};
+
+export const getVendorTableBookingScheduleApi = async () => {
+  const response = await api.get("/table-bookings/vendor/schedule");
+  return response.data;
+};
+
+export const saveVendorTableBookingScheduleApi = async (data) => {
+  const response = await api.patch("/table-bookings/vendor/schedule", data);
+  return response.data;
+};
+
+export const getVendorTableBookingsApi = async (params = {}) => {
+  const response = await api.get("/table-bookings/vendor/bookings", { params });
+  return response.data;
+};
+
+export const updateVendorTableBookingStatusApi = async (bookingId, status, note = "") => {
+  const response = await api.patch(
+    `/table-bookings/vendor/bookings/${bookingId}/status`,
+    { status, note },
+  );
+  return response.data;
+};
+
+export const getVendorEventBookingConfigurationApi = async () => {
+  const response = await api.get("/event-bookings/vendor/config");
+  return response.data;
+};
+
+export const updateVendorEventBookingConfigurationApi = async (data) => {
+  const response = await api.patch("/event-bookings/vendor/config", data);
+  return response.data;
+};
+
+export const getVendorEventBookingsApi = async () => {
+  const response = await api.get("/event-bookings/vendor/bookings");
+  return response.data;
+};
+
+export const updateVendorEventBookingApi = async (bookingId, data) => {
+  const response = await api.patch(
+    `/event-bookings/vendor/bookings/${bookingId}`,
+    data,
+  );
+  return response.data;
+};
+
+export const getVendorFeatureSubscriptionsApi = async () => {
+  const response = await api.get("/feature-subscriptions/vendor");
+  return response.data;
+};
+
+export const createVendorFeaturePaymentOrderApi = async (subscriptionId) => {
+  const response = await api.post(
+    `/feature-subscriptions/vendor/${subscriptionId}/payment/order`,
+  );
+  return response.data;
+};
+
+export const verifyVendorFeaturePaymentApi = async (
+  subscriptionId,
+  paymentData,
+) => {
+  const response = await api.post(
+    `/feature-subscriptions/vendor/${subscriptionId}/payment/verify`,
+    paymentData,
+  );
   return response.data;
 };
 
@@ -113,6 +214,7 @@ export const getVendorOrdersApi = async (params = {}) => {
   const response = await api.get("/vendors/panel/orders", { params });
   return response.data;
 };
+export const getVendorOrders = getVendorOrdersApi;
 
 export const getVendorLiveOrdersApi = async () => {
   const response = await api.get("/vendors/orders/live");
@@ -123,11 +225,13 @@ export const getVendorOrderApi = async (orderId) => {
   const response = await api.get(`/vendors/orders/${orderId}`);
   return response.data;
 };
+export const getVendorOrderById = getVendorOrderApi;
 
 export const acceptVendorOrderApi = async (orderId) => {
   const response = await api.patch(`/vendors/orders/${orderId}/accept`);
   return response.data;
 };
+export const acceptVendorOrder = acceptVendorOrderApi;
 
 export const rejectVendorOrderApi = async (orderId, reason) => {
   const response = await api.patch(`/vendors/orders/${orderId}/reject`, {
@@ -135,6 +239,7 @@ export const rejectVendorOrderApi = async (orderId, reason) => {
   });
   return response.data;
 };
+export const rejectVendorOrder = rejectVendorOrderApi;
 
 // ✅ This is the missing export – now properly defined
 export const updateVendorOrderStatusApi = async (orderId, status) => {
@@ -182,18 +287,35 @@ export const updateVendorAddressApi = async (data) => {
 /* ============================================================
    MENU & CATEGORIES
 ============================================================ */
-export const getVendorMenuItems = async (vendorId) => {
-  const response = await api.get(`/vendors/${vendorId}/items`);
-  return response.data;
+export const getVendorItems = async (vendorId, params = {}) => {
+  const response = await api.get(`/vendors/${vendorId}/menu/items`, { params });
+  const payload = response?.data ?? response;
+  let items = [];
+  if (Array.isArray(payload)) {
+    items = payload;
+  } else if (Array.isArray(payload?.data?.items)) {
+    items = payload.data.items;
+  } else if (Array.isArray(payload?.items)) {
+    items = payload.items;
+  } else if (Array.isArray(payload?.data)) {
+    items = payload.data;
+  }
+  return {
+    ...payload,
+    data: {
+      ...(typeof payload?.data === "object" && payload?.data !== null
+        ? payload.data
+        : {}),
+      items,
+    },
+    items,
+  };
 };
 
-export const getVendorItems = async (vendorId, params = {}) => {
-  const response = await api.get(`/vendors/${vendorId}/items`, { params });
-  return response.data;
-};
+export const getVendorMenuItems = getVendorItems;
 
 export const addVendorItem = async (vendorId, formData) => {
-  const response = await api.post(`/vendors/${vendorId}/items`, formData, {
+  const response = await api.post(`/vendors/${vendorId}/menu/items`, formData, {
     headers: { "Content-Type": "multipart/form-data" },
   });
   return response.data;
@@ -201,7 +323,7 @@ export const addVendorItem = async (vendorId, formData) => {
 
 export const updateVendorItem = async (vendorId, itemId, formData) => {
   const response = await api.put(
-    `/vendors/${vendorId}/items/${itemId}`,
+    `/vendors/${vendorId}/menu/items/${itemId}`,
     formData,
     {
       headers: { "Content-Type": "multipart/form-data" },
@@ -211,14 +333,72 @@ export const updateVendorItem = async (vendorId, itemId, formData) => {
 };
 
 export const deleteVendorItem = async (vendorId, itemId) => {
-  const response = await api.delete(`/vendors/${vendorId}/items/${itemId}`);
+  const response = await api.delete(
+    `/vendors/${vendorId}/menu/items/${itemId}`,
+  );
   return response.data;
 };
 
-// ─── Categories ──────────────────────────────────────────────
+// ─── Global Categories for Vendor ─────────────────────────────
+export const getVendorGlobalCategories = async (params = {}) => {
+  const response = await api.get("/vendors/global-categories", { params });
+  return response.data;
+};
+
+// ─── My Store Categories ──────────────────────────────────────
+export const getVendorMyCategories = async (params = {}) => {
+  const response = await api.get("/vendors/my-categories", { params });
+  return response.data;
+};
+
+export const addVendorMyCategories = async (data) => {
+  const response = await api.post("/vendors/my-categories", data);
+  return response.data;
+};
+
+export const patchVendorMyCategoryStatus = async (id, isActive) => {
+  const response = await api.patch(`/vendors/my-categories/${id}/status`, {
+    isActive,
+  });
+  return response.data;
+};
+
+export const deleteVendorMyCategory = async (id) => {
+  const response = await api.delete(`/vendors/my-categories/${id}`);
+  return response.data;
+};
+
+export const reorderVendorMyCategories = async (categoryIds) => {
+  const response = await api.put("/vendors/my-categories/reorder", {
+    categoryIds,
+  });
+  return response.data;
+};
+
+// ─── Legacy / Existing Category Methods ──────────────────────
 export const getVendorCategories = async (vendorId) => {
   const response = await api.get(`/vendors/${vendorId}/categories`);
-  return response.data;
+  const payload = response?.data ?? response;
+  let categories = [];
+  if (Array.isArray(payload)) {
+    categories = payload;
+  } else if (Array.isArray(payload?.data?.categories)) {
+    categories = payload.data.categories;
+  } else if (Array.isArray(payload?.categories)) {
+    categories = payload.categories;
+  } else if (Array.isArray(payload?.data)) {
+    categories = payload.data;
+  }
+  return {
+    ...payload,
+    data: {
+      ...(typeof payload?.data === "object" && payload?.data !== null
+        ? payload.data
+        : {}),
+      categories,
+    },
+    categories,
+  };
 };
 
 export const addVendorCategory = async (vendorId, data) => {
@@ -247,13 +427,45 @@ export const deleteVendorCategory = async (vendorId, categoryId) => {
 };
 
 export const getGlobalCategories = async () => {
-  const response = await api.get("/vendors/global/categories");
-  return response.data;
+  try {
+    const response = await api.get("/vendors/global-categories");
+    const payload = response?.data ?? response;
+    let list = [];
+    if (Array.isArray(payload)) {
+      list = payload;
+    } else if (Array.isArray(payload?.data)) {
+      list = payload.data;
+    } else if (Array.isArray(payload?.categories)) {
+      list = payload.categories;
+    }
+    return {
+      ...payload,
+      data: list,
+      categories: list,
+    };
+  } catch {
+    const fallbackRes = await api.get("/vendors/global/categories");
+    const payload = fallbackRes?.data ?? fallbackRes;
+    const list = Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(payload)
+        ? payload
+        : [];
+    return {
+      ...payload,
+      data: list,
+      categories: list,
+    };
+  }
 };
 
 export const getCategoryIcons = async () => {
   const response = await api.get("/icons");
   return response.data;
+};
+export const forgotVendorPasswordApi = async ({ identifier }) => {
+  const res = await api.post("/vendor/forgot-password", { identifier });
+  return res.data;
 };
 
 /* ============================================================
@@ -309,9 +521,15 @@ export const vendorRespondOrder = async (orderId, action, reason = "") => {
   }
   throw new Error("Invalid action. Use 'accept' or 'reject'.");
 };
-export const getVendorBankDetailsApi = () => axios.get("/vendor/bank-details");
-export const updateVendorBankDetailsApi = (data) =>
-  axios.put("/vendor/bank-details", data);
+export const getVendorBankDetailsApi = async () => {
+  const response = await api.get("/vendors/profile");
+  return response.data?.data?.vendor?.bankDetails || null;
+};
+
+export const updateVendorBankDetailsApi = async (data) => {
+  const response = await api.patch("/vendors/bank", data);
+  return response.data;
+};
 
 /* =====================================================
    GET VENDOR NOTIFICATION HISTORY

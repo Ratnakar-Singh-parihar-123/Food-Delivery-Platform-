@@ -1,5 +1,5 @@
 // screens/partner/MenuItemDetailScreen.js
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,43 +10,29 @@ import {
   StatusBar,
   Animated,
   Dimensions,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
-const { width, height } = Dimensions.get('window');
+const { height } = Dimensions.get('window');
 
 const MenuItemDetailScreen = ({ navigation, route }) => {
   const { item } = route.params || {};
-
-  // Fallback if no item passed
-  const fallbackItem = {
-    id: '1',
-    name: 'Special Thali',
-    price: 180,
-    category: 'Lunch',
-    available: true,
-    image:
-      'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
-    description:
-      'A complete meal with paneer, dal, rice, naan, raita, salad, and papad.',
-    subItems: [
-      { name: 'Paneer Butter Masala', qty: '1 bowl' },
-      { name: 'Dal Tadka', qty: '1 bowl' },
-      { name: 'Jeera Rice', qty: '1 plate' },
-      { name: 'Butter Naan', qty: '2 pcs' },
-      { name: 'Raita', qty: '1 bowl' },
-      { name: 'Salad', qty: '1 plate' },
-      { name: 'Papad', qty: '2 pcs' },
-    ],
-  };
-
-  const menuItem = item || fallbackItem;
+  const [available, setAvailable] = useState(Boolean(item?.available));
+  const [busy, setBusy] = useState(false);
+  const menuItem = item;
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(20)).current;
+
+  useEffect(() => {
+    setAvailable(Boolean(item?.available));
+  }, [item]);
 
   useEffect(() => {
     Animated.parallel([
@@ -61,7 +47,53 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideAnim]);
+
+  const toggleAvailability = async () => {
+    if (!menuItem || busy) return;
+    setBusy(true);
+    try {
+      const response = await tiffinHouseApi.toggleTiffinAvailability(menuItem.id);
+      setAvailable(Boolean(response.data?.data?.isAvailable));
+    } catch (error) {
+      Alert.alert('Availability update failed', error.message || 'Please try again');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deactivateMeal = () => {
+    if (!menuItem || busy) return;
+    Alert.alert('Deactivate meal', 'Make this meal unavailable for ordering?', [
+      { text: 'Keep active', style: 'cancel' },
+      {
+        text: 'Deactivate',
+        style: 'destructive',
+        onPress: async () => {
+          setBusy(true);
+          try {
+            await tiffinHouseApi.deleteTiffin(menuItem.id);
+            navigation.goBack();
+          } catch (error) {
+            Alert.alert('Unable to deactivate', error.message || 'Please try again');
+          } finally {
+            setBusy(false);
+          }
+        },
+      },
+    ]);
+  };
+
+  if (!menuItem) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.backBtnEmpty}>
+          <Ionicons name="arrow-back" size={24} color={COLORS.title} />
+        </Pressable>
+        <Text style={styles.emptyText}>Meal details are unavailable.</Text>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -73,7 +105,13 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
       <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
         {/* Cover Image */}
         <View style={styles.coverContainer}>
-          <Image source={{ uri: menuItem.image }} style={styles.coverImage} />
+          {menuItem.image ? (
+            <Image source={{ uri: menuItem.image }} style={styles.coverImage} />
+          ) : (
+            <View style={[styles.coverImage, styles.imagePlaceholder]}>
+              <Ionicons name="restaurant-outline" size={42} color={COLORS.primary} />
+            </View>
+          )}
           <LinearGradient
             colors={['rgba(0,0,0,0.1)', 'rgba(0,0,0,0.7)']}
             style={styles.coverGradient}
@@ -85,12 +123,12 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
             <Text style={styles.coverTitle}>{menuItem.name}</Text>
             <View style={styles.coverStatus}>
               <Ionicons
-                name={menuItem.available ? 'checkmark-circle' : 'close-circle'}
+                name={available ? 'checkmark-circle' : 'close-circle'}
                 size={20}
-                color={menuItem.available ? COLORS.success : '#ef4444'}
+                color={available ? COLORS.success : '#ef4444'}
               />
               <Text style={styles.coverStatusText}>
-                {menuItem.available ? 'Available' : 'Unavailable'}
+                {available ? 'Available' : 'Unavailable'}
               </Text>
             </View>
           </View>
@@ -107,9 +145,11 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
         >
           {/* Price & Category */}
           <View style={styles.priceRow}>
-            <Text style={styles.price}>₹{menuItem.price}</Text>
+            <Text style={styles.price}>₹{Number(menuItem.price || 0).toFixed(2)}</Text>
             <View style={styles.categoryBadge}>
-              <Text style={styles.categoryBadgeText}>{menuItem.category}</Text>
+              <Text style={styles.categoryBadgeText}>
+                {menuItem.mealType} · {menuItem.category}
+              </Text>
             </View>
           </View>
 
@@ -121,32 +161,28 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
             </View>
           )}
 
-          {/* Sub-items */}
-          {menuItem.subItems && menuItem.subItems.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>What's Included</Text>
-              {menuItem.subItems.map((sub, idx) => (
-                <View key={idx} style={styles.subItemRow}>
-                  <Ionicons name="ellipse" size={6} color={COLORS.primary} />
-                  <Text style={styles.subItemName}>{sub.name}</Text>
-                  <Text style={styles.subItemQty}>{sub.qty}</Text>
-                </View>
-              ))}
-            </View>
-          )}
-
           {/* Actions */}
           <View style={styles.actionContainer}>
             <Pressable
               style={[styles.actionBtn, { backgroundColor: COLORS.primary }]}
-              onPress={() => alert('Edit this item')}
+              disabled={busy}
+              onPress={toggleAvailability}
             >
-              <Ionicons name="pencil" size={20} color={COLORS.white} />
-              <Text style={styles.actionText}>Edit</Text>
+              {busy ? (
+                <ActivityIndicator color={COLORS.white} />
+              ) : (
+                <>
+                  <Ionicons name="swap-horizontal" size={20} color={COLORS.white} />
+                  <Text style={styles.actionText}>
+                    {available ? 'Make unavailable' : 'Make available'}
+                  </Text>
+                </>
+              )}
             </Pressable>
             <Pressable
               style={[styles.actionBtn, { backgroundColor: '#ef4444' }]}
-              onPress={() => alert('Delete this item')}
+              disabled={busy}
+              onPress={deactivateMeal}
             >
               <Ionicons name="trash" size={20} color={COLORS.white} />
               <Text style={styles.actionText}>Delete</Text>
@@ -160,6 +196,8 @@ const MenuItemDetailScreen = ({ navigation, route }) => {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
+  backBtnEmpty: { padding: 16 },
+  emptyText: { marginTop: 24, textAlign: 'center', color: COLORS.muted },
   container: { flex: 1 },
 
   // ─── COVER ──────────────────────────────────────────────
@@ -171,6 +209,11 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     resizeMode: 'cover',
+  },
+  imagePlaceholder: {
+    backgroundColor: COLORS.soft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   coverGradient: {
     ...StyleSheet.absoluteFillObject,

@@ -1,6 +1,10 @@
 import crypto from "crypto";
+import mongoose from "mongoose";
 import Order from "../models/order.js";
+import ParentOrder from "../models/ParentOrder.js";
 import Vendor from "../models/vendor.js";
+import TiffinHouse from "../models/TiffinHouse.js";
+import Notification from "../models/notification.js";
 import Rider from "../models/rider.js";
 import Delivery from "../models/Delivery.js";
 import ServiceArea from "../models/serviceArea.js";
@@ -8,6 +12,30 @@ import DeliveryCharge from "../models/DeliveryCharge.js";
 import MenuItem from "../models/MenuItem.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import {
+  calculateOrderFinancialSnapshot,
+  getFinancialSettingsAt,
+} from "../services/financialConfigurationService.js";
+import { fromPaise, toPaise } from "../utils/money.js";
+import { createAuditLog } from "../services/auditLogService.js";
+import { mayCustomerCancelOrder } from "../services/orderLifecyclePolicy.js";
+import {
+  cancelUnacceptedParentOrder,
+  cancelUnacceptedParentSubOrder,
+  createMultiVendorParentOrder,
+  quoteMultiVendorOrder,
+  refreshParentOrderStatus,
+  transitionParentedSubOrder,
+} from "../services/multiVendorOrderService.js";
+import {
+  markCashCollectedForOrder,
+  recordRiderDeliveryEarning,
+  releaseReservedCashForOrder,
+  reserveCashForOrder,
+} from "../services/riderFinancialService.js";
+import { requestRefundForOrder } from "../services/orderFinancialService.js";
+import { releaseSettlementForDeliveredOrder } from "../services/paymentService.js";
+import { createAdminEventNotification } from "../services/notificationService.js";
 import {
   calculateDistance,
   findNearbyRiders,
@@ -30,7 +58,7 @@ import {
 const emitOrderUpdate = (req, order) => {
   const io = req.app?.get("io");
   if (io) {
-    io.to(order._id.toString()).emit("order:updated", order);
+    io.to(`order:${order._id.toString()}`).emit("order:updated", order);
     io.to(`vendor:${order.vendor}`).emit("order:updated", order);
     io.to(`customer:${order.customer}`).emit("order:updated", order);
     if (order.rider) {
@@ -38,9 +66,130 @@ const emitOrderUpdate = (req, order) => {
     }
   }
 };
+
+const buildOrderFinancials = async ({
+  vendor,
+  itemTotalPaise,
+  distanceKm,
+  serviceArea,
+}) => {
+  const financialConfig = await getFinancialSettingsAt();
+  const chargeRule = serviceArea?.deliveryCharge
+    ? null
+    : await DeliveryCharge.findOne({
+        distanceFrom: { $lte: distanceKm },
+        distanceTo: { $gte: distanceKm },
+        isActive: true,
+      }).select("charge");
+
+  try {
+    const financials = calculateOrderFinancialSnapshot({
+      financialConfig,
+      vendor,
+      itemTotalPaise,
+      distanceKm,
+      serviceAreaDeliveryCharge: serviceArea?.deliveryCharge || 0,
+      deliveryChargeRule: chargeRule?.charge,
+      minimumOrderPaise: toPaise(Number(serviceArea?.minOrderAmount || 0)),
+    });
+    return { financialConfig, financials };
+  } catch (error) {
+    if (error.message.startsWith("Minimum order amount")) {
+      throw new ApiError(400, error.message);
+    }
+    throw error;
+  }
+};
+
+// ─── 0. QUOTE ORDER ────────────────────────────────────────
+export const quoteOrder = asyncHandler(async (req, res) => {
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
+  const customerId = req.user?.id || req.user?._id;
+  const quote = await quoteMultiVendorOrder({
+    customerId,
+    groups: req.body?.vendors,
+    deliveryAddress: req.body?.deliveryAddress,
+    couponCode: req.body?.couponCode,
+  });
+
+  res.status(200).json({
+    success: true,
+    message: "Order quote calculated successfully",
+    data: quote,
+  });
+});
+
 // ─── 1. PLACE ORDER ────────────────────────────────────────
 export const placeOrder = asyncHandler(async (req, res) => {
-  const customerId = req.user.id;
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
+  const customerId = req.user.id || req.user._id;
+  if (Array.isArray(req.body?.vendors)) {
+    const result = await createMultiVendorParentOrder({
+      customerId,
+      groups: req.body.vendors,
+      deliveryAddress: req.body.deliveryAddress,
+      paymentMethod: req.body.paymentMethod || "cash",
+      customerNote: req.body.customerNote || "",
+      couponCode: req.body.couponCode,
+      idempotencyKey: req.get("Idempotency-Key") || req.body.idempotencyKey,
+    });
+    const io = req.app?.get("io");
+    if (io && !result.reused) {
+      io.to(`customer:${customerId}`).emit("order:updated", {
+        order: result.parentOrder,
+        subOrders: result.subOrders,
+      });
+    }
+    if (!result.reused) {
+      await createAdminEventNotification({
+        dedupeKey: `customer-order:${result.parentOrder._id}`,
+        senderId: customerId,
+        senderType: "customer",
+        title: `New customer order #${result.parentOrder.orderNumber}`,
+        message: "A new customer order has been placed.",
+        type: "order",
+        relatedEntityId: result.parentOrder._id,
+        relatedEntityType: "order",
+      });
+    }
+    for (const subOrder of result.subOrders) {
+      const dedupeKey = `${subOrder.vendorType || "vendor"}-new-order:${String(subOrder._id)}`;
+      const notification = await Notification.findOneAndUpdate(
+        { dedupeKey },
+        {
+          $setOnInsert: {
+            dedupeKey,
+            sender: { id: customerId, type: "customer", name: "" },
+            title: `New order #${subOrder.orderNumber}`,
+            message: "A new order is waiting for your response.",
+            type: "order",
+            audience: {
+              type: "users",
+              userIds: [subOrder.vendor],
+            },
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+      if (io) {
+        io.to(`user:${subOrder.vendor}`).emit("notification:new", notification);
+        if (!result.reused) {
+          io.to(`vendor:${subOrder.vendor}`).emit("order:new", subOrder);
+        }
+      }
+    }
+    return res.status(result.reused ? 200 : 201).json({
+      success: true,
+      message: result.reused
+        ? "Existing checkout returned"
+        : "Multi-vendor order placed successfully",
+      data: { order: result.parentOrder, subOrders: result.subOrders },
+    });
+  }
   const {
     vendorId,
     items,
@@ -49,6 +198,10 @@ export const placeOrder = asyncHandler(async (req, res) => {
     customerNote,
     couponCode,
   } = req.body;
+
+  if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
+    throw new ApiError(400, "Order must include between 1 and 100 items");
+  }
 
   // Validate vendor
   const vendor = await Vendor.findById(vendorId);
@@ -94,70 +247,56 @@ export const placeOrder = asyncHandler(async (req, res) => {
     deliveryAddress.location.coordinates[0],
   );
 
-  // Determine delivery charge
-  let deliveryCharge = 0;
-  if (serviceArea.deliveryCharge) {
-    deliveryCharge = serviceArea.deliveryCharge;
-  } else {
-    const chargeRule = await DeliveryCharge.findOne({
-      distanceFrom: { $lte: distance },
-      distanceTo: { $gte: distance },
-      isActive: true,
-    });
-    deliveryCharge = chargeRule
-      ? chargeRule.charge
-      : Math.max(20, Math.round(distance * 5));
-  }
-
   // Validate items & calculate totals
-  let itemTotal = 0;
+  let itemTotalPaise = 0;
   const orderItems = [];
   for (const item of items) {
     const menuItem = await MenuItem.findById(item.productId);
-    if (!menuItem || !menuItem.isAvailable) {
+    if (
+      !menuItem ||
+      !menuItem.isAvailable ||
+      String(menuItem.vendorId) !== String(vendor._id)
+    ) {
       throw new ApiError(
         400,
         `Item ${item.name || "unknown"} is not available`,
       );
     }
-    const qty = item.quantity || 1;
-    const price = menuItem.price;
-    const subtotal = price * qty;
-    itemTotal += subtotal;
+    const qty = item.quantity === undefined ? 1 : Number(item.quantity);
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > 100) {
+      throw new ApiError(
+        400,
+        "Item quantities must be integers between 1 and 100",
+      );
+    }
+    const unitPricePaise = toPaise(menuItem.price);
+    const subtotalPaise = unitPricePaise * qty;
+    if (!Number.isSafeInteger(subtotalPaise)) {
+      throw new ApiError(400, "Order item amount exceeds safe paise precision");
+    }
+    itemTotalPaise += subtotalPaise;
     orderItems.push({
       product: menuItem._id,
       name: menuItem.name,
       image: menuItem.image || "",
       quantity: qty,
-      unitPrice: price,
-      totalPrice: subtotal,
+      unitPrice: fromPaise(unitPricePaise),
+      totalPrice: fromPaise(subtotalPaise),
       variant: item.variant || {},
       addons: item.addons || [],
     });
   }
 
-  // Check minimum order amount
-  if (serviceArea.minOrderAmount && itemTotal < serviceArea.minOrderAmount) {
-    throw new ApiError(
-      400,
-      `Minimum order amount for this area is ₹${serviceArea.minOrderAmount}`,
-    );
-  }
-
-  // Calculate fees
-  const packagingCharge = 10;
-  const platformFee = 15;
-  const tax = 0;
-  const discount = 0;
-  const tip = 0;
-  const grandTotal =
-    itemTotal +
-    packagingCharge +
-    deliveryCharge +
-    platformFee +
-    tax +
-    tip -
-    discount;
+  const { financialConfig, financials } = await buildOrderFinancials({
+    vendor,
+    itemTotalPaise,
+    distanceKm: distance,
+    serviceArea,
+  });
+  const acceptanceDeadlineAt = new Date(
+    Date.now() +
+      financialConfig.settings.vendorAcceptanceTimeoutMinutes * 60 * 1000,
+  );
 
   // Generate order number & pickup code
   const orderNumber = await generateOrderNumber();
@@ -170,16 +309,10 @@ export const placeOrder = asyncHandler(async (req, res) => {
     orderNumber,
     pickupCode,
     items: orderItems,
-    pricing: {
-      itemTotal,
-      packagingCharge,
-      deliveryCharge,
-      platformFee,
-      tax,
-      discount,
-      tip,
-      grandTotal,
-    },
+    pricing: financials.pricing,
+    commission: financials.commission,
+    financialSnapshot: financials.snapshot,
+    vendorAcceptanceDeadlineAt: acceptanceDeadlineAt,
     payment: {
       method: paymentMethod || "cash",
       status: "pending",
@@ -192,6 +325,16 @@ export const placeOrder = asyncHandler(async (req, res) => {
   });
 
   await order.save();
+  await createAdminEventNotification({
+    dedupeKey: `customer-order:${order._id}`,
+    senderId: customerId,
+    senderType: "customer",
+    title: `New customer order #${order.orderNumber}`,
+    message: "A new customer order has been placed.",
+    type: "order",
+    relatedEntityId: order._id,
+    relatedEntityType: "order",
+  });
 
   emitOrderUpdate(req, order);
 
@@ -204,26 +347,106 @@ export const placeOrder = asyncHandler(async (req, res) => {
 
 // ─── 2. CUSTOMER CANCEL ORDER ─────────────────────────────
 export const cancelOrder = asyncHandler(async (req, res) => {
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
   const { orderId } = req.params;
   const { reason } = req.body;
-  const customerId = req.user.id;
+  const customerId = req.user.id || req.user._id;
 
-  const order = await Order.findOne({ _id: orderId, customer: customerId });
-  if (!order) {
+  const parent = await ParentOrder.findOne({
+    _id: orderId,
+    customer: customerId,
+  }).lean();
+  if (parent) {
+    const cancelled = await cancelUnacceptedParentOrder({
+      parentOrderId: parent._id,
+      customerId,
+      reason: reason || "Customer cancelled before vendor acceptance",
+    });
+    if (!cancelled) {
+      throw new ApiError(
+        409,
+        "Order cannot be cancelled after any vendor accepts it",
+      );
+    }
+    const refunds = [];
+    for (const subOrder of cancelled.subOrders) {
+      const delivery = await Delivery.findOne({ orderId: subOrder._id });
+      if (delivery) {
+        delivery.status = "cancelled";
+        await delivery.save();
+      }
+      const refund = await requestRefundForOrder(subOrder, {
+        reason: reason || "Customer cancelled before vendor acceptance",
+        initiatedBy: "customer",
+      });
+      if (refund) refunds.push(refund);
+    }
+    const io = req.app?.get("io");
+    io?.to(`customer:${customerId}`).emit("order:updated", {
+      order: cancelled.parentOrder,
+      subOrders: cancelled.subOrders,
+    });
+    return res.json({
+      success: true,
+      message:
+        "Parent order cancelled; refunds await provider confirmation where applicable",
+      data: {
+        order: cancelled.parentOrder,
+        subOrders: cancelled.subOrders,
+        refunds,
+      },
+    });
+  }
+
+  const existingOrder = await Order.findOne({
+    _id: orderId,
+    customer: customerId,
+  });
+  if (!existingOrder) {
     throw new ApiError(404, "Order not found");
   }
 
-  if (!["placed", "confirmed"].includes(order.status)) {
+  let order = existingOrder;
+  if (
+    order.status === "cancelled" &&
+    order.cancellation?.cancelledBy === "customer"
+  ) {
+    const refund = await requestRefundForOrder(order, {
+      reason: order.cancellation.reason,
+      initiatedBy: "customer",
+    });
+    return res.json({
+      success: true,
+      message: "Order is already cancelled",
+      data: { order, refund },
+    });
+  }
+  if (!mayCustomerCancelOrder(order.status)) {
     throw new ApiError(400, "Order cannot be cancelled at this stage");
   }
 
-  order.status = "cancelled";
-  order.cancellation = {
-    cancelledBy: "customer",
-    reason: reason || "Customer cancelled",
-    cancelledAt: new Date(),
-  };
-  await order.save();
+  order = await Order.findOneAndUpdate(
+    { _id: order._id, customer: customerId, status: "placed" },
+    {
+      $set: {
+        status: "cancelled",
+        cancellation: {
+          cancelledBy: "customer",
+          reason: reason || "Customer cancelled",
+          cancelledAt: new Date(),
+        },
+      },
+    },
+    { new: true, runValidators: true },
+  );
+  if (!order) {
+    throw new ApiError(
+      409,
+      "Order was accepted or cancelled by another action",
+    );
+  }
 
   const delivery = await Delivery.findOne({ orderId: order._id });
   if (delivery) {
@@ -231,17 +454,87 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     await delivery.save();
   }
 
+  const refund = await requestRefundForOrder(order, {
+    reason: reason || "Customer cancelled before vendor acceptance",
+    initiatedBy: "customer",
+  });
   emitOrderUpdate(req, order);
 
   res.json({
     success: true,
-    message: "Order cancelled successfully",
-    data: { order },
+    message: refund
+      ? "Order cancelled; any online refund is pending provider confirmation"
+      : "Order cancelled successfully",
+    data: { order, refund },
+  });
+});
+
+export const cancelParentSubOrder = asyncHandler(async (req, res) => {
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
+  const { parentOrderId, subOrderId } = req.params;
+  const customerId = req.user.id || req.user._id;
+  const reason =
+    req.body?.reason?.trim() || "Customer cancelled vendor sub-order";
+  const parent = await ParentOrder.findOne({
+    _id: parentOrderId,
+    customer: customerId,
+  });
+  if (!parent) throw new ApiError(404, "Parent order not found");
+
+  let subOrder = await cancelUnacceptedParentSubOrder({
+    parentOrderId: parent._id,
+    subOrderId,
+    customerId,
+    reason,
+  });
+  if (!subOrder) {
+    const current = await Order.findOne({
+      _id: subOrderId,
+      parentOrderId: parent._id,
+      customer: customerId,
+    });
+    if (!current) throw new ApiError(404, "Vendor sub-order not found");
+    if (
+      current.status !== "cancelled" ||
+      current.cancellation?.cancelledBy !== "customer"
+    ) {
+      throw new ApiError(
+        409,
+        "Vendor sub-order cannot be cancelled after acceptance",
+      );
+    }
+    subOrder = current;
+  }
+
+  const delivery = await Delivery.findOne({ orderId: subOrder._id });
+  if (delivery) {
+    delivery.status = "cancelled";
+    await delivery.save();
+  }
+  const refund = await requestRefundForOrder(subOrder, {
+    reason,
+    initiatedBy: "customer",
+  });
+  const updatedParent = await ParentOrder.findById(parent._id).lean();
+  req.app?.get("io")?.to(`customer:${customerId}`).emit("order:updated", {
+    order: updatedParent,
+    subOrder,
+  });
+  res.json({
+    success: true,
+    message:
+      "Vendor sub-order cancelled; any online refund awaits provider confirmation",
+    data: { order: updatedParent, subOrder, refund },
   });
 });
 
 // ─── 3. CUSTOMER REORDER ───────────────────────────────────
 export const reorderOrder = asyncHandler(async (req, res) => {
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
   const { orderId } = req.params;
   const customerId = req.user.id;
 
@@ -278,27 +571,40 @@ export const reorderOrder = asyncHandler(async (req, res) => {
   }
 
   // Recalculate pricing (same as placeOrder)
-  let itemTotal = 0;
+  let itemTotalPaise = 0;
   const orderItems = [];
   for (const item of items) {
     const menuItem = await MenuItem.findById(item.productId);
-    if (!menuItem || !menuItem.isAvailable) {
+    if (
+      !menuItem ||
+      !menuItem.isAvailable ||
+      String(menuItem.vendorId) !== String(vendor._id)
+    ) {
       throw new ApiError(
         400,
         `Item ${menuItem?.name || "unknown"} is not available`,
       );
     }
-    const qty = item.quantity || 1;
-    const price = menuItem.price;
-    const subtotal = price * qty;
-    itemTotal += subtotal;
+    const qty = Number(item.quantity);
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > 100) {
+      throw new ApiError(
+        400,
+        "Item quantities must be integers between 1 and 100",
+      );
+    }
+    const unitPricePaise = toPaise(menuItem.price);
+    const subtotalPaise = unitPricePaise * qty;
+    if (!Number.isSafeInteger(subtotalPaise)) {
+      throw new ApiError(400, "Order item amount exceeds safe paise precision");
+    }
+    itemTotalPaise += subtotalPaise;
     orderItems.push({
       product: menuItem._id,
       name: menuItem.name,
       image: menuItem.image || "",
       quantity: qty,
-      unitPrice: price,
-      totalPrice: subtotal,
+      unitPrice: fromPaise(unitPricePaise),
+      totalPrice: fromPaise(subtotalPaise),
       variant: item.variant || {},
       addons: item.addons || [],
     });
@@ -311,29 +617,15 @@ export const reorderOrder = asyncHandler(async (req, res) => {
     deliveryAddress.location.coordinates[0],
   );
 
-  let deliveryCharge = 0;
-  const chargeRule = await DeliveryCharge.findOne({
-    distanceFrom: { $lte: distance },
-    distanceTo: { $gte: distance },
-    isActive: true,
+  const { financialConfig, financials } = await buildOrderFinancials({
+    vendor,
+    itemTotalPaise,
+    distanceKm: distance,
   });
-  deliveryCharge = chargeRule
-    ? chargeRule.charge
-    : Math.max(20, Math.round(distance * 5));
-
-  const packagingCharge = 10;
-  const platformFee = 15;
-  const tax = 0;
-  const discount = 0;
-  const tip = 0;
-  const grandTotal =
-    itemTotal +
-    packagingCharge +
-    deliveryCharge +
-    platformFee +
-    tax +
-    tip -
-    discount;
+  const acceptanceDeadlineAt = new Date(
+    Date.now() +
+      financialConfig.settings.vendorAcceptanceTimeoutMinutes * 60 * 1000,
+  );
 
   const orderNumber = await generateOrderNumber();
   const pickupCode = String(Math.floor(1000 + Math.random() * 9000));
@@ -344,16 +636,10 @@ export const reorderOrder = asyncHandler(async (req, res) => {
     orderNumber,
     pickupCode,
     items: orderItems,
-    pricing: {
-      itemTotal,
-      packagingCharge,
-      deliveryCharge,
-      platformFee,
-      tax,
-      discount,
-      tip,
-      grandTotal,
-    },
+    pricing: financials.pricing,
+    commission: financials.commission,
+    financialSnapshot: financials.snapshot,
+    vendorAcceptanceDeadlineAt: acceptanceDeadlineAt,
     payment: {
       method: originalOrder.payment.method || "cash",
       status: "pending",
@@ -368,6 +654,16 @@ export const reorderOrder = asyncHandler(async (req, res) => {
   });
 
   await newOrder.save();
+  await createAdminEventNotification({
+    dedupeKey: `customer-order:${newOrder._id}`,
+    senderId: customerId,
+    senderType: "customer",
+    title: `New customer order #${newOrder.orderNumber}`,
+    message: "A customer placed an order from their order history.",
+    type: "order",
+    relatedEntityId: newOrder._id,
+    relatedEntityType: "order",
+  });
 
   emitOrderUpdate(req, newOrder);
 
@@ -464,19 +760,41 @@ export const getVendorOrderById = asyncHandler(async (req, res) => {
 // ─── Accept order ──────────────────────────────────────────
 export const acceptVendorOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
-  const vendorId = req.user.id;
+  const vendorId = req.user.id || req.user._id;
 
-  const order = await Order.findOne({ _id: orderId, vendor: vendorId });
+  const now = new Date();
+  const prior = await Order.findOne({ _id: orderId, vendor: vendorId });
+  if (!prior) throw new ApiError(404, "Order not found");
+
+  let order;
+  if (prior.parentOrderId) {
+    order = await transitionParentedSubOrder({
+      orderId: prior._id,
+      parentOrderId: prior.parentOrderId,
+      vendorId,
+      expectedStatus: "placed",
+      status: "preparing",
+      deadlineAfter: now,
+      update: { "timeline.preparationStartedAt": now },
+    });
+  } else {
+    order = await Order.findOneAndUpdate(
+      {
+        _id: orderId,
+        vendor: vendorId,
+        status: "placed",
+        $or: [
+          { vendorAcceptanceDeadlineAt: null },
+          { vendorAcceptanceDeadlineAt: { $gt: now } },
+        ],
+      },
+      { $set: { status: "preparing", "timeline.preparationStartedAt": now } },
+      { new: true, runValidators: true },
+    );
+  }
   if (!order) {
-    throw new ApiError(404, "Order not found");
+    throw new ApiError(409, "Order is no longer available for acceptance");
   }
-  if (order.status !== "placed") {
-    throw new ApiError(400, "Order is not in placed state");
-  }
-
-  // ✅ FIX: directly update status and save
-  order.status = "preparing";
-  await order.save();
 
   emitOrderUpdate(req, order);
 
@@ -491,30 +809,57 @@ export const acceptVendorOrder = asyncHandler(async (req, res) => {
 export const rejectVendorOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
   const { reason } = req.body;
-  const vendorId = req.user.id;
+  const vendorId = req.user.id || req.user._id;
 
-  const order = await Order.findOne({ _id: orderId, vendor: vendorId });
-  if (!order) {
-    throw new ApiError(404, "Order not found");
-  }
-  if (order.status !== "placed") {
-    throw new ApiError(400, "Order is not in placed state");
-  }
-
-  order.status = "rejected";
-  order.cancellation = {
+  const now = new Date();
+  const cancellation = {
     cancelledBy: "vendor",
     reason: reason || "Vendor rejected the order",
-    cancelledAt: new Date(),
+    cancelledAt: now,
   };
-  await order.save();
+
+  const prior = await Order.findOne({ _id: orderId, vendor: vendorId });
+  if (!prior) throw new ApiError(404, "Order not found");
+
+  let order;
+  if (prior.parentOrderId) {
+    order = await transitionParentedSubOrder({
+      orderId: prior._id,
+      parentOrderId: prior.parentOrderId,
+      vendorId,
+      expectedStatus: "placed",
+      status: "rejected",
+      update: { cancellation },
+    });
+  } else {
+    order = await Order.findOneAndUpdate(
+      { _id: orderId, vendor: vendorId, status: "placed" },
+      {
+        $set: {
+          status: "rejected",
+          cancellation,
+        },
+      },
+      { new: true, runValidators: true },
+    );
+  }
+  if (!order) {
+    throw new ApiError(409, "Order is no longer available for rejection");
+  }
+
+  const refund = await requestRefundForOrder(order, {
+    reason: reason || "Vendor rejected the order",
+    initiatedBy: "system",
+  });
 
   emitOrderUpdate(req, order);
 
   res.json({
     success: true,
-    message: "Order rejected",
-    data: { order },
+    message: refund
+      ? "Order rejected; any online refund is pending provider confirmation"
+      : "Order rejected",
+    data: { order, refund },
   });
 });
 
@@ -529,8 +874,9 @@ export const updateVendorOrderStatus = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Order not found");
   }
 
-  // Allowed transitions for vendor
+  // Allowed vendor transitions follow the core lifecycle.
   const allowed = {
+    placed: ["confirmed"],
     confirmed: ["preparing"],
     preparing: ["ready_for_pickup"],
   };
@@ -566,8 +912,9 @@ export const vendorAcceptOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, `Order is in ${order.status} state, cannot accept`);
   }
 
-  // Move directly to "preparing"
-  await order.updateOrderStatus("preparing");
+  // Vendor acceptance should move the order into the confirmed state,
+  // and the vendor can then advance it to preparing.
+  await order.updateOrderStatus("confirmed");
   await order.save();
 
   emitOrderUpdate(req, order);
@@ -634,7 +981,6 @@ export const vendorAcceptOrder = asyncHandler(async (req, res) => {
 //   });
 // });
 export const vendorMarkReady = asyncHandler(async (req, res) => {
-  console.log("🚀 vendorMarkReady called for order:", orderId);
   const { orderId } = req.params;
   const vendorId = req.user.id;
 
@@ -691,8 +1037,72 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
   });
 });
 // ─── 8. VENDOR: GET ORDER DETAILS ──────────────────────────
+// export const getOrderDetails = asyncHandler(async (req, res) => {
+//   const { orderId } = req.params;
+//   const parent = await ParentOrder.findOne({
+//     _id: orderId,
+//     customer: req.user.id || req.user._id,
+//   }).lean();
+//   if (parent) {
+//     const subOrders = await Order.find({ _id: { $in: parent.subOrders } }).lean();
+//     return res.status(200).json({
+//       success: true,
+//       data: { order: parent, subOrders },
+//     });
+//   }
+//   const order = await Order.findById(orderId)
+//     .populate("customer", "firstName lastName phone email")
+//     .populate("vendor", "businessName address")
+//     .populate("rider", "firstName lastName phone");
+
+//   if (!order) {
+//     throw new ApiError(404, "Order not found");
+//   }
+
+//   res.json({
+//     success: true,
+//     data: { order },
+//   });
+// });
+
 export const getOrderDetails = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
+  console.log("Fetching order details for orderId:", orderId);
+
+  // Validate MongoDB ObjectId
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Invalid order ID");
+  }
+
+  // First check whether this is a ParentOrder
+  const parent = await ParentOrder.findById(orderId).lean();
+
+  if (parent) {
+    if (
+      req.userType === "customer" &&
+      String(parent.customer) !== String(req.user.id || req.user._id)
+    ) {
+      throw new ApiError(403, "You are not authorized to view this order");
+    }
+
+    const subOrders = await Order.find({
+      _id: { $in: parent.subOrders || [] },
+    })
+      .populate("customer", "firstName lastName phone email")
+      .populate("vendor", "businessName address")
+      .populate("rider", "firstName lastName phone")
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        order: parent,
+        subOrders,
+      },
+    });
+  }
+
+  // Otherwise, check normal Order
   const order = await Order.findById(orderId)
     .populate("customer", "firstName lastName phone email")
     .populate("vendor", "businessName address")
@@ -702,7 +1112,15 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Order not found");
   }
 
-  res.json({
+  if (
+    req.userType === "customer" &&
+    String(order.customer?._id || order.customer) !==
+      String(req.user.id || req.user._id)
+  ) {
+    throw new ApiError(403, "You are not authorized to view this order");
+  }
+
+  return res.status(200).json({
     success: true,
     data: { order },
   });
@@ -722,14 +1140,44 @@ export const getNearbyOrders = asyncHandler(async (req, res) => {
   const orders = await Order.find({
     status: "ready_for_pickup",
     rider: null,
-  }).populate("vendor", "businessName address location");
+  }).lean();
+  const vendorIds = orders
+    .filter((order) => order.vendorType !== "tiffinHouse")
+    .map((order) => order.vendor);
+  const tiffinHouseIds = orders
+    .filter((order) => order.vendorType === "tiffinHouse")
+    .map((order) => order.vendor);
+  const [vendors, tiffinHouses] = await Promise.all([
+    Vendor.find({ _id: { $in: vendorIds } })
+      .select("businessName address location")
+      .lean(),
+    TiffinHouse.find({ _id: { $in: tiffinHouseIds } })
+      .select("businessName address location")
+      .lean(),
+  ]);
+  const vendorById = new Map(
+    vendors.map((vendor) => [String(vendor._id), vendor]),
+  );
+  const tiffinHouseById = new Map(
+    tiffinHouses.map((house) => [String(house._id), house]),
+  );
 
   // Filter by distance
   const nearbyOrders = orders.filter((order) => {
-    if (!order.vendor?.address?.location?.coordinates) return false;
-    const [vLng, vLat] = order.vendor.address.location.coordinates;
+    const vendor =
+      order.vendorType === "tiffinHouse"
+        ? tiffinHouseById.get(String(order.vendor))
+        : vendorById.get(String(order.vendor));
+    const coordinates =
+      order.vendorType === "tiffinHouse"
+        ? vendor?.location?.coordinates
+        : vendor?.address?.location?.coordinates;
+    if (!coordinates) return false;
+    const [vLng, vLat] = coordinates;
     const dist = calculateDistance(lat, lng, vLat, vLng);
-    return dist <= radius;
+    if (dist > radius) return false;
+    order.vendor = vendor;
+    return true;
   });
 
   res.json({
@@ -743,7 +1191,7 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
   const riderId = req.user.id;
   const { orderId } = req.body;
 
-  const order = await Order.findById(orderId);
+  let order = await Order.findById(orderId);
   if (!order) {
     throw new ApiError(404, "Order not found");
   }
@@ -755,8 +1203,15 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Rider already assigned");
   }
 
-  const vendor = await Vendor.findById(order.vendor);
-  if (!vendor || !vendor.address?.location?.coordinates) {
+  const vendor =
+    order.vendorType === "tiffinHouse"
+      ? await TiffinHouse.findById(order.vendor)
+      : await Vendor.findById(order.vendor);
+  const pickupLocation =
+    order.vendorType === "tiffinHouse"
+      ? vendor?.location
+      : vendor?.address?.location;
+  if (!vendor || !pickupLocation?.coordinates) {
     throw new ApiError(400, "Vendor location missing");
   }
 
@@ -767,8 +1222,8 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
 
   // Check distance to vendor
   const distance = calculateDistance(
-    vendor.address.location.coordinates[1],
-    vendor.address.location.coordinates[0],
+    pickupLocation.coordinates[1],
+    pickupLocation.coordinates[0],
     rider.currentLocation.coordinates[1],
     rider.currentLocation.coordinates[0],
   );
@@ -777,16 +1232,48 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "You are too far from this vendor");
   }
 
-  // Assign rider
-  order.rider = riderId;
-  await order.updateOrderStatus("rider_assigned");
+  let cashReservation = null;
+  try {
+    cashReservation = await reserveCashForOrder(order, riderId);
+  } catch (error) {
+    throw new ApiError(409, error.message);
+  }
+  const assignedOrder = order.parentOrderId
+    ? await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        expectedStatus: "ready_for_pickup",
+        status: "rider_assigned",
+        update: {
+          rider: riderId,
+          "timeline.riderAssignedAt": new Date(),
+        },
+      })
+    : await Order.findOneAndUpdate(
+        { _id: order._id, status: "ready_for_pickup", rider: null },
+        {
+          $set: {
+            rider: riderId,
+            status: "rider_assigned",
+            "timeline.riderAssignedAt": new Date(),
+          },
+        },
+        { new: true, runValidators: true },
+      );
+  if (!assignedOrder) {
+    if (cashReservation) {
+      await releaseReservedCashForOrder(order._id, riderId);
+    }
+    throw new ApiError(409, "Order was assigned to another rider");
+  }
+  order = assignedOrder;
 
   const delivery = new Delivery({
     orderId: order._id,
     riderId: riderId,
     vendorId: order.vendor,
     customerId: order.customer,
-    pickupLocation: vendor.address.location,
+    pickupLocation,
     dropoffLocation: order.deliveryAddress.location,
     status: "assigned",
     estimatedDuration: 30,
@@ -794,7 +1281,6 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
   });
   await delivery.save();
 
-  await order.save();
   emitOrderUpdate(req, order);
 
   res.json({
@@ -810,7 +1296,7 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
   const { status, pickupCode } = req.body;
   const riderId = req.user.id;
 
-  const order = await Order.findOne({ _id: orderId, rider: riderId });
+  let order = await Order.findOne({ _id: orderId, rider: riderId });
   if (!order) {
     throw new ApiError(404, "Order not found or not assigned to you");
   }
@@ -822,18 +1308,11 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
     }
   }
 
-  // Allowed transitions
-  // const transitions = {
-  //   ready_for_pickup: ["picked_up"],
-  //   rider_assigned: ["picked_up"],
-  //   picked_up: ["on_the_way", "delivered"],
-  //   on_the_way: ["delivered"],
-  // };
   const transitions = {
     ready_for_pickup: ["picked_up"],
     rider_assigned: ["picked_up"],
-    picked_up: ["on_the_way"], // ← 'delivered' हटा दिया
-    on_the_way: [], // ← अब यहाँ से आगे नहीं बढ़ सकता
+    picked_up: ["on_the_way", "delivered"],
+    on_the_way: ["delivered"],
   };
 
   if (!transitions[order.status]?.includes(status)) {
@@ -843,8 +1322,31 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Update order status
-  await order.updateOrderStatus(status);
+  if (order.parentOrderId) {
+    const timelineKey = {
+      picked_up: "pickedUpAt",
+      on_the_way: "onTheWayAt",
+      delivered: "deliveredAt",
+    }[status];
+    const updated = await transitionParentedSubOrder({
+      orderId: order._id,
+      parentOrderId: order.parentOrderId,
+      expectedStatus: order.status,
+      status,
+      update: timelineKey ? { [`timeline.${timelineKey}`]: new Date() } : {},
+    });
+    if (!updated) throw new ApiError(409, "Order changed; refresh and retry");
+    order = updated;
+  } else {
+    await order.updateOrderStatus(status);
+  }
+  if (status === "delivered") {
+    try {
+      await markCashCollectedForOrder(order, riderId);
+    } catch (error) {
+      throw new ApiError(409, error.message);
+    }
+  }
 
   // Update delivery record
   const delivery = await Delivery.findOne({ orderId: order._id });
@@ -861,7 +1363,15 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
     await delivery.save();
   }
 
-  await order.save();
+  if (!order.parentOrderId) await order.save();
+  if (status === "delivered") {
+    await recordRiderDeliveryEarning(order);
+    await Rider.findByIdAndUpdate(riderId, {
+      isAvailable: true,
+      currentOrder: null,
+      $inc: { "stats.completedDeliveries": 1 },
+    });
+  }
   emitOrderUpdate(req, order);
 
   res.json({
@@ -873,30 +1383,59 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
 
 // ─── 12. CUSTOMER: GET ORDERS HISTORY ──────────────────────
 export const getCustomerOrders = asyncHandler(async (req, res) => {
-  const customerId = req.user.id;
-  const { status, page = 1, limit = 20 } = req.query;
+  if (req.userType && req.userType !== "customer") {
+    throw new ApiError(403, "Customer access required");
+  }
+  const customerId = req.user.id || req.user._id;
+  const { status, type = "all" } = req.query;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(
+    Math.max(Number.parseInt(req.query.limit, 10) || 20, 1),
+    50,
+  );
 
-  const filter = { customer: customerId };
-  if (status) filter.status = status;
-
-  const skip = (parseInt(page) - 1) * parseInt(limit);
-  const orders = await Order.find(filter)
-    .sort({ createdAt: -1 })
-    .skip(skip)
-    .limit(parseInt(limit))
-    .populate("vendor", "businessName profileImage");
-
-  const total = await Order.countDocuments(filter);
+  const skip = (page - 1) * limit;
+  const legacyFilter = { customer: customerId, parentOrderId: null };
+  const parentFilter = { customer: customerId };
+  if (status) {
+    legacyFilter.status = status;
+    parentFilter.status = status;
+  } else if (type === "current") {
+    const completedStatuses = ["delivered", "cancelled", "rejected"];
+    legacyFilter.status = { $nin: completedStatuses };
+    parentFilter.status = { $nin: completedStatuses };
+  } else if (type === "past") {
+    const completedStatuses = ["delivered", "cancelled", "rejected"];
+    legacyFilter.status = { $in: completedStatuses };
+    parentFilter.status = { $in: completedStatuses };
+  }
+  const [legacyOrders, parentOrders, legacyTotal, parentTotal] =
+    await Promise.all([
+      Order.find(legacyFilter)
+        .sort({ createdAt: -1 })
+        .limit(skip + limit)
+        .populate("vendor", "businessName profileImage"),
+      ParentOrder.find(parentFilter)
+        .sort({ createdAt: -1 })
+        .limit(skip + limit)
+        .lean(),
+      Order.countDocuments(legacyFilter),
+      ParentOrder.countDocuments(parentFilter),
+    ]);
+  const orders = [...legacyOrders, ...parentOrders]
+    .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
+    .slice(skip, skip + limit);
+  const total = legacyTotal + parentTotal;
 
   res.json({
     success: true,
     data: {
       orders,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page,
+        limit,
         total,
-        pages: Math.ceil(total / parseInt(limit)),
+        pages: Math.ceil(total / limit),
       },
     },
   });
@@ -985,8 +1524,14 @@ export const adminUpdateOrderStatus = asyncHandler(async (req, res) => {
   if (!status) {
     throw new ApiError(400, "Status is required");
   }
+  if (["cancelled", "rejected"].includes(status)) {
+    throw new ApiError(
+      400,
+      "Use the exceptional cancellation endpoint with an approval reason",
+    );
+  }
 
-  const order = await Order.findById(orderId);
+  let order = await Order.findById(orderId);
   if (!order) {
     throw new ApiError(404, "Order not found");
   }
@@ -1007,8 +1552,35 @@ export const adminUpdateOrderStatus = asyncHandler(async (req, res) => {
     order.vendorNote = normalizedNote;
   }
 
-  await order.updateOrderStatus(status);
-  await order.save();
+  if (order.parentOrderId) {
+    const timelineKey = {
+      confirmed: "confirmedAt",
+      preparing: "preparationStartedAt",
+      ready_for_pickup: "readyAt",
+      rider_assigned: "riderAssignedAt",
+      picked_up: "pickedUpAt",
+      on_the_way: "onTheWayAt",
+      delivered: "deliveredAt",
+    }[status];
+    const updated = await transitionParentedSubOrder({
+      orderId: order._id,
+      parentOrderId: order.parentOrderId,
+      expectedStatus: order.status,
+      status,
+      update: {
+        ...(timelineKey ? { [`timeline.${timelineKey}`]: new Date() } : {}),
+        ...(normalizedNote ? { vendorNote: normalizedNote } : {}),
+      },
+    });
+    if (!updated) throw new ApiError(409, "Order changed; refresh and retry");
+    order = updated;
+  } else {
+    await order.updateOrderStatus(status);
+    await order.save();
+  }
+  if (status === "delivered") {
+    await releaseSettlementForDeliveredOrder(order._id);
+  }
 
   emitOrderUpdate(req, order);
 
@@ -1028,7 +1600,7 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Rider ID is required");
   }
 
-  const order = await Order.findById(orderId);
+  let order = await Order.findById(orderId);
   if (!order) {
     throw new ApiError(404, "Order not found");
   }
@@ -1049,21 +1621,54 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Rider not found");
   }
 
-  order.rider = rider._id;
-
-  if (order.status === "ready_for_pickup") {
-    await order.updateOrderStatus("rider_assigned");
+  if (order.parentOrderId && order.status === "ready_for_pickup") {
+    const assigned = await transitionParentedSubOrder({
+      orderId: order._id,
+      parentOrderId: order.parentOrderId,
+      expectedStatus: "ready_for_pickup",
+      status: "rider_assigned",
+      update: {
+        rider: rider._id,
+        "timeline.riderAssignedAt": new Date(),
+      },
+    });
+    if (!assigned) throw new ApiError(409, "Order changed; refresh and retry");
+    order = assigned;
+  } else if (order.parentOrderId) {
+    const assigned = await Order.findOneAndUpdate(
+      {
+        _id: order._id,
+        parentOrderId: order.parentOrderId,
+        status: "rider_assigned",
+      },
+      { $set: { rider: rider._id } },
+      { new: true, runValidators: true },
+    );
+    if (!assigned) throw new ApiError(409, "Order changed; refresh and retry");
+    order = assigned;
+  } else {
+    order.rider = rider._id;
+    if (order.status === "ready_for_pickup") {
+      await order.updateOrderStatus("rider_assigned");
+    }
   }
 
   const existingDelivery = await Delivery.findOne({ orderId: order._id });
   if (!existingDelivery) {
-    const vendor = await Vendor.findById(order.vendor);
+    const vendor =
+      order.vendorType === "tiffinHouse"
+        ? await TiffinHouse.findById(order.vendor)
+        : await Vendor.findById(order.vendor);
+    const pickupLocation =
+      order.vendorType === "tiffinHouse"
+        ? vendor?.location
+        : vendor?.address?.location;
     const delivery = new Delivery({
       orderId: order._id,
       riderId: rider._id,
       vendorId: order.vendor,
       customerId: order.customer,
-      pickupLocation: vendor?.address?.location || null,
+      pickupLocation: pickupLocation || null,
       dropoffLocation: order.deliveryAddress?.location || null,
       status: "assigned",
       estimatedDuration: 30,
@@ -1087,30 +1692,174 @@ export const adminCancelOrder = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
   const { reason } = req.body;
 
-  const order = await Order.findById(orderId);
-  if (!order) {
-    throw new ApiError(404, "Order not found");
+  const reasonText = reason?.trim();
+  if (!reasonText || reasonText.length < 5) {
+    throw new ApiError(
+      400,
+      "A cancellation reason of at least 5 characters is required",
+    );
   }
 
-  if (["delivered", "cancelled", "rejected"].includes(order.status)) {
+  const parent = await ParentOrder.findById(orderId);
+  if (parent) {
+    const subOrders = await Order.find({
+      _id: { $in: parent.subOrders },
+      status: {
+        $in: [
+          "placed",
+          "confirmed",
+          "preparing",
+          "ready_for_pickup",
+          "rider_assigned",
+          "picked_up",
+          "on_the_way",
+        ],
+      },
+    });
+    if (!subOrders.length)
+      throw new ApiError(400, "No cancellable vendor orders");
+    const cancelledSubOrders = [];
+    const refunds = [];
+    for (const subOrder of subOrders) {
+      const cancelledSubOrder = await transitionParentedSubOrder({
+        orderId: subOrder._id,
+        parentOrderId: parent._id,
+        expectedStatus: subOrder.status,
+        status: "cancelled",
+        update: {
+          cancellation: {
+            cancelledBy: "admin",
+            reason: reasonText,
+            cancelledAt: new Date(),
+          },
+        },
+      });
+      if (!cancelledSubOrder) continue;
+      cancelledSubOrders.push(cancelledSubOrder);
+      const delivery = await Delivery.findOne({
+        orderId: cancelledSubOrder._id,
+      });
+      if (delivery) {
+        delivery.status = "cancelled";
+        await delivery.save();
+      }
+      if (cancelledSubOrder.rider) {
+        await releaseReservedCashForOrder(
+          cancelledSubOrder._id,
+          cancelledSubOrder.rider,
+        );
+      }
+      const refund = await requestRefundForOrder(cancelledSubOrder, {
+        reason: reasonText,
+        initiatedBy: "admin",
+      });
+      if (refund) refunds.push(refund);
+    }
+    const updatedParent = await refreshParentOrderStatus(parent._id);
+    await createAuditLog({
+      actor: {
+        id: req.admin._id,
+        type: "admin",
+        name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+        email: req.admin.email,
+      },
+      action: "cancel",
+      module: "order",
+      target: {
+        id: parent._id,
+        type: "parent_order",
+        name: parent.orderNumber || String(parent._id),
+      },
+      description: reasonText,
+      req,
+      metadata: {
+        cancelledSubOrderIds: cancelledSubOrders.map((order) => order._id),
+        refundIds: refunds.map((refund) => refund._id),
+        exceptionalCancellation: true,
+      },
+    });
+    return res.json({
+      success: true,
+      message: "Admin-approved cancellation processed per vendor sub-order",
+      data: { order: updatedParent, subOrders: cancelledSubOrders, refunds },
+    });
+  }
+
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      status: {
+        $in: [
+          "placed",
+          "confirmed",
+          "preparing",
+          "ready_for_pickup",
+          "rider_assigned",
+          "picked_up",
+          "on_the_way",
+        ],
+      },
+    },
+    {
+      $set: {
+        status: "cancelled",
+        cancellation: {
+          cancelledBy: "admin",
+          reason: reasonText,
+          cancelledAt: new Date(),
+        },
+      },
+    },
+    { new: true, runValidators: true },
+  );
+  if (!order) {
+    const exists = await Order.exists({ _id: orderId });
+    if (!exists) throw new ApiError(404, "Order not found");
     throw new ApiError(400, "This order cannot be cancelled");
   }
 
-  order.cancellation = {
-    cancelledBy: "admin",
-    reason: reason?.trim() || "Order cancelled by admin",
-    cancelledAt: new Date(),
-  };
-
-  await order.updateOrderStatus("cancelled");
-  await order.save();
+  const delivery = await Delivery.findOne({ orderId: order._id });
+  if (delivery) {
+    delivery.status = "cancelled";
+    await delivery.save();
+  }
+  if (order.rider) {
+    await releaseReservedCashForOrder(order._id, order.rider);
+  }
+  const refund = await requestRefundForOrder(order, {
+    reason: reasonText,
+    initiatedBy: "admin",
+  });
+  if (order.parentOrderId) {
+    await refreshParentOrderStatus(order.parentOrderId);
+  }
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "cancel",
+    module: "order",
+    target: {
+      id: order._id,
+      type: "order",
+      name: order.orderNumber || String(order._id),
+    },
+    description: reasonText,
+    req,
+    metadata: { refundId: refund?._id || null, exceptionalCancellation: true },
+  });
 
   emitOrderUpdate(req, order);
 
   res.json({
     success: true,
-    message: "Order cancelled successfully",
-    data: { order },
+    message: refund
+      ? "Order cancelled; any online refund is pending provider confirmation"
+      : "Order cancelled successfully",
+    data: { order, refund },
   });
 });
 
@@ -1546,7 +2295,18 @@ export const riderCompleteOrderWithOTP = asyncHandler(async (req, res) => {
   order.timeline.deliveredAt = new Date();
   order.deliveryOTP = null;
   order.deliveryOTPExpires = null;
+  try {
+    await markCashCollectedForOrder(order, riderId);
+  } catch (error) {
+    throw new ApiError(409, error.message);
+  }
   await order.save();
+  await recordRiderDeliveryEarning(order);
+  await Rider.findByIdAndUpdate(riderId, {
+    isAvailable: true,
+    currentOrder: null,
+    $inc: { "stats.completedDeliveries": 1 },
+  });
 
   // Update Delivery record
   await Delivery.findOneAndUpdate(

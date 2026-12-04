@@ -1,43 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  SafeAreaView,
-  StatusBar,
-  Pressable,
-  TouchableOpacity,
-} from 'react-native';
+import AppText from '../../components/common/AppText';
+import React, { useMemo, useState } from 'react';
+import { View, StyleSheet, ScrollView, SafeAreaView, StatusBar, Pressable, TouchableOpacity } from "react-native";
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useFocusEffect } from '@react-navigation/native';
-
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryLight: '#FF8A5C',
-  primaryDark: '#E04A1A',
-  background: '#F8F9FC',
-  white: '#FFFFFF',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  border: '#EAEAEF',
-  soft: '#FFF0EA',
-  success: '#22C55E',
-  shadow: 'rgba(0,0,0,0.06)',
-};
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
 
 export default function CheckoutScreen({ navigation, route }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const [selectedAddress, setSelectedAddress] = useState(null);
-
-  // ─── Listen for address selection from Addresses screen ──
-  useEffect(() => {
-    if (route.params?.selectedAddress) {
-      setSelectedAddress(route.params.selectedAddress);
-      // Clear param to avoid re‑applying on subsequent renders
-      navigation.setParams({ selectedAddress: undefined });
-    }
-  }, [route.params?.selectedAddress]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -45,7 +18,7 @@ export default function CheckoutScreen({ navigation, route }) {
         setSelectedAddress(route.params.selectedAddress);
         navigation.setParams({ selectedAddress: undefined });
       }
-    }, [route.params?.selectedAddress]),
+    }, [navigation, route.params?.selectedAddress]),
   );
 
   // ─── Extract order data from route params (from Cart) ──
@@ -72,10 +45,10 @@ export default function CheckoutScreen({ navigation, route }) {
             />
           </View>
           <View style={styles.addressContent}>
-            <Text style={styles.addressLabel}>Add delivery address</Text>
-            <Text style={styles.addressHint}>
+            <AppText style={styles.addressLabel}>Add delivery address</AppText>
+            <AppText style={styles.addressHint}>
               Tap to add a new address or select a saved one
-            </Text>
+            </AppText>
           </View>
           <Ionicons name="chevron-forward" size={20} color={COLORS.muted} />
         </TouchableOpacity>
@@ -92,14 +65,14 @@ export default function CheckoutScreen({ navigation, route }) {
           <Ionicons name="home-outline" size={24} color={COLORS.success} />
         </View>
         <View style={styles.addressContent}>
-          <Text style={styles.addressLabel}>{selectedAddress.fullName}</Text>
-          <Text style={styles.addressText} numberOfLines={2}>
+          <AppText style={styles.addressLabel}>{selectedAddress.fullName}</AppText>
+          <AppText style={styles.addressText} numberOfLines={2}>
             {selectedAddress.address}
-          </Text>
+          </AppText>
           <View style={styles.addressMeta}>
-            <Text style={styles.addressMetaText}>
+            <AppText style={styles.addressMetaText}>
               {selectedAddress.city}, {selectedAddress.state}
-            </Text>
+            </AppText>
           </View>
         </View>
         <View style={styles.addressActions}>
@@ -112,14 +85,17 @@ export default function CheckoutScreen({ navigation, route }) {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       {/* Header */}
       <View style={styles.header}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
           <Ionicons name="arrow-back" size={24} color={COLORS.title} />
         </Pressable>
-        <Text style={styles.headerTitle}>Checkout</Text>
+        <AppText style={styles.headerTitle}>Checkout</AppText>
         <View style={{ width: 24 }} />
       </View>
 
@@ -130,29 +106,29 @@ export default function CheckoutScreen({ navigation, route }) {
         {/* Address Section */}
         <View style={styles.sectionLabel}>
           <Ionicons name="location-outline" size={18} color={COLORS.primary} />
-          <Text style={styles.sectionTitle}>Delivery address</Text>
+          <AppText style={styles.sectionTitle}>Delivery address</AppText>
         </View>
         {renderAddressSection()}
 
         {/* Order Summary */}
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>Order Summary</Text>
+          <AppText style={styles.summaryTitle}>Order Summary</AppText>
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Subtotal</Text>
-            <Text style={styles.summaryValue}>₹{amount}</Text>
+            <AppText style={styles.summaryLabel}>Subtotal</AppText>
+            <AppText style={styles.summaryValue}>₹{amount}</AppText>
           </View>
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Delivery fee</Text>
-            <Text style={styles.summaryValue}>₹{deliveryFee}</Text>
+            <AppText style={styles.summaryLabel}>Delivery fee</AppText>
+            <AppText style={styles.summaryValue}>₹{deliveryFee}</AppText>
           </View>
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Platform fee</Text>
-            <Text style={styles.summaryValue}>₹{platformFee}</Text>
+            <AppText style={styles.summaryLabel}>Platform fee</AppText>
+            <AppText style={styles.summaryValue}>₹{platformFee}</AppText>
           </View>
           <View style={styles.divider} />
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryTotal}>Total</Text>
-            <Text style={styles.summaryTotalValue}>₹{grandTotal}</Text>
+            <AppText style={styles.summaryTotal}>Total</AppText>
+            <AppText style={styles.summaryTotalValue}>₹{grandTotal}</AppText>
           </View>
         </View>
 
@@ -176,13 +152,13 @@ export default function CheckoutScreen({ navigation, route }) {
           disabled={!selectedAddress}
           activeOpacity={0.7}
         >
-          <Text style={styles.placeOrderText}>
+          <AppText style={styles.placeOrderText}>
             {selectedAddress ? 'Place Order' : 'Add address to continue'}
-          </Text>
+          </AppText>
           <Ionicons
             name={selectedAddress ? 'arrow-forward' : 'location-outline'}
             size={20}
-            color={COLORS.white}
+            color={COLORS.onPrimary}
           />
         </TouchableOpacity>
       </ScrollView>
@@ -192,7 +168,7 @@ export default function CheckoutScreen({ navigation, route }) {
 
 // ─── Styles ──────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const createStyles = COLORS => StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -201,11 +177,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 10,
+    backgroundColor: COLORS.background,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.borderLight,
   },
   headerTitle: {
     fontSize: 18,
@@ -231,20 +208,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.borderLight,
     shadowColor: COLORS.shadow,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
-    shadowRadius: 6,
+    shadowRadius: 10,
     elevation: 2,
     marginBottom: 20,
   },
   addressCardSelected: {
     borderColor: COLORS.success,
-    backgroundColor: '#F0FDF4',
+    backgroundColor: COLORS.successLight,
   },
   addressIcon: {
     width: 44,
@@ -287,16 +264,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   summaryCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
+    backgroundColor: COLORS.surface,
+    borderRadius: 23,
+    padding: 19,
     marginBottom: 20,
   },
   summaryTitle: {
@@ -339,7 +309,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.primary,
-    borderRadius: 30,
+    borderRadius: 18,
     paddingVertical: 16,
     shadowColor: COLORS.primary,
     shadowOffset: { width: 0, height: 6 },
@@ -348,11 +318,11 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   placeOrderDisabled: {
-    backgroundColor: '#D1D5DB',
+    backgroundColor: COLORS.border,
     shadowOpacity: 0,
   },
   placeOrderText: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 16,
     fontWeight: '800',
     marginRight: 8,

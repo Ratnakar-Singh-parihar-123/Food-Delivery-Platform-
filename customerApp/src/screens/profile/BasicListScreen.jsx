@@ -1,18 +1,14 @@
-import React from 'react';
+import AppText from '../../components/common/AppText';
+import React, { useMemo } from 'react';
 
-import {
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 
 import ScreenHeader from '../../components/ScreenHeader';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
 
 export default function BasicListScreen({
   navigation,
@@ -24,9 +20,16 @@ export default function BasicListScreen({
   actionLabel,
   onAction,
 }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fffaf7" />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
@@ -45,37 +48,45 @@ export default function BasicListScreen({
                 <Ionicons
                   name={item.icon || 'ellipse-outline'}
                   size={21}
-                  color="#ff5a1f"
+                  color={COLORS.primary}
                 />
               </View>
 
               <View style={styles.cardContent}>
-                <Text style={styles.cardTitle}>{item.title}</Text>
+                <AppText style={styles.cardTitle}>{item.title}</AppText>
                 {item.subtitle ? (
-                  <Text style={styles.cardSubtitle}>{item.subtitle}</Text>
+                  <AppText style={styles.cardSubtitle}>{item.subtitle}</AppText>
                 ) : null}
                 {item.badge ? (
-                  <Text style={styles.badge}>{item.badge}</Text>
+                  <AppText style={styles.badge}>{item.badge}</AppText>
                 ) : null}
               </View>
 
-              <Ionicons name="chevron-forward" size={18} color="#c7c1bd" />
+              <Ionicons
+                name="chevron-forward"
+                size={18}
+                color={COLORS.subtle}
+              />
             </View>
           ))
         ) : (
           <View style={styles.empty}>
             <View style={styles.emptyIcon}>
-              <Ionicons name="restaurant-outline" size={34} color="#ff5a1f" />
+              <Ionicons
+                name="restaurant-outline"
+                size={34}
+                color={COLORS.primary}
+              />
             </View>
-            <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-            <Text style={styles.emptyText}>{emptyText}</Text>
+            <AppText style={styles.emptyTitle}>{emptyTitle}</AppText>
+            <AppText style={styles.emptyText}>{emptyText}</AppText>
           </View>
         )}
 
         {actionLabel ? (
           <Pressable onPress={onAction} style={styles.actionButton}>
-            <Ionicons name="add" size={20} color="#ffffff" />
-            <Text style={styles.actionText}>{actionLabel}</Text>
+            <Ionicons name="add" size={20} color={COLORS.onPrimary} />
+            <AppText style={styles.actionText}>{actionLabel}</AppText>
           </Pressable>
         ) : null}
       </ScrollView>
@@ -83,10 +94,10 @@ export default function BasicListScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = COLORS => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#fffaf7',
+    backgroundColor: COLORS.background,
   },
   content: {
     padding: 18,
@@ -100,8 +111,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 21,
     borderWidth: 1,
-    borderColor: '#eee5df',
-    backgroundColor: '#ffffff',
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
   },
   icon: {
     width: 46,
@@ -109,34 +120,35 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff0e9',
+    backgroundColor: COLORS.primaryLight,
   },
   cardContent: {
     flex: 1,
     marginLeft: 12,
   },
   cardTitle: {
-    color: '#171717',
-    fontSize: 12.5,
-    fontWeight: '900',
+    color: COLORS.title,
+    fontSize: 15,
+    fontWeight: '800',
   },
   cardSubtitle: {
-    marginTop: 5,
-    color: '#8f8f98',
-    fontSize: 9.5,
-    lineHeight: 14,
+    marginTop: 4,
+    color: COLORS.muted,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
   },
   badge: {
     alignSelf: 'flex-start',
-    marginTop: 7,
+    marginTop: 6,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 3,
     overflow: 'hidden',
     borderRadius: 8,
-    color: '#15803d',
-    fontSize: 8,
-    fontWeight: '900',
-    backgroundColor: '#ecfdf3',
+    color: COLORS.success,
+    fontSize: 10,
+    fontWeight: '800',
+    backgroundColor: COLORS.successLight,
   },
   empty: {
     paddingTop: 90,
@@ -148,18 +160,18 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff0e9',
+    backgroundColor: COLORS.primaryLight,
   },
   emptyTitle: {
     marginTop: 18,
-    color: '#171717',
+    color: COLORS.title,
     fontSize: 18,
     fontWeight: '900',
   },
   emptyText: {
     maxWidth: 270,
     marginTop: 8,
-    color: '#8f8f98',
+    color: COLORS.muted,
     fontSize: 11,
     lineHeight: 17,
     textAlign: 'center',
@@ -171,11 +183,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
-    backgroundColor: '#ff5a1f',
+    backgroundColor: COLORS.primary,
   },
   actionText: {
     marginLeft: 7,
-    color: '#ffffff',
+    color: COLORS.onPrimary,
     fontSize: 13,
     fontWeight: '900',
   },

@@ -1,5 +1,5 @@
 // screens/partner/OrdersScreen.js
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -12,112 +12,54 @@ import {
   RefreshControl,
   Animated,
   Dimensions,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import { connectTiffinHouseSocket } from '../../api/tiffinHouseSocket';
+import { normalizeTiffinOrder } from '../../utils/tiffinOrder';
 
 const { width } = Dimensions.get('window');
 
 // ─── TAB CONFIG ───────────────────────────────────────────
 const TAB_DATA = [
   { id: 'Active', label: 'Active', icon: 'time-outline' },
-  { id: 'Upcoming', label: 'Upcoming', icon: 'calendar-outline' },
+  { id: 'New', label: 'New', icon: 'calendar-outline' },
   { id: 'Completed', label: 'Completed', icon: 'checkmark-done-outline' },
   { id: 'Cancelled', label: 'Cancelled', icon: 'close-outline' },
 ];
 
-// ─── DUMMY ORDERS ─────────────────────────────────────────
-const DUMMY_ORDERS = {
-  Active: [
-    {
-      id: 'ORD-001',
-      customer: 'Rajesh Kumar',
-      avatar: 'https://ui-avatars.com/api/?name=Rajesh+Kumar&background=random',
-      items: '2 x Thali + 1 x Chai',
-      time: '10:30 AM',
-      status: 'preparing',
-      total: '₹240',
-      address: '123, MG Road, Indore',
-    },
-    {
-      id: 'ORD-002',
-      customer: 'Priya Sharma',
-      avatar: 'https://ui-avatars.com/api/?name=Priya+Sharma&background=random',
-      items: '1 x Dal Rice + 2 Chapati',
-      time: '11:15 AM',
-      status: 'ready',
-      total: '₹180',
-      address: '45, New Colony, Indore',
-    },
-  ],
-  Upcoming: [
-    {
-      id: 'ORD-003',
-      customer: 'Amit Singh',
-      avatar: 'https://ui-avatars.com/api/?name=Amit+Singh&background=random',
-      items: '3 x Veg Biryani',
-      time: '12:30 PM',
-      status: 'upcoming',
-      total: '₹450',
-      address: '78, Saket Nagar, Indore',
-    },
-  ],
-  Completed: [
-    {
-      id: 'ORD-004',
-      customer: 'Kavita Patel',
-      avatar: 'https://ui-avatars.com/api/?name=Kavita+Patel&background=random',
-      items: '2 x Paneer Thali',
-      time: 'Yesterday, 8:00 PM',
-      status: 'delivered',
-      total: '₹320',
-      address: '12, Vijay Nagar, Indore',
-    },
-    {
-      id: 'ORD-006',
-      customer: 'Suresh Yadav',
-      avatar: 'https://ui-avatars.com/api/?name=Suresh+Yadav&background=random',
-      items: '1 x Special Thali',
-      time: 'Yesterday, 1:30 PM',
-      status: 'delivered',
-      total: '₹160',
-      address: '56, Scheme No. 78, Indore',
-    },
-  ],
-  Cancelled: [
-    {
-      id: 'ORD-005',
-      customer: 'Mohan Verma',
-      avatar: 'https://ui-avatars.com/api/?name=Mohan+Verma&background=random',
-      items: '1 x Chicken Biryani',
-      time: '2 days ago',
-      status: 'cancelled',
-      total: '₹220',
-      address: '34, Bhanwar Kuwa, Indore',
-    },
-  ],
-};
-
 const STATUS_COLORS = {
+  placed: '#8b5cf6',
+  confirmed: '#3b82f6',
   preparing: '#f59e0b',
-  ready: '#3b82f6',
-  upcoming: '#8b5cf6',
+  ready_for_pickup: '#3b82f6',
+  rider_assigned: '#3b82f6',
+  picked_up: '#3b82f6',
+  on_the_way: '#3b82f6',
   delivered: '#22c55e',
   cancelled: '#ef4444',
+  rejected: '#ef4444',
 };
 
 const STATUS_ICONS = {
+  placed: 'alert-circle',
+  confirmed: 'checkmark-circle',
   preparing: 'time',
-  ready: 'checkmark-circle',
-  upcoming: 'calendar',
+  ready_for_pickup: 'checkmark-circle',
+  rider_assigned: 'bicycle',
+  picked_up: 'bicycle',
+  on_the_way: 'bicycle',
   delivered: 'checkmark-done',
   cancelled: 'close-circle',
+  rejected: 'close-circle',
 };
 
 // ─── ORDER CARD COMPONENT ────────────────────────────────
-const OrderCard = ({ item, activeTab, navigation }) => {
+const OrderCard = ({ item, activeTab, navigation, onAction, busy }) => {
   const statusColor = STATUS_COLORS[item.status] || COLORS.muted;
   const statusIcon = STATUS_ICONS[item.status] || 'help-circle';
   const scaleAnim = useRef(new Animated.Value(1)).current;
@@ -157,19 +99,21 @@ const OrderCard = ({ item, activeTab, navigation }) => {
       >
         {/* Header: Order ID + Status */}
         <View style={styles.orderHeader}>
-          <Text style={styles.orderId}>{item.id}</Text>
+          <Text style={styles.orderId}>#{item.displayId}</Text>
           <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
             <Ionicons name={statusIcon} size={12} color={COLORS.white} />
-            <Text style={styles.statusText}>{item.status}</Text>
+            <Text style={styles.statusText}>
+              {item.status?.replace(/_/g, ' ')}
+            </Text>
           </View>
         </View>
 
         {/* Body: Customer + Items */}
         <View style={styles.orderBody}>
-          <Image source={{ uri: item.avatar }} style={styles.avatar} />
+          <Image source={require('../../assets/logo.png')} style={styles.avatar} />
           <View style={styles.orderInfo}>
-            <Text style={styles.customer}>{item.customer}</Text>
-            <Text style={styles.items}>{item.items}</Text>
+            <Text style={styles.customer}>{item.customerName}</Text>
+            <Text style={styles.items}>{item.itemsSummary}</Text>
             <View style={styles.metaRow}>
               <Ionicons
                 name="location-outline"
@@ -177,7 +121,7 @@ const OrderCard = ({ item, activeTab, navigation }) => {
                 color={COLORS.muted}
               />
               <Text style={styles.address} numberOfLines={1}>
-                {item.address}
+                {item.addressText || 'Address unavailable'}
               </Text>
             </View>
           </View>
@@ -189,30 +133,42 @@ const OrderCard = ({ item, activeTab, navigation }) => {
             <Ionicons name="time-outline" size={14} color={COLORS.muted} />
             <Text style={styles.time}>{item.time}</Text>
             <View style={styles.divider} />
-            <Text style={styles.total}>{item.total}</Text>
+            <Text style={styles.total}>{item.totalText}</Text>
           </View>
-          {activeTab === 'Active' && (
+          {activeTab === 'New' && (
             <View style={styles.actionButtons}>
               <Pressable
                 style={[styles.actionBtn, { backgroundColor: COLORS.success }]}
-                onPress={() => alert(`Mark ${item.id} as ready`)}
+                disabled={busy}
+                onPress={() => onAction(item, 'accept')}
               >
-                <Text style={styles.actionText}>Ready</Text>
+                <Text style={styles.actionText}>Accept</Text>
               </Pressable>
               <Pressable
                 style={[styles.actionBtn, { backgroundColor: '#ef4444' }]}
-                onPress={() => alert(`Cancel ${item.id}`)}
+                disabled={busy}
+                onPress={() => onAction(item, 'reject')}
               >
-                <Text style={styles.actionText}>Cancel</Text>
+                <Text style={styles.actionText}>Reject</Text>
               </Pressable>
             </View>
           )}
-          {activeTab === 'Upcoming' && (
+          {activeTab === 'Active' && item.status === 'confirmed' && (
             <Pressable
               style={[styles.actionBtn, { backgroundColor: COLORS.primary }]}
-              onPress={() => alert(`Start preparing ${item.id}`)}
+              disabled={busy}
+              onPress={() => onAction(item, 'preparing')}
             >
-              <Text style={styles.actionText}>Start</Text>
+              <Text style={styles.actionText}>Start Preparing</Text>
+            </Pressable>
+          )}
+          {activeTab === 'Active' && item.status === 'preparing' && (
+            <Pressable
+              style={[styles.actionBtn, { backgroundColor: COLORS.success }]}
+              disabled={busy}
+              onPress={() => onAction(item, 'ready_for_pickup')}
+            >
+              <Text style={styles.actionText}>Ready for Pickup</Text>
             </Pressable>
           )}
         </View>
@@ -225,38 +181,104 @@ const OrderCard = ({ item, activeTab, navigation }) => {
 const OrdersScreen = ({ navigation }) => {
   const [activeTab, setActiveTab] = useState('Active');
   const [searchQuery, setSearchQuery] = useState('');
-  const [orders, setOrders] = useState(DUMMY_ORDERS);
-  const [filteredOrders, setFilteredOrders] = useState(
-    DUMMY_ORDERS[activeTab] || [],
-  );
+  const [orders, setOrders] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busyOrderId, setBusyOrderId] = useState(null);
 
   // Animation for tab indicator
   const translateX = useRef(new Animated.Value(0)).current;
 
-  // Update filtered orders when tab or search changes
-  useEffect(() => {
-    const currentOrders = orders[activeTab] || [];
-    if (searchQuery.trim()) {
-      const filtered = currentOrders.filter(
-        order =>
-          order.customer.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          order.items.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          order.id.toLowerCase().includes(searchQuery.toLowerCase()),
-      );
-      setFilteredOrders(filtered);
-    } else {
-      setFilteredOrders(currentOrders);
+  const loadOrders = useCallback(async () => {
+    try {
+      const response = await tiffinHouseApi.getOrders({ limit: 100 });
+      setOrders((response.data?.data || []).map(normalizeTiffinOrder));
+    } catch (error) {
+      Alert.alert('Orders unavailable', error.message || 'Unable to load orders');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
-  }, [activeTab, searchQuery, orders]);
+  }, []);
 
-  // ─── PULL‑TO‑REFRESH ─────────────────────────────────────
+  useEffect(() => {
+    loadOrders();
+  }, [loadOrders]);
+
+  useEffect(() => {
+    let active = true;
+    let currentSocket;
+    const refreshOrders = () => {
+      if (active) loadOrders();
+    };
+    connectTiffinHouseSocket()
+      .then(socket => {
+        if (!active || !socket) return;
+        currentSocket = socket;
+        socket.on('order:new', refreshOrders);
+        socket.on('order:updated', refreshOrders);
+      })
+      .catch(error => {
+        if (active) {
+          Alert.alert('Live orders unavailable', error.message || 'Socket connection failed');
+        }
+      });
+
+    return () => {
+      active = false;
+      currentSocket?.off('order:new', refreshOrders);
+      currentSocket?.off('order:updated', refreshOrders);
+    };
+  }, [loadOrders]);
+
+  const matchingStatus = order => {
+    if (activeTab === 'New') return order.status === 'placed';
+    if (activeTab === 'Active') {
+      return [
+        'confirmed',
+        'preparing',
+        'ready_for_pickup',
+        'rider_assigned',
+        'picked_up',
+        'on_the_way',
+      ].includes(order.status);
+    }
+    if (activeTab === 'Completed') return order.status === 'delivered';
+    return ['cancelled', 'rejected'].includes(order.status);
+  };
+  const filteredOrders = orders.filter(order => {
+    const query = searchQuery.trim().toLowerCase();
+    return (
+      matchingStatus(order) &&
+      (!query ||
+        order.customerName.toLowerCase().includes(query) ||
+        order.itemsSummary.toLowerCase().includes(query) ||
+        order.displayId.toLowerCase().includes(query))
+    );
+  });
+
+  const handleAction = async (order, action) => {
+    if (busyOrderId) return;
+    setBusyOrderId(order.id);
+    try {
+      if (action === 'accept') {
+        await tiffinHouseApi.acceptOrder(order.id);
+      } else if (action === 'reject') {
+        await tiffinHouseApi.rejectOrder(order.id, 'Rejected by kitchen');
+      } else {
+        await tiffinHouseApi.updateOrderStatus(order.id, action);
+      }
+      await loadOrders();
+    } catch (error) {
+      Alert.alert('Order update failed', error.message || 'Please refresh and retry');
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
   const onRefresh = () => {
     setRefreshing(true);
-    setTimeout(() => {
-      setOrders(DUMMY_ORDERS);
-      setRefreshing(false);
-    }, 1500);
+    loadOrders();
   };
 
   // ─── RENDER: EMPTY STATE ────────────────────────────────
@@ -267,8 +289,8 @@ const OrdersScreen = ({ navigation }) => {
       <Text style={styles.emptySubtitle}>
         {activeTab === 'Active'
           ? 'You have no active orders right now.'
-          : activeTab === 'Upcoming'
-          ? 'No upcoming orders scheduled.'
+          : activeTab === 'New'
+          ? 'No new orders need your response.'
           : activeTab === 'Completed'
           ? 'Your completed orders will appear here.'
           : 'No cancelled orders.'}
@@ -278,12 +300,25 @@ const OrdersScreen = ({ navigation }) => {
 
   // ─── RENDER: TABS ────────────────────────────────────────
   const renderTabs = () => {
-    const tabWidth = width / TAB_DATA.length - 16;
     return (
       <View style={styles.tabContainer}>
         {TAB_DATA.map((tab, index) => {
           const isActive = activeTab === tab.id;
-          const count = (orders[tab.id] || []).length;
+          const count = orders.filter(order => {
+            if (tab.id === 'New') return order.status === 'placed';
+            if (tab.id === 'Active') {
+              return [
+                'confirmed',
+                'preparing',
+                'ready_for_pickup',
+                'rider_assigned',
+                'picked_up',
+                'on_the_way',
+              ].includes(order.status);
+            }
+            if (tab.id === 'Completed') return order.status === 'delivered';
+            return ['cancelled', 'rejected'].includes(order.status);
+          }).length;
           return (
             <Pressable
               key={tab.id}
@@ -326,12 +361,7 @@ const OrdersScreen = ({ navigation }) => {
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Orders</Text>
-          <Pressable
-            style={styles.filterButton}
-            onPress={() => alert('Search / Filter')}
-          >
-            <Ionicons name="search-outline" size={22} color={COLORS.title} />
-          </Pressable>
+          <Text style={styles.headerCount}>{orders.length} total</Text>
         </View>
 
         {/* Search Bar */}
@@ -355,28 +385,34 @@ const OrdersScreen = ({ navigation }) => {
         {renderTabs()}
 
         {/* Orders List with Pull‑to‑Refresh */}
-        <FlatList
-          data={filteredOrders}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <OrderCard
-              item={item}
-              activeTab={activeTab}
-              navigation={navigation}
-            />
-          )}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={renderEmpty}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
-            />
-          }
-        />
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+        ) : (
+          <FlatList
+            data={filteredOrders}
+            keyExtractor={item => item.id}
+            renderItem={({ item }) => (
+              <OrderCard
+                item={item}
+                activeTab={activeTab}
+                navigation={navigation}
+                onAction={handleAction}
+                busy={busyOrderId !== null}
+              />
+            )}
+            contentContainerStyle={styles.listContent}
+            ListEmptyComponent={renderEmpty}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                colors={[COLORS.primary]}
+                tintColor={COLORS.primary}
+              />
+            }
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -399,6 +435,8 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: COLORS.title,
   },
+  headerCount: { color: COLORS.muted, fontSize: 13 },
+  loader: { flex: 1, marginTop: 40 },
   filterButton: {
     width: 40,
     height: 40,

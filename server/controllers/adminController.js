@@ -799,129 +799,17 @@ const deleteImageFile = (imagePath) => {
     console.log(`🗑️ Deleted image: ${fullPath}`);
   }
 };
-export const getFoodCategories = async (req, res) => {
-  try {
-    const { page = 1, limit = 10, search = "" } = req.query;
-    const query = search ? { name: { $regex: search, $options: "i" } } : {};
-    const total = await FoodCategory.countDocuments(query);
-    const data = await FoodCategory.find(query)
-      .sort({ displayOrder: 1, name: 1 })
-      .skip((page - 1) * limit)
-      .limit(parseInt(limit));
-    res.json({
-      success: true,
-      data,
-      totalPages: Math.ceil(total / limit),
-      currentPage: parseInt(page),
-    });
-  } catch (error) {
-    console.error("❌ getFoodCategories error:", error);
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const createFoodCategory = async (req, res) => {
-  try {
-    const { name, icon, displayOrder, isActive } = req.body;
-
-    // Validate required fields
-    if (!name || !name.trim()) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Name is required" });
-    }
-
-    // Check duplicate (case-insensitive)
-    const existing = await FoodCategory.findOne({
-      name: { $regex: new RegExp(`^${name.trim()}$`, "i") },
-    });
-    if (existing) {
-      return res
-        .status(409)
-        .json({ success: false, message: "Category already exists" });
-    }
-
-    // Build category data
-    const categoryData = {
-      name: name.trim(),
-      icon: icon || "🍽️",
-      displayOrder: Number(displayOrder) || 0,
-      isActive: isActive === "true" || isActive === true,
-    };
-
-    // If file uploaded, save path
-    if (req.file) {
-      categoryData.image = `/uploads/categories/${req.file.filename}`;
-    }
-
-    const category = new FoodCategory(categoryData);
-    await category.save();
-
-    res.status(201).json({ success: true, data: category });
-  } catch (error) {
-    console.error("❌ createFoodCategory error:", error);
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const updateFoodCategory = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { name, icon, displayOrder, isActive } = req.body;
-
-    const category = await FoodCategory.findById(id);
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
-
-    // Update fields
-    if (name !== undefined) category.name = name.trim();
-    if (icon !== undefined) category.icon = icon;
-    if (displayOrder !== undefined)
-      category.displayOrder = Number(displayOrder);
-    if (isActive !== undefined)
-      category.isActive = isActive === "true" || isActive === true;
-
-    // If new image uploaded, delete old one and set new path
-    if (req.file) {
-      if (category.image) {
-        deleteImageFile(category.image); // delete old image from disk
-      }
-      category.image = `/uploads/categories/${req.file.filename}`;
-    }
-
-    await category.save();
-    res.json({ success: true, data: category });
-  } catch (error) {
-    console.error("❌ updateFoodCategory error:", error);
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
-
-export const deleteFoodCategory = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const category = await FoodCategory.findById(id);
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
-
-    // Delete associated image file if exists
-    if (category.image) {
-      deleteImageFile(category.image);
-    }
-
-    await category.deleteOne();
-    res.json({ success: true, message: "Category deleted successfully" });
-  } catch (error) {
-    console.error("❌ deleteFoodCategory error:", error);
-    res.status(500).json({ success: false, message: error.message });
-  }
-};
+export {
+  getGlobalCategories as getFoodCategories,
+  createGlobalCategory as createFoodCategory,
+  updateGlobalCategory as updateFoodCategory,
+  deleteGlobalCategory as deleteFoodCategory,
+  patchGlobalCategoryStatus,
+  getGlobalCategories,
+  createGlobalCategory,
+  updateGlobalCategory,
+  deleteGlobalCategory,
+} from "./adminGlobalCategoryController.js";
 /* ====================================================
    RIDER LOCATIONS
 ==================================================== */

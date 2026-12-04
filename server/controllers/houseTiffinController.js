@@ -12,20 +12,130 @@ import Transaction from "../models/Transaction.js";
 import Payout from "../models/Payout.js";
 import Review from "../models/Review.js";
 import Notification from "../models/notification.js";
+import NotificationRead from "../models/notificationRead.js";
+import VendorSettlement from "../models/VendorSettlement.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import Vendor from "../models/vendor.js";
+import { getFinancialSettingsAt } from "../services/financialConfigurationService.js";
+import {
+  calculatePercentagePaise,
+  fromPaise,
+  toPaise,
+} from "../utils/money.js";
+import { transitionParentedSubOrder } from "../services/multiVendorOrderService.js";
+import { requestRefundForOrder } from "../services/orderFinancialService.js";
+import { releaseSettlementForDeliveredOrder } from "../services/paymentService.js";
+import { createAdminEventNotification } from "../services/notificationService.js";
 
 // ─── Helper: Send OTP (mock) ──────────────────────────────
 // In production, integrate with SMS/email gateway.
-const sendOtpService = (identifier, otp) => {
-  console.log(`📱 Sending OTP ${otp} to ${identifier}`);
+const sendOtpService = () => {
   // Simulate success
   return true;
 };
 
+export const getSettlements = async (req, res) => {
+  try {
+    const settlements = await VendorSettlement.find({
+      vendorId: req.user._id,
+      vendorType: "tiffinHouse",
+    })
+      .populate("orderId", "orderNumber status createdAt")
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    res.status(200).json({
+      success: true,
+      data: settlements.map((settlement) => ({
+        ...settlement,
+        grossAmountPaise: toPaise(settlement.grossAmount),
+        commissionPaise: toPaise(settlement.commission),
+        refundAmountPaise: toPaise(settlement.refundAmount || 0),
+        vendorRefundAmountPaise: toPaise(settlement.vendorRefundAmount || 0),
+        netPayablePaise: toPaise(settlement.netPayable),
+      })),
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // Temporary OTP store (use Redis in production)
 const otpStore = new Map(); // key: phone/email, value: { otp, expires }
+
+const createUserNotification = async (
+  req,
+  {
+    recipientId,
+    senderId,
+    senderType = "system",
+    senderName = "",
+    title,
+    message,
+    type = "order",
+    data = {},
+  },
+) => {
+  const notification = await Notification.create({
+    sender: {
+      id: senderId || req.user._id,
+      type: senderType,
+      name: senderName,
+    },
+    title,
+    message,
+    type,
+    audience: { type: "users", userIds: [recipientId] },
+    action: { label: "", url: "" },
+  });
+  req.app
+    .get("io")
+    ?.to(`user:${recipientId}`)
+    .emit("notification:new", {
+      ...notification.toObject(),
+      data,
+    });
+  return notification;
+};
+
+const transitionHouseOrder = async (order, nextStatus, extraUpdate = {}) => {
+  const transitions = {
+    placed: ["confirmed", "rejected", "cancelled"],
+    confirmed: ["preparing", "cancelled"],
+    preparing: ["ready_for_pickup", "cancelled"],
+    ready_for_pickup: ["rider_assigned", "cancelled"],
+    rider_assigned: ["picked_up", "cancelled"],
+    picked_up: ["on_the_way", "delivered"],
+    on_the_way: ["delivered"],
+  };
+  if (!transitions[order.status]?.includes(nextStatus)) {
+    return null;
+  }
+  const timelineField = {
+    confirmed: "confirmedAt",
+    preparing: "preparationStartedAt",
+    ready_for_pickup: "readyAt",
+    picked_up: "pickedUpAt",
+    on_the_way: "onTheWayAt",
+    delivered: "deliveredAt",
+  }[nextStatus];
+  const update = {
+    status: nextStatus,
+    ...extraUpdate,
+  };
+  if (timelineField) update[`timeline.${timelineField}`] = new Date();
+  return Order.findOneAndUpdate(
+    {
+      _id: order._id,
+      vendor: order.vendor,
+      vendorType: "tiffinHouse",
+      status: order.status,
+    },
+    { $set: update },
+    { new: true, runValidators: true },
+  );
+};
 
 // ─── AUTH CONTROLLERS ──────────────────────────────────────
 
@@ -41,14 +151,22 @@ export const sendOtp = async (req, res) => {
     }
 
     // Check if user exists (optional – we send OTP for both login and registration)
-    const existing = await TiffinHouse.findOne({ $or: [{ phone }, { email }] });
     // We'll still send OTP regardless
 
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expires = Date.now() + 5 * 60 * 1000; // 5 min
     otpStore.set(identifier, { otp, expires });
+    // ADD THIS
+    if (process.env.NODE_ENV !== "production") {
+      console.log("================================");
+      console.log("🍱 FOODMITRA TIFFIN HOUSE OTP");
+      console.log("Phone/Email:", identifier);
+      console.log("Generated OTP:", otp);
+      console.log("Expires in: 5 minutes");
+      console.log("================================");
+    }
 
-    const sent = sendOtpService(identifier, otp);
+    const sent = sendOtpService();
     if (!sent) {
       return res
         .status(500)
@@ -57,6 +175,10 @@ export const sendOtp = async (req, res) => {
 
     res.status(200).json({ success: true, message: "OTP sent successfully" });
   } catch (error) {
+    console.error("[tiffin-house:otp-send] Failed", {
+      errorName: error.name,
+      errorCode: error.code,
+    });
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -80,25 +202,27 @@ export const verifyOtp = async (req, res) => {
     }
 
     // Find or create user
-    let tiffinHouse = await TiffinHouse.findOne({
-      $or: [{ phone }, { email }],
-    });
+    const identity = phone ? { phone } : { email: String(email).toLowerCase() };
+    let tiffinHouse = await TiffinHouse.findOne(identity);
     if (!tiffinHouse) {
-      // Create a minimal user – they will complete profile later
       tiffinHouse = new TiffinHouse({
-        phone: phone || "",
-        email: email || "",
-        ownerFirstName: "",
-        ownerLastName: "",
-        businessName: "",
+        ...identity,
       });
-      await tiffinHouse.save();
     }
+    if (!tiffinHouse.approvalStatus) {
+      tiffinHouse.approvalStatus = "pending";
+    }
+    if (phone) tiffinHouse.isPhoneVerified = true;
+    await tiffinHouse.save();
 
     // Generate JWT
+    const secret = process.env.JWT_HOUSE_TIFFIN_SECRET;
+    if (!secret) {
+      throw new Error("JWT_HOUSE_TIFFIN_SECRET is not configured");
+    }
     const token = jwt.sign(
-      { id: tiffinHouse._id, role: "tiffinHouse" },
-      process.env.JWT_SECRET || "your-secret-key",
+      { id: tiffinHouse._id, type: "houseTiffin", role: "tiffinHouse" },
+      secret,
       { expiresIn: "30d" },
     );
 
@@ -112,14 +236,25 @@ export const verifyOtp = async (req, res) => {
         id: tiffinHouse._id,
         email: tiffinHouse.email,
         phone: tiffinHouse.phone,
+        isPhoneVerified: tiffinHouse.isPhoneVerified,
+        businessName: tiffinHouse.businessName,
+        ownerFirstName: tiffinHouse.ownerFirstName,
+        approvalStatus: tiffinHouse.approvalStatus,
+        rejectionReason: tiffinHouse.rejectionReason,
         name:
           `${tiffinHouse.ownerFirstName} ${tiffinHouse.ownerLastName}`.trim() ||
           "",
-        hasProfile: !!(tiffinHouse.ownerFirstName && tiffinHouse.businessName),
+        hasProfile: Boolean(
+          tiffinHouse.ownerFirstName && tiffinHouse.businessName,
+        ),
       },
       message: "Login successful",
     });
   } catch (error) {
+    console.error("[tiffin-house:otp-verify] Failed", {
+      errorName: error.name,
+      errorCode: error.code,
+    });
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -138,8 +273,13 @@ export const resendOtp = async (req, res) => {
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     const expires = Date.now() + 5 * 60 * 1000;
     otpStore.set(identifier, { otp, expires });
+    // ADD THIS
+    if (process.env.NODE_ENV !== "production") {
+      console.log("🍱 FOODMITRA RESEND OTP:", otp);
+      console.log("Phone/Email:", identifier);
+    }
 
-    const sent = sendOtpService(identifier, otp);
+    const sent = sendOtpService();
     if (!sent) {
       return res
         .status(500)
@@ -169,10 +309,39 @@ export const createProfile = async (req, res) => {
       ownerLastName,
       businessName,
       email,
-      phone,
       address,
       location,
     } = req.body;
+
+    const normalizedOwnerFirstName =
+      typeof ownerFirstName === "string" ? ownerFirstName.trim() : "";
+    const normalizedBusinessName =
+      typeof businessName === "string" ? businessName.trim() : "";
+    const normalizedAddress =
+      typeof address === "string" ? { addressLine: address.trim() } : address;
+    const addressLine =
+      typeof normalizedAddress?.addressLine === "string"
+        ? normalizedAddress.addressLine.trim()
+        : "";
+    const latitude = Number(location?.lat);
+    const longitude = Number(location?.lng);
+    if (
+      !normalizedOwnerFirstName ||
+      !normalizedBusinessName ||
+      !addressLine ||
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Owner name, business name, address, and valid kitchen coordinates are required",
+      });
+    }
 
     const tiffinHouse = await TiffinHouse.findById(userId);
     if (!tiffinHouse) {
@@ -181,25 +350,46 @@ export const createProfile = async (req, res) => {
         .json({ success: false, message: "User not found" });
     }
 
-    if (ownerFirstName) tiffinHouse.ownerFirstName = ownerFirstName;
-    if (ownerLastName) tiffinHouse.ownerLastName = ownerLastName;
-    if (businessName) tiffinHouse.businessName = businessName;
+    tiffinHouse.ownerFirstName = normalizedOwnerFirstName;
+    tiffinHouse.ownerLastName =
+      typeof ownerLastName === "string" ? ownerLastName.trim() : "";
+    tiffinHouse.businessName = normalizedBusinessName;
     if (email) tiffinHouse.email = email;
-    if (phone) tiffinHouse.phone = phone;
-    if (address) tiffinHouse.address = address;
-    if (location) {
-      tiffinHouse.location = {
-        type: "Point",
-        coordinates: [location.lng, location.lat],
-      };
+    tiffinHouse.address = { ...normalizedAddress, addressLine };
+    if (!tiffinHouse.approvalStatus) {
+      tiffinHouse.approvalStatus = "pending";
     }
+    tiffinHouse.location = {
+      type: "Point",
+      coordinates: [longitude, latitude],
+    };
+    tiffinHouse.latitude = latitude;
+    tiffinHouse.longitude = longitude;
+    tiffinHouse.locationStatus = "submitted";
+    tiffinHouse.locationUpdatedAt = new Date();
 
     await tiffinHouse.save();
+    await createAdminEventNotification({
+      dedupeKey: `tiffin-house-registration:${tiffinHouse._id}`,
+      senderId: tiffinHouse._id,
+      senderType: "vendor",
+      senderName: normalizedBusinessName,
+      title: "New Tiffin House registration",
+      message: `${normalizedBusinessName} is waiting for approval.`,
+      type: "vendor",
+      relatedEntityId: tiffinHouse._id,
+      relatedEntityType: "tiffinHouse",
+    });
 
     res
       .status(201)
       .json({ success: true, message: "Profile created", data: tiffinHouse });
   } catch (error) {
+    console.error("[tiffin-house:profile-create] Failed", {
+      accountId: req.user?._id?.toString(),
+      errorName: error.name,
+      errorCode: error.code,
+    });
     res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -224,9 +414,23 @@ export const getProfile = async (req, res) => {
 // updateProfile
 export const updateProfile = async (req, res) => {
   try {
-    const updates = req.body;
-    delete updates.password;
-    delete updates._id;
+    const allowedFields = [
+      "ownerFirstName",
+      "ownerLastName",
+      "email",
+      "businessName",
+      "description",
+      "address",
+      "profileImage",
+    ];
+    const updates = Object.fromEntries(
+      allowedFields
+        .filter((field) => Object.hasOwn(req.body, field))
+        .map((field) => [field, req.body[field]]),
+    );
+    if (typeof updates.address === "string") {
+      updates.address = { addressLine: updates.address };
+    }
 
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
@@ -298,20 +502,39 @@ export const deleteProfileImage = async (req, res) => {
 export const updateLocation = async (req, res) => {
   try {
     const { lat, lng } = req.body;
-    if (!lat || !lng) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Latitude and longitude required" });
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    if (
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid latitude and longitude required",
+      });
     }
 
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       {
-        location: { type: "Point", coordinates: [lng, lat] },
-        updatedAt: Date.now(),
+        $set: {
+          location: { type: "Point", coordinates: [longitude, latitude] },
+          latitude,
+          longitude,
+          locationStatus: "submitted",
+          locationUpdatedAt: new Date(),
+          updatedAt: Date.now(),
+        },
       },
-      { new: true },
+      { new: true, runValidators: true },
     );
+    if (!tiffinHouse) {
+      return res.status(404).json({ success: false, message: "Tiffin House not found" });
+    }
 
     res
       .status(200)
@@ -336,12 +559,70 @@ export const getLocation = async (req, res) => {
 // updateAddress
 export const updateAddress = async (req, res) => {
   try {
-    const address = req.body;
+    const address = req.body?.address || req.body;
+    if (!address || typeof address !== "object") {
+      return res.status(400).json({
+        success: false,
+        message: "Valid address data required",
+      });
+    }
+    const addressLine =
+      (typeof address.addressLine === "string" && address.addressLine.trim()) ||
+      (typeof address.fullAddress === "string" && address.fullAddress.trim()) ||
+      "";
+    if (!addressLine) {
+      return res.status(400).json({
+        success: false,
+        message: "Full address is required",
+      });
+    }
+    const allowedFields = [
+      "addressLine",
+      "fullAddress",
+      "houseNumber",
+      "street",
+      "area",
+      "locality",
+      "landmark",
+      "city",
+      "state",
+      "pincode",
+      "country",
+    ];
+    const normalizedAddress = {};
+    for (const field of allowedFields) {
+      if (!Object.hasOwn(address, field)) continue;
+      if (typeof address[field] !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: `Address field "${field}" must be text`,
+        });
+      }
+      normalizedAddress[field] = address[field].trim();
+    }
+    normalizedAddress.addressLine = addressLine;
+    normalizedAddress.fullAddress =
+      normalizedAddress.fullAddress || addressLine;
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
-      { address, updatedAt: Date.now() },
-      { new: true },
+      {
+        $set: {
+          ...Object.fromEntries(
+            Object.entries(normalizedAddress).map(([field, value]) => [
+              `address.${field}`,
+              value,
+            ]),
+          ),
+          locationStatus: "submitted",
+          locationUpdatedAt: new Date(),
+          updatedAt: Date.now(),
+        },
+      },
+      { new: true, runValidators: true },
     );
+    if (!tiffinHouse) {
+      return res.status(404).json({ success: false, message: "Tiffin House not found" });
+    }
     res
       .status(200)
       .json({ success: true, message: "Address updated", data: tiffinHouse });
@@ -401,7 +682,13 @@ export const createTiffin = async (req, res) => {
       calories,
       preparationTime,
     } = req.body;
-    if (!name || !price) {
+    const numericPrice = Number(price);
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0
+    ) {
       return res
         .status(400)
         .json({ success: false, message: "Name and price are required" });
@@ -409,10 +696,10 @@ export const createTiffin = async (req, res) => {
 
     const tiffin = new Tiffin({
       tiffinHouse: req.user._id,
-      name,
-      description,
-      price,
-      image,
+      name: name.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+      price: numericPrice,
+      image: typeof image === "string" ? image.trim() : "",
       category,
       isAvailable,
       mealType,
@@ -433,7 +720,9 @@ export const createTiffin = async (req, res) => {
 // getMyTiffins
 export const getMyTiffins = async (req, res) => {
   try {
-    const tiffins = await Tiffin.find({ tiffinHouse: req.user._id });
+    const tiffins = await Tiffin.find({ tiffinHouse: req.user._id }).sort({
+      createdAt: -1,
+    });
     res.status(200).json({ success: true, data: tiffins });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -460,7 +749,41 @@ export const getTiffinById = async (req, res) => {
 export const updateTiffin = async (req, res) => {
   try {
     const { id } = req.params;
-    const updates = req.body;
+    const allowedFields = [
+      "name",
+      "description",
+      "price",
+      "image",
+      "category",
+      "isAvailable",
+      "mealType",
+      "isSubscriptionItem",
+      "calories",
+      "preparationTime",
+    ];
+    const updates = Object.fromEntries(
+      allowedFields
+        .filter((field) => Object.hasOwn(req.body, field))
+        .map((field) => [field, req.body[field]]),
+    );
+    if (Object.hasOwn(updates, "name")) {
+      if (typeof updates.name !== "string" || !updates.name.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Meal name cannot be empty",
+        });
+      }
+      updates.name = updates.name.trim();
+    }
+    if (Object.hasOwn(updates, "price")) {
+      updates.price = Number(updates.price);
+      if (!Number.isFinite(updates.price) || updates.price <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Price must be greater than zero",
+        });
+      }
+    }
     const tiffin = await Tiffin.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: updates, updatedAt: Date.now() },
@@ -483,16 +806,21 @@ export const updateTiffin = async (req, res) => {
 export const deleteTiffin = async (req, res) => {
   try {
     const { id } = req.params;
-    const tiffin = await Tiffin.findOneAndDelete({
-      _id: id,
-      tiffinHouse: req.user._id,
-    });
+    const tiffin = await Tiffin.findOneAndUpdate(
+      { _id: id, tiffinHouse: req.user._id },
+      { $set: { isAvailable: false, updatedAt: new Date() } },
+      { new: true },
+    );
     if (!tiffin) {
       return res
         .status(404)
         .json({ success: false, message: "Tiffin not found" });
     }
-    res.status(200).json({ success: true, message: "Tiffin deleted" });
+    res.status(200).json({
+      success: true,
+      message: "Tiffin deactivated",
+      data: tiffin,
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -584,6 +912,21 @@ export const getDailyMenu = async (req, res) => {
 export const updateMealTimings = async (req, res) => {
   try {
     const { breakfast, lunch, dinner } = req.body;
+    const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    const isValidTiming = (timing) =>
+      timing &&
+      typeof timing.start === "string" &&
+      typeof timing.end === "string" &&
+      ((timing.start === "" && timing.end === "") ||
+        (timePattern.test(timing.start) &&
+          timePattern.test(timing.end) &&
+          timing.start < timing.end));
+    if (![breakfast, lunch, dinner].every(isValidTiming)) {
+      return res.status(400).json({
+        success: false,
+        message: "Meal timings must use valid 24-hour start and end times",
+      });
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { mealTimings: { breakfast, lunch, dinner }, updatedAt: Date.now() },
@@ -601,20 +944,27 @@ export const updateMealTimings = async (req, res) => {
 
 export const updateWeeklyAvailability = async (req, res) => {
   try {
-    const { monday, tuesday, wednesday, thursday, friday, saturday, sunday } =
-      req.body;
+    const dayKeys = [
+      "monday",
+      "tuesday",
+      "wednesday",
+      "thursday",
+      "friday",
+      "saturday",
+      "sunday",
+    ];
+    if (!dayKeys.every((day) => typeof req.body[day] === "boolean")) {
+      return res.status(400).json({
+        success: false,
+        message: "Weekly availability must provide a boolean for every day",
+      });
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       {
-        weeklyAvailability: {
-          monday,
-          tuesday,
-          wednesday,
-          thursday,
-          friday,
-          saturday,
-          sunday,
-        },
+        weeklyAvailability: Object.fromEntries(
+          dayKeys.map((day) => [day, req.body[day]]),
+        ),
         updatedAt: Date.now(),
       },
       { new: true },
@@ -701,10 +1051,11 @@ export const addBankDetails = async (req, res) => {
   try {
     const { accountHolderName, bankName, accountNumber, ifscCode, upiId } =
       req.body;
-    if (!accountNumber || !ifscCode) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Account number and IFSC required" });
+    if (!accountNumber || !ifscCode || !accountHolderName) {
+      return res.status(400).json({
+        success: false,
+        message: "Account holder, account number and IFSC are required",
+      });
     }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
@@ -732,12 +1083,38 @@ export const addBankDetails = async (req, res) => {
 
 export const updateBankDetails = async (req, res) => {
   try {
-    const updates = req.body;
+    const allowedFields = [
+      "accountHolderName",
+      "bankName",
+      "accountNumber",
+      "ifscCode",
+      "upiId",
+    ];
+    const updates = Object.fromEntries(
+      allowedFields
+        .filter((field) => Object.hasOwn(req.body, field))
+        .map((field) => [field, req.body[field]]),
+    );
+    if (
+      (Object.hasOwn(updates, "accountNumber") &&
+        !String(updates.accountNumber).trim()) ||
+      (Object.hasOwn(updates, "ifscCode") && !String(updates.ifscCode).trim())
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Account number and IFSC cannot be empty",
+      });
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $set: { bankDetails: updates }, updatedAt: Date.now() },
       { new: true },
     );
+    if (!tiffinHouse) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found" });
+    }
     res.status(200).json({
       success: true,
       message: "Bank details updated",
@@ -753,6 +1130,11 @@ export const getBankDetails = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findById(req.user._id).select(
       "bankDetails",
     );
+    if (!tiffinHouse) {
+      return res
+        .status(404)
+        .json({ success: false, message: "User not found" });
+    }
     res.status(200).json({ success: true, data: tiffinHouse.bankDetails });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -764,11 +1146,35 @@ export const getBankDetails = async (req, res) => {
 export const updateOnlineStatus = async (req, res) => {
   try {
     const { isOnline } = req.body;
-    const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
-      req.user._id,
+    if (typeof isOnline !== "boolean") {
+      return res
+        .status(400)
+        .json({ success: false, message: "isOnline must be a boolean" });
+    }
+    const filter = { _id: req.user._id };
+    if (isOnline) {
+      filter.approvalStatus = "approved";
+      filter.isActive = true;
+    }
+    const tiffinHouse = await TiffinHouse.findOneAndUpdate(
+      filter,
       { isOnline, updatedAt: Date.now() },
       { new: true },
     );
+    if (!tiffinHouse) {
+      const existing = await TiffinHouse.findById(req.user._id).select(
+        "isActive",
+      );
+      if (!existing) {
+        return res
+          .status(404)
+          .json({ success: false, message: "User not found" });
+      }
+      return res.status(403).json({
+        success: false,
+        message: "Only active, approved Tiffin Houses can go online",
+      });
+    }
     res.status(200).json({
       success: true,
       message: `Online status set to ${isOnline}`,
@@ -795,7 +1201,11 @@ export const getOnlineStatus = async (req, res) => {
 // getNewOrders (pending)
 export const getNewOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ vendor: req.user._id, status: "placed" })
+    const orders = await Order.find({
+      vendor: req.user._id,
+      vendorType: "tiffinHouse",
+      status: "placed",
+    })
       .populate("customer", "name phone")
       .sort({ createdAt: -1 });
     res.status(200).json({ success: true, data: orders });
@@ -808,7 +1218,7 @@ export const getNewOrders = async (req, res) => {
 export const getMyOrders = async (req, res) => {
   try {
     const { status, limit = 50, page = 1 } = req.query;
-    const filter = { vendor: req.user._id };
+    const filter = { vendor: req.user._id, vendorType: "tiffinHouse" };
     if (status) filter.status = status;
 
     const orders = await Order.find(filter)
@@ -834,7 +1244,11 @@ export const getMyOrders = async (req, res) => {
 export const getOrderById = async (req, res) => {
   try {
     const { id } = req.params;
-    const order = await Order.findOne({ _id: id, vendor: req.user._id })
+    const order = await Order.findOne({
+      _id: id,
+      vendor: req.user._id,
+      vendorType: "tiffinHouse",
+    })
       .populate("customer", "name phone email")
       .populate("items.product", "name price image");
     if (!order) {
@@ -852,9 +1266,10 @@ export const getOrderById = async (req, res) => {
 export const acceptOrder = async (req, res) => {
   try {
     const { id } = req.params;
-    const order = await Order.findOne({
+    let order = await Order.findOne({
       _id: id,
       vendor: req.user._id,
+      vendorType: "tiffinHouse",
       status: "placed",
     });
     if (!order) {
@@ -863,18 +1278,87 @@ export const acceptOrder = async (req, res) => {
         .json({ success: false, message: "Order not found or not pending" });
     }
 
-    await order.updateOrderStatus("confirmed");
-    await order.calculateCommission(10); // example commission
+    if (order.parentOrderId) {
+      const transitioned = await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        vendorId: req.user._id,
+        vendorType: "tiffinHouse",
+        expectedStatus: "placed",
+        status: "confirmed",
+        deadlineAfter: new Date(),
+        update: { "timeline.confirmedAt": new Date() },
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for acceptance",
+        });
+      }
+      order = transitioned;
+    } else {
+      if (
+        order.vendorAcceptanceDeadlineAt &&
+        order.vendorAcceptanceDeadlineAt <= new Date()
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for acceptance",
+        });
+      }
+      const transitioned = await transitionHouseOrder(order, "confirmed");
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for acceptance",
+        });
+      }
+      order = transitioned;
+    }
+    if (order.financialSnapshot?.commissionPaise === undefined) {
+      const [tiffinHouse, financialConfig] = await Promise.all([
+        TiffinHouse.findById(req.user._id).select("commissionOverrideBps"),
+        getFinancialSettingsAt(order.createdAt || new Date()),
+      ]);
+      const commissionBps =
+        tiffinHouse?.commissionOverrideBps ??
+        financialConfig.settings.tiffinCommissionBps;
+      const commissionBasePaise = toPaise(order.pricing.itemTotal);
+      const commissionPaise = calculatePercentagePaise(
+        commissionBasePaise,
+        commissionBps,
+      );
+      const vendorPayablePaise = Math.max(
+        commissionBasePaise - commissionPaise,
+        0,
+      );
+      order.commission = {
+        percentage: commissionBps / 100,
+        amount: fromPaise(commissionPaise),
+        vendorEarning: fromPaise(vendorPayablePaise),
+      };
+      order.financialSnapshot = {
+        ...order.financialSnapshot?.toObject?.(),
+        configurationVersion: financialConfig.version,
+        commissionBps,
+        commissionBasePaise,
+        commissionPaise,
+        vendorPayablePaise,
+        capturedAt: new Date(),
+      };
+      await order.save();
+    }
 
     // Create notification for customer
-    await Notification.create({
-      vendor: req.user._id,
-      customer: order.customer,
-      order: order._id,
+    await createUserNotification(req, {
+      recipientId: order.customer,
+      senderId: req.user._id,
+      senderType: "vendor",
+      senderName: req.user.businessName || "",
       title: "Order Accepted",
       message: `Your order #${order.orderNumber} has been accepted and is being prepared.`,
       type: "order",
-      data: { status: "confirmed" },
+      data: { orderId: order._id, status: "confirmed" },
     });
 
     res
@@ -890,9 +1374,10 @@ export const rejectOrder = async (req, res) => {
   try {
     const { id } = req.params;
     const { reason } = req.body;
-    const order = await Order.findOne({
+    let order = await Order.findOne({
       _id: id,
       vendor: req.user._id,
+      vendorType: "tiffinHouse",
       status: "placed",
     });
     if (!order) {
@@ -901,23 +1386,71 @@ export const rejectOrder = async (req, res) => {
         .json({ success: false, message: "Order not found or not pending" });
     }
 
-    await order.updateOrderStatus("rejected");
-    order.cancellation = {
+    const transitions = {
+      placed: ["confirmed", "rejected", "cancelled"],
+      confirmed: ["preparing", "cancelled"],
+      preparing: ["ready_for_pickup", "cancelled"],
+      ready_for_pickup: ["rider_assigned", "picked_up", "cancelled"],
+      rider_assigned: ["picked_up", "cancelled"],
+      picked_up: ["on_the_way", "delivered"],
+      on_the_way: ["delivered"],
+    };
+    if (!transitions[order.status]?.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid transition from ${order.status} to ${status}`,
+      });
+    }
+
+    const cancellation = {
       cancelledBy: "vendor",
       reason: reason || "Rejected by vendor",
       cancelledAt: new Date(),
     };
-    await order.save();
+    if (order.parentOrderId) {
+      const transitioned = await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        vendorId: req.user._id,
+        vendorType: "tiffinHouse",
+        expectedStatus: "placed",
+        status: "rejected",
+        update: { cancellation },
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for rejection",
+        });
+      }
+      order = transitioned;
+    } else {
+      const transitioned = await transitionHouseOrder(order, "rejected", {
+        cancellation,
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for rejection",
+        });
+      }
+      order = transitioned;
+    }
+    await requestRefundForOrder(order, {
+      reason: cancellation.reason,
+      initiatedBy: "system",
+    });
 
     // Notify customer
-    await Notification.create({
-      vendor: req.user._id,
-      customer: order.customer,
-      order: order._id,
+    await createUserNotification(req, {
+      recipientId: order.customer,
+      senderId: req.user._id,
+      senderType: "vendor",
+      senderName: req.user.businessName || "",
       title: "Order Rejected",
       message: `Your order #${order.orderNumber} has been rejected. Reason: ${reason || "No reason provided"}`,
       type: "order",
-      data: { status: "rejected" },
+      data: { orderId: order._id, status: "rejected" },
     });
 
     res
@@ -933,57 +1466,137 @@ export const updateOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    const allowed = [
-      "preparing",
-      "ready_for_pickup",
-      "rider_assigned",
-      "picked_up",
-      "on_the_way",
-      "delivered",
-    ];
+    const allowed = ["preparing", "ready_for_pickup"];
     if (!allowed.includes(status)) {
       return res
         .status(400)
         .json({ success: false, message: "Invalid status" });
     }
 
-    const order = await Order.findOne({ _id: id, vendor: req.user._id });
+    let order = await Order.findOne({
+      _id: id,
+      vendor: req.user._id,
+      vendorType: "tiffinHouse",
+    });
     if (!order) {
       return res
         .status(404)
         .json({ success: false, message: "Order not found" });
     }
 
-    // Use the model's method
-    await order.updateOrderStatus(status);
+    if (order.parentOrderId) {
+      const timelineKey = {
+        preparing: "preparationStartedAt",
+        ready_for_pickup: "readyAt",
+        picked_up: "pickedUpAt",
+        on_the_way: "onTheWayAt",
+        delivered: "deliveredAt",
+      }[status];
+      const transitioned = await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        vendorId: req.user._id,
+        vendorType: "tiffinHouse",
+        expectedStatus: order.status,
+        status,
+        update: timelineKey ? { [`timeline.${timelineKey}`]: new Date() } : {},
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order changed; refresh and retry",
+        });
+      }
+      order = transitioned;
+    } else {
+      const transitioned = await transitionHouseOrder(order, status);
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order changed; refresh and retry",
+        });
+      }
+      order = transitioned;
+    }
 
     // If delivered, create transaction
     if (status === "delivered") {
-      const transaction = new Transaction({
-        tiffinHouse: req.user._id,
+      await releaseSettlementForDeliveredOrder(order._id);
+      const earnedPaise = toPaise(
+        order.commission?.vendorEarning ?? order.pricing.itemTotal,
+      );
+      const existingTransaction = await Transaction.findOne({
         order: order._id,
-        amount: order.pricing.grandTotal,
         type: "credit",
-        description: `Order #${order.orderNumber} delivered`,
-        status: "completed",
       });
-      await transaction.save();
+      if (!existingTransaction) {
+        const idempotencyKey = `tiffin-order-credit:${String(order._id)}`;
+        try {
+          await Transaction.findOneAndUpdate(
+            { idempotencyKey },
+            {
+              $setOnInsert: {
+                idempotencyKey,
+                tiffinHouse: req.user._id,
+                order: order._id,
+                amount: fromPaise(earnedPaise),
+                amountPaise: earnedPaise,
+                financialSnapshot: order.financialSnapshot,
+                type: "credit",
+                description: `Order #${order.orderNumber} delivered`,
+                status: "completed",
+              },
+            },
+            { upsert: true, new: true, setDefaultsOnInsert: true },
+          );
+        } catch (error) {
+          if (error?.code !== 11000) throw error;
+          if (!(await Transaction.exists({ idempotencyKey }))) throw error;
+        }
+      }
 
-      // Update tiffinHouse stats
-      await TiffinHouse.findByIdAndUpdate(req.user._id, {
-        $inc: { totalOrders: 1, totalEarnings: order.pricing.grandTotal },
-      });
+      const [earningStats] = await Transaction.aggregate([
+        { $match: { tiffinHouse: req.user._id, status: "completed" } },
+        {
+          $group: {
+            _id: null,
+            totalOrders: {
+              $sum: { $cond: [{ $eq: ["$type", "credit"] }, 1, 0] },
+            },
+            credits: {
+              $sum: { $cond: [{ $eq: ["$type", "credit"] }, "$amount", 0] },
+            },
+            debits: {
+              $sum: { $cond: [{ $eq: ["$type", "debit"] }, "$amount", 0] },
+            },
+          },
+        },
+      ]);
+      await TiffinHouse.updateOne(
+        { _id: req.user._id },
+        {
+          $set: {
+            totalOrders: earningStats?.totalOrders || 0,
+            totalEarnings: Math.max(
+              Number(earningStats?.credits || 0) -
+                Number(earningStats?.debits || 0),
+              0,
+            ),
+          },
+        },
+      );
     }
 
     // Create notification
-    await Notification.create({
-      vendor: req.user._id,
-      customer: order.customer,
-      order: order._id,
+    await createUserNotification(req, {
+      recipientId: order.customer,
+      senderId: req.user._id,
+      senderType: "vendor",
+      senderName: req.user.businessName || "",
       title: `Order ${status.replace(/_/g, " ")}`,
       message: `Your order #${order.orderNumber} is now ${status.replace(/_/g, " ")}.`,
       type: "order",
-      data: { status },
+      data: { orderId: order._id, status },
     });
 
     res.status(200).json({
@@ -1001,35 +1614,72 @@ export const cancelOrder = async (req, res) => {
   try {
     const { id } = req.params;
     const { reason } = req.body;
-    const order = await Order.findOne({ _id: id, vendor: req.user._id });
+    let order = await Order.findOne({
+      _id: id,
+      vendor: req.user._id,
+      vendorType: "tiffinHouse",
+    });
     if (!order) {
       return res
         .status(404)
         .json({ success: false, message: "Order not found" });
     }
 
-    if (["delivered", "cancelled"].includes(order.status)) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Order cannot be cancelled" });
+    if (order.status !== "placed") {
+      return res.status(400).json({
+        success: false,
+        message: "Only unaccepted orders may be cancelled",
+      });
     }
 
-    await order.updateOrderStatus("cancelled");
-    order.cancellation = {
+    const cancellation = {
       cancelledBy: "vendor",
       reason: reason || "Cancelled by vendor",
       cancelledAt: new Date(),
     };
-    await order.save();
+    if (order.parentOrderId) {
+      const transitioned = await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        vendorId: req.user._id,
+        vendorType: "tiffinHouse",
+        expectedStatus: "placed",
+        status: "cancelled",
+        update: { cancellation },
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for cancellation",
+        });
+      }
+      order = transitioned;
+    } else {
+      const transitioned = await transitionHouseOrder(order, "cancelled", {
+        cancellation,
+      });
+      if (!transitioned) {
+        return res.status(409).json({
+          success: false,
+          message: "Order is no longer available for cancellation",
+        });
+      }
+      order = transitioned;
+    }
+    await requestRefundForOrder(order, {
+      reason: cancellation.reason,
+      initiatedBy: "system",
+    });
 
-    await Notification.create({
-      vendor: req.user._id,
-      customer: order.customer,
-      order: order._id,
+    await createUserNotification(req, {
+      recipientId: order.customer,
+      senderId: req.user._id,
+      senderType: "vendor",
+      senderName: req.user.businessName || "",
       title: "Order Cancelled",
       message: `Your order #${order.orderNumber} has been cancelled by the vendor.`,
       type: "order",
-      data: { status: "cancelled" },
+      data: { orderId: order._id, status: "cancelled" },
     });
 
     res
@@ -1046,20 +1696,36 @@ export const createSubscriptionPlan = async (req, res) => {
   try {
     const { name, description, price, duration, mealsPerDay, includes } =
       req.body;
-    if (!name || !price || !duration) {
+    const numericPrice = Number(price);
+    const numericDuration = Number(duration);
+    const numericMealsPerDay = Number(mealsPerDay ?? 1);
+    const normalizedIncludes = includes ?? [];
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0 ||
+      !Number.isInteger(numericDuration) ||
+      numericDuration <= 0 ||
+      !Number.isInteger(numericMealsPerDay) ||
+      numericMealsPerDay <= 0 ||
+      !Array.isArray(normalizedIncludes) ||
+      !normalizedIncludes.every((item) => typeof item === "string")
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Name, price, and duration required",
+        message:
+          "Valid name, price, duration, meals per day and includes required",
       });
     }
     const plan = new SubscriptionPlan({
       tiffinHouse: req.user._id,
-      name,
-      description,
-      price,
-      duration,
-      mealsPerDay: mealsPerDay || 1,
-      includes: includes || [],
+      name: name.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+      price: numericPrice,
+      duration: numericDuration,
+      mealsPerDay: numericMealsPerDay,
+      includes: normalizedIncludes.map((item) => item.trim()).filter(Boolean),
     });
     await plan.save();
     res.status(201).json({
@@ -1076,7 +1742,8 @@ export const getSubscriptionPlans = async (req, res) => {
   try {
     const plans = await SubscriptionPlan.find({
       tiffinHouse: req.user._id,
-      isActive: true,
+    }).sort({
+      createdAt: -1,
     });
     res.status(200).json({ success: true, data: plans });
   } catch (error) {
@@ -1087,11 +1754,74 @@ export const getSubscriptionPlans = async (req, res) => {
 export const updateSubscriptionPlan = async (req, res) => {
   try {
     const { id } = req.params;
-    const updates = req.body;
+    const allowedFields = [
+      "name",
+      "description",
+      "price",
+      "duration",
+      "mealsPerDay",
+      "includes",
+      "isActive",
+    ];
+    const updates = Object.fromEntries(
+      allowedFields
+        .filter((field) => Object.hasOwn(req.body, field))
+        .map((field) => [field, req.body[field]]),
+    );
+    if (Object.hasOwn(updates, "price")) {
+      updates.price = Number(updates.price);
+      if (!Number.isFinite(updates.price) || updates.price <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Price must be greater than zero",
+        });
+      }
+    }
+    if (Object.hasOwn(updates, "duration")) {
+      updates.duration = Number(updates.duration);
+      if (!Number.isInteger(updates.duration) || updates.duration <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Duration must be a positive number of days",
+        });
+      }
+    }
+    if (Object.hasOwn(updates, "mealsPerDay")) {
+      updates.mealsPerDay = Number(updates.mealsPerDay);
+      if (!Number.isInteger(updates.mealsPerDay) || updates.mealsPerDay <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Meals per day must be a positive integer",
+        });
+      }
+    }
+    if (Object.hasOwn(updates, "name")) {
+      if (typeof updates.name !== "string" || !updates.name.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Plan name cannot be empty",
+        });
+      }
+      updates.name = updates.name.trim();
+    }
+    if (Object.hasOwn(updates, "includes")) {
+      if (
+        !Array.isArray(updates.includes) ||
+        !updates.includes.every((item) => typeof item === "string")
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Includes must be a list of strings",
+        });
+      }
+      updates.includes = updates.includes
+        .map((item) => item.trim())
+        .filter(Boolean);
+    }
     const plan = await SubscriptionPlan.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: updates, updatedAt: Date.now() },
-      { new: true },
+      { new: true, runValidators: true },
     );
     if (!plan) {
       return res
@@ -1109,16 +1839,19 @@ export const updateSubscriptionPlan = async (req, res) => {
 export const deleteSubscriptionPlan = async (req, res) => {
   try {
     const { id } = req.params;
-    const plan = await SubscriptionPlan.findOneAndDelete({
-      _id: id,
-      tiffinHouse: req.user._id,
-    });
+    const plan = await SubscriptionPlan.findOneAndUpdate(
+      { _id: id, tiffinHouse: req.user._id },
+      { $set: { isActive: false, updatedAt: new Date() } },
+      { new: true },
+    );
     if (!plan) {
       return res
         .status(404)
         .json({ success: false, message: "Plan not found" });
     }
-    res.status(200).json({ success: true, message: "Plan deleted" });
+    res
+      .status(200)
+      .json({ success: true, message: "Plan deactivated", data: plan });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1207,6 +1940,73 @@ export const cancelSubscription = async (req, res) => {
 
 // ─── EARNINGS & TRANSACTIONS ──────────────────────────────
 
+const transactionAmountPaise = {
+  $cond: [
+    { $gt: ["$amountPaise", 0] },
+    "$amountPaise",
+    { $round: [{ $multiply: ["$amount", 100] }, 0] },
+  ],
+};
+
+const netTransactionPaise = {
+  $cond: [
+    { $eq: ["$type", "credit"] },
+    transactionAmountPaise,
+    { $multiply: [-1, transactionAmountPaise] },
+  ],
+};
+
+const aggregateTiffinEarnings = async ({
+  tiffinHouseId,
+  start,
+  end,
+  breakdown = false,
+}) => {
+  const pipeline = [
+    {
+      $match: {
+        vendorId: tiffinHouseId,
+        vendorType: "tiffinHouse",
+      },
+    },
+    {
+      $lookup: {
+        from: Order.collection.name,
+        localField: "orderId",
+        foreignField: "_id",
+        as: "order",
+      },
+    },
+    { $unwind: "$order" },
+    { $match: { "order.status": "delivered" } },
+    {
+      $addFields: {
+        earnedAt: {
+          $ifNull: ["$order.timeline.deliveredAt", "$order.createdAt"],
+        },
+      },
+    },
+  ];
+  const earnedAtFilter = {};
+  if (start) earnedAtFilter.$gte = start;
+  if (end) earnedAtFilter.$lte = end;
+  if (Object.keys(earnedAtFilter).length) {
+    pipeline.push({ $match: { earnedAt: earnedAtFilter } });
+  }
+  pipeline.push(
+    {
+      $group: {
+        _id: breakdown ? { $dayOfWeek: "$earnedAt" } : null,
+        totalPaise: {
+          $sum: { $round: [{ $multiply: ["$netPayable", 100] }, 0] },
+        },
+      },
+    },
+    { $sort: { _id: 1 } },
+  );
+  return VendorSettlement.aggregate(pipeline);
+};
+
 export const getTodayEarnings = async (req, res) => {
   try {
     const start = new Date();
@@ -1214,18 +2014,12 @@ export const getTodayEarnings = async (req, res) => {
     const end = new Date();
     end.setHours(23, 59, 59, 999);
 
-    const result = await Transaction.aggregate([
-      {
-        $match: {
-          tiffinHouse: req.user._id,
-          type: "credit",
-          status: "completed",
-          createdAt: { $gte: start, $lte: end },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const todayEarnings = result.length ? result[0].total : 0;
+    const result = await aggregateTiffinEarnings({
+      tiffinHouseId: req.user._id,
+      start,
+      end,
+    });
+    const todayEarnings = fromPaise(Number(result[0]?.totalPaise || 0));
     res.status(200).json({ success: true, data: { todayEarnings } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1236,27 +2030,21 @@ export const getWeeklyEarnings = async (req, res) => {
   try {
     const start = new Date();
     start.setDate(start.getDate() - 7);
-    const result = await Transaction.aggregate([
-      {
-        $match: {
-          tiffinHouse: req.user._id,
-          type: "credit",
-          status: "completed",
-          createdAt: { $gte: start },
-        },
-      },
-      {
-        $group: {
-          _id: { $dayOfWeek: "$createdAt" },
-          total: { $sum: "$amount" },
-        },
-      },
-      { $sort: { _id: 1 } },
-    ]);
-    const weeklyEarnings = result.reduce((acc, cur) => acc + cur.total, 0);
+    const result = await aggregateTiffinEarnings({
+      tiffinHouseId: req.user._id,
+      start,
+      breakdown: true,
+    });
+    const weeklyEarnings = fromPaise(
+      result.reduce((total, item) => total + Number(item.totalPaise || 0), 0),
+    );
+    const breakdown = result.map(({ _id, totalPaise }) => ({
+      _id,
+      total: fromPaise(Number(totalPaise || 0)),
+    }));
     res
       .status(200)
-      .json({ success: true, data: { weeklyEarnings, breakdown: result } });
+      .json({ success: true, data: { weeklyEarnings, breakdown } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1267,18 +2055,11 @@ export const getMonthlyEarnings = async (req, res) => {
     const start = new Date();
     start.setDate(1);
     start.setHours(0, 0, 0, 0);
-    const result = await Transaction.aggregate([
-      {
-        $match: {
-          tiffinHouse: req.user._id,
-          type: "credit",
-          status: "completed",
-          createdAt: { $gte: start },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const monthlyEarnings = result.length ? result[0].total : 0;
+    const result = await aggregateTiffinEarnings({
+      tiffinHouseId: req.user._id,
+      start,
+    });
+    const monthlyEarnings = fromPaise(Number(result[0]?.totalPaise || 0));
     res.status(200).json({ success: true, data: { monthlyEarnings } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1287,17 +2068,10 @@ export const getMonthlyEarnings = async (req, res) => {
 
 export const getTotalEarnings = async (req, res) => {
   try {
-    const result = await Transaction.aggregate([
-      {
-        $match: {
-          tiffinHouse: req.user._id,
-          type: "credit",
-          status: "completed",
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const totalEarnings = result.length ? result[0].total : 0;
+    const result = await aggregateTiffinEarnings({
+      tiffinHouseId: req.user._id,
+    });
+    const totalEarnings = fromPaise(Number(result[0]?.totalPaise || 0));
     res.status(200).json({ success: true, data: { totalEarnings } });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1353,11 +2127,11 @@ export const getPendingPayout = async (req, res) => {
 
 export const requestPayout = async (req, res) => {
   try {
-    const { amount } = req.body;
-    if (!amount || amount <= 0) {
+    const amountPaise = Number(req.body.amountPaise);
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
       return res
         .status(400)
-        .json({ success: false, message: "Valid amount required" });
+        .json({ success: false, message: "Valid amount in paise required" });
     }
 
     // Check if pending payout exists
@@ -1369,6 +2143,63 @@ export const requestPayout = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "You already have a pending payout request",
+      });
+    }
+
+    const [earnings, processedPayouts, pendingPayouts] = await Promise.all([
+      Transaction.aggregate([
+        {
+          $match: {
+            tiffinHouse: req.user._id,
+            type: { $in: ["credit", "debit"] },
+            status: "completed",
+          },
+        },
+        { $group: { _id: null, amountPaise: { $sum: netTransactionPaise } } },
+      ]),
+      Payout.aggregate([
+        { $match: { tiffinHouse: req.user._id, status: "processed" } },
+        {
+          $group: {
+            _id: null,
+            amountPaise: {
+              $sum: {
+                $cond: [
+                  { $gt: ["$amountPaise", 0] },
+                  "$amountPaise",
+                  { $round: [{ $multiply: ["$amount", 100] }, 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      Payout.aggregate([
+        { $match: { tiffinHouse: req.user._id, status: "pending" } },
+        {
+          $group: {
+            _id: null,
+            amountPaise: {
+              $sum: {
+                $cond: [
+                  { $gt: ["$amountPaise", 0] },
+                  "$amountPaise",
+                  { $round: [{ $multiply: ["$amount", 100] }, 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+    const availablePaise =
+      Number(earnings[0]?.amountPaise || 0) -
+      Number(processedPayouts[0]?.amountPaise || 0) -
+      Number(pendingPayouts[0]?.amountPaise || 0);
+    if (amountPaise > availablePaise) {
+      return res.status(400).json({
+        success: false,
+        message: "Payout amount exceeds available tiffin earnings",
       });
     }
 
@@ -1384,7 +2215,8 @@ export const requestPayout = async (req, res) => {
 
     const payout = new Payout({
       tiffinHouse: req.user._id,
-      amount,
+      amount: fromPaise(amountPaise),
+      amountPaise,
       bankDetails: tiffinHouse.bankDetails,
       status: "pending",
       requestDate: new Date(),
@@ -1437,10 +2269,44 @@ export const getMyRating = async (req, res) => {
 
 export const getNotifications = async (req, res) => {
   try {
-    const notifications = await Notification.find({ vendor: req.user._id })
+    const now = new Date();
+    const notifications = await Notification.find({
+      isActive: true,
+      $and: [
+        {
+          $or: [
+            { "audience.type": "all" },
+            {
+              "audience.type": "role",
+              "audience.roles": "houseTiffin",
+            },
+            {
+              "audience.type": "users",
+              "audience.userIds": req.user._id,
+            },
+          ],
+        },
+        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+      ],
+    })
       .sort({ createdAt: -1 })
-      .limit(50);
-    res.status(200).json({ success: true, data: notifications });
+      .limit(100)
+      .lean();
+    const reads = await NotificationRead.find({
+      userId: req.user._id,
+      userType: "houseTiffin",
+      notification: { $in: notifications.map(({ _id }) => _id) },
+    }).select("notification");
+    const readIds = new Set(
+      reads.map(({ notification }) => String(notification)),
+    );
+    res.status(200).json({
+      success: true,
+      data: notifications.map((notification) => ({
+        ...notification,
+        isRead: readIds.has(String(notification._id)),
+      })),
+    });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -1449,16 +2315,28 @@ export const getNotifications = async (req, res) => {
 export const markNotificationRead = async (req, res) => {
   try {
     const { id } = req.params;
-    const notification = await Notification.findOneAndUpdate(
-      { _id: id, vendor: req.user._id },
-      { isRead: true, readAt: new Date() },
-      { new: true },
-    );
+    const notification = await Notification.findOne({
+      _id: id,
+      isActive: true,
+      $or: [
+        { "audience.type": "all" },
+        { "audience.type": "role", "audience.roles": "houseTiffin" },
+        {
+          "audience.type": "users",
+          "audience.userIds": req.user._id,
+        },
+      ],
+    });
     if (!notification) {
       return res
         .status(404)
         .json({ success: false, message: "Notification not found" });
     }
+    await NotificationRead.findOneAndUpdate(
+      { notification: id, userId: req.user._id, userType: "houseTiffin" },
+      { $setOnInsert: { readAt: new Date() } },
+      { upsert: true, new: true },
+    );
     res.status(200).json({ success: true, data: notification });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1467,10 +2345,32 @@ export const markNotificationRead = async (req, res) => {
 
 export const markAllNotificationsRead = async (req, res) => {
   try {
-    await Notification.updateMany(
-      { vendor: req.user._id, isRead: false },
-      { isRead: true, readAt: new Date() },
-    );
+    const notifications = await Notification.find({
+      isActive: true,
+      $or: [
+        { "audience.type": "all" },
+        { "audience.type": "role", "audience.roles": "houseTiffin" },
+        {
+          "audience.type": "users",
+          "audience.userIds": req.user._id,
+        },
+      ],
+    }).select("_id");
+    if (notifications.length) {
+      await NotificationRead.bulkWrite(
+        notifications.map(({ _id }) => ({
+          updateOne: {
+            filter: {
+              notification: _id,
+              userId: req.user._id,
+              userType: "houseTiffin",
+            },
+            update: { $setOnInsert: { readAt: new Date() } },
+            upsert: true,
+          },
+        })),
+      );
+    }
     res
       .status(200)
       .json({ success: true, message: "All notifications marked as read" });
@@ -1494,10 +2394,12 @@ export const getDashboard = async (req, res) => {
     end.setHours(23, 59, 59, 999);
     const todayOrders = await Order.countDocuments({
       vendor: req.user._id,
+      vendorType: "tiffinHouse",
       createdAt: { $gte: start, $lte: end },
     });
     const pendingOrders = await Order.countDocuments({
       vendor: req.user._id,
+      vendorType: "tiffinHouse",
       status: "placed",
     });
     const totalTiffins = await Tiffin.countDocuments({
@@ -1505,7 +2407,10 @@ export const getDashboard = async (req, res) => {
     });
 
     // Recent orders
-    const recentOrders = await Order.find({ vendor: req.user._id })
+    const recentOrders = await Order.find({
+      vendor: req.user._id,
+      vendorType: "tiffinHouse",
+    })
       .sort({ createdAt: -1 })
       .limit(5)
       .populate("customer", "name");
@@ -1533,7 +2438,15 @@ export const getDashboard = async (req, res) => {
 // ─── GET NEARBY TIFFIN HOUSES (Public) ──────────────────────
 
 export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
-  const { lat, lng, radius = 10, limit = 20, sortBy = "distance" } = req.query;
+  const {
+    lat,
+    lng,
+    radius = 10,
+    page = 1,
+    limit = 20,
+    sortBy = "distance",
+    q = "",
+  } = req.query;
 
   // ─── Validate coordinates ──────────────────────────────────
   if (lat === undefined || lng === undefined) {
@@ -1542,8 +2455,16 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
 
   const latitude = Number(lat);
   const longitude = Number(lng);
-  const parsedRadiusKm = Number(radius);
-  const parsedLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+  const requestedRadiusKm = Number(radius);
+  const parsedRadiusKm = Math.min(requestedRadiusKm, 10);
+  const parsedPage = Math.max(Number.parseInt(page, 10) || 1, 1);
+  const parsedLimit = Math.min(
+    Math.max(Number.parseInt(limit, 10) || 20, 1),
+    50,
+  );
+  const skip = (parsedPage - 1) * parsedLimit;
+  const searchTerm = String(q).trim();
+  const escapedSearchTerm = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   if (
     !Number.isFinite(latitude) ||
@@ -1556,7 +2477,7 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid latitude or longitude");
   }
 
-  if (!Number.isFinite(parsedRadiusKm) || parsedRadiusKm <= 0) {
+  if (!Number.isFinite(requestedRadiusKm) || requestedRadiusKm <= 0) {
     throw new ApiError(400, "Invalid radius");
   }
 
@@ -1573,43 +2494,110 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
         distanceMultiplier: 0.001,
         maxDistance: parsedRadiusKm * 1000,
         spherical: true,
-        // ✅ Remove `isOnline` filter for testing – comment out to see all tiffin houses
         query: {
-          // isOnline: true,  // <-- temporarily removed
-          // businessType: { $in: ["tiffin", "tiffin_center", "tiffin house", "tiffinHouse"] },
-          // Use a more flexible filter: just check if businessType contains "tiffin"
-          businessType: { $regex: /tiffin/i }, // case‑insensitive match
+          $and: [
+            {
+              approvalStatus: "approved",
+              isActive: true,
+              isOnline: true,
+            },
+            {
+              $or: [
+                { locationStatus: "verified" },
+                { locationStatus: { $exists: false } },
+              ],
+            },
+            ...(escapedSearchTerm
+              ? [
+                  {
+                    $or: [
+                      {
+                        businessName: {
+                          $regex: escapedSearchTerm,
+                          $options: "i",
+                        },
+                      },
+                      {
+                        businessType: {
+                          $regex: escapedSearchTerm,
+                          $options: "i",
+                        },
+                      },
+                      {
+                        description: {
+                          $regex: escapedSearchTerm,
+                          $options: "i",
+                        },
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ],
         },
       },
     },
     {
+      $lookup: {
+        from: "tiffins",
+        let: { houseId: "$_id" },
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$tiffinHouse", "$$houseId"] },
+              isAvailable: true,
+            },
+          },
+          { $count: "count" },
+        ],
+        as: "availableMealCounts",
+      },
+    },
+    {
+      $addFields: {
+        availableMeals: {
+          $ifNull: [{ $arrayElemAt: ["$availableMealCounts.count", 0] }, 0],
+        },
+      },
+    },
+    { $match: { availableMeals: { $gt: 0 } } },
+    {
       $project: {
-        ownerFirstName: 1,
-        ownerLastName: 1,
         businessName: 1,
         businessType: 1,
         description: 1,
         profileImage: 1,
         rating: 1,
-        totalOrders: 1,
         address: 1,
         location: 1,
         isOnline: 1,
         mealTimings: 1,
         weeklyAvailability: 1,
         distance: 1,
+        availableMeals: 1,
       },
     },
     {
-      $sort:
-        sortBy === "rating" ? { rating: -1, distance: 1 } : { distance: 1 },
-    },
-    {
-      $limit: parsedLimit,
+      $facet: {
+        vendors: [
+          {
+            $sort:
+              sortBy === "rating"
+                ? { rating: -1, distance: 1 }
+                : { distance: 1 },
+          },
+          { $skip: skip },
+          { $limit: parsedLimit },
+        ],
+        pagination: [{ $count: "total" }],
+      },
     },
   ];
 
-  const vendors = await TiffinHouse.aggregate(pipeline);
+  const [result = { vendors: [], pagination: [] }] =
+    await TiffinHouse.aggregate(pipeline);
+  const vendors = result.vendors || [];
+  const total = result.pagination?.[0]?.total || 0;
 
   // ─── Debug log ─────────────────────────────────────────────
   console.log(
@@ -1621,10 +2609,48 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
     data: {
       vendors,
       pagination: {
-        total: vendors.length,
+        page: parsedPage,
         limit: parsedLimit,
+        total,
+        hasMore: parsedPage * parsedLimit < total,
         radius: parsedRadiusKm,
       },
     },
+  });
+});
+
+export const getPublicTiffinHouseById = asyncHandler(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    throw new ApiError(400, "Invalid Tiffin House ID");
+  }
+
+  const house = await TiffinHouse.findOne({
+    _id: req.params.id,
+    approvalStatus: "approved",
+    isActive: true,
+    isOnline: true,
+  })
+    .select(
+      "businessName businessType description profileImage rating address location latitude longitude locationStatus mealTimings weeklyAvailability",
+    )
+    .lean();
+
+  if (!house) {
+    throw new ApiError(404, "Tiffin House not found");
+  }
+
+  const meals = await Tiffin.find({
+    tiffinHouse: house._id,
+    isAvailable: true,
+  })
+    .select(
+      "name description price image category mealType calories preparationTime",
+    )
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.status(200).json({
+    success: true,
+    data: { house, meals },
   });
 });

@@ -1,496 +1,1300 @@
 import { useEffect, useState, useRef, useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShoppingBag,
   Clock3,
   CheckCircle2,
   IndianRupee,
-  LoaderCircle,
-  TrendingUp,
   Zap,
   AlertCircle,
-  BarChart3,
   ChevronRight,
   Package,
   User,
-  Calendar,
   Sparkles,
   Wallet,
-  Percent,
+  TrendingUp,
+  TrendingDown,
   ArrowUpRight,
+  Plus,
+  Utensils,
+  RefreshCw,
+  Phone,
+  Eye,
+  Check,
+  X,
+  Layers,
+  ChefHat,
+  Bike,
+  ShieldCheck,
+  BarChart3,
+  Flame,
 } from "lucide-react";
 import {
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Area,
-  AreaChart,
+  Legend,
 } from "recharts";
+import { formatDistanceToNow, format } from "date-fns";
+import toast from "react-hot-toast";
 
 import {
   getVendorDashboardApi,
   getVendorLiveOrdersApi,
+  updateVendorOnlineStatusApi,
 } from "../../src/api/vendorApi";
-import { useNavigate } from "react-router-dom";
 import { useVendor } from "../../src/context/VendorContext";
+import {
+  VendorPageHeader,
+  VendorLoadingState,
+  vendorSecondaryButton,
+} from "../components/VendorUI";
 
-// ─── Helper: generate mock trend data ────────────────────
-function generateTrendData(orderCount) {
-  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const base = Math.max(2, Math.min(20, orderCount || 5));
-  return days.map((day, i) => {
-    const factor = (i / (days.length - 1)) * 2 - 1;
-    const variation = Math.sin(i * 1.2) * 0.3 + 0.7;
-    const value = Math.max(
-      0,
-      Math.round(base * (0.6 + factor * 0.4) * variation),
-    );
-    return { day, orders: value };
-  });
-}
+/* ─── Springs (shared with rest of app) ───────────────── */
+const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
+const springSoft = { type: "spring", stiffness: 260, damping: 26 };
+const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
 
-export default function VendorDashboard() {
-  const { vendor } = useVendor();
-  const [data, setData] = useState(null);
-  const [liveOrders, setLiveOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [newOrderIds, setNewOrderIds] = useState([]);
-  const previousOrderIds = useRef([]);
-  const navigate = useNavigate();
+/* ─── Stagger variants ────────────────────────────────── */
+const pageContainer = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: { staggerChildren: 0.05, delayChildren: 0.05 },
+  },
+};
 
-  // ─── Fetch Dashboard Data ──────────────────────────────
-  useEffect(() => {
-    getVendorDashboardApi()
-      .then((response) => setData(response.data))
-      .catch((error) => console.error("Dashboard fetch error:", error))
-      .finally(() => setLoading(false));
-  }, []);
+const pageItem = {
+  hidden: { opacity: 0, y: 16, scale: 0.98 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring", stiffness: 300, damping: 26 },
+  },
+};
 
-  // ─── Fetch Live Orders (polling) ──────────────────────
-  useEffect(() => {
-    const fetchLiveOrders = async () => {
-      try {
-        const res = await getVendorLiveOrdersApi();
-        const orders = res.data.orders || [];
+const tabContent = {
+  hidden: { opacity: 0, y: 8 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { type: "spring", stiffness: 320, damping: 28 },
+  },
+  exit: { opacity: 0, y: -8, transition: { duration: 0.15 } },
+};
 
-        const currentIds = orders.map((o) => o._id);
-        const newIds = currentIds.filter(
-          (id) => !previousOrderIds.current.includes(id),
-        );
-        if (newIds.length > 0) {
-          setNewOrderIds(newIds);
-          setTimeout(() => setNewOrderIds([]), 4000);
-        }
-        previousOrderIds.current = currentIds;
-        setLiveOrders(orders);
-      } catch (error) {
-        console.error("Failed to fetch live orders:", error);
-      }
-    };
+/* ─── Status config ───────────────────────────────────── */
+const STATUS_BADGES = {
+  placed: {
+    label: "New Order",
+    bg: "bg-amber-50 text-amber-700 border-amber-200",
+    dot: "bg-amber-500",
+  },
+  confirmed: {
+    label: "Confirmed",
+    bg: "bg-blue-50 text-blue-700 border-blue-200",
+    dot: "bg-blue-500",
+  },
+  preparing: {
+    label: "Preparing",
+    bg: "bg-purple-50 text-purple-700 border-purple-200",
+    dot: "bg-purple-500",
+  },
+  ready_for_pickup: {
+    label: "Ready",
+    bg: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    dot: "bg-emerald-500",
+  },
+  rider_assigned: {
+    label: "Rider Assigned",
+    bg: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dot: "bg-indigo-500",
+  },
+  picked_up: {
+    label: "Picked Up",
+    bg: "bg-cyan-50 text-cyan-700 border-cyan-200",
+    dot: "bg-cyan-500",
+  },
+  on_the_way: {
+    label: "Out for Delivery",
+    bg: "bg-orange-50 text-orange-700 border-orange-200",
+    dot: "bg-orange-500",
+  },
+  delivered: {
+    label: "Delivered",
+    bg: "bg-slate-100 text-slate-700 border-slate-200",
+    dot: "bg-slate-400",
+  },
+  cancelled: {
+    label: "Cancelled",
+    bg: "bg-red-50 text-red-700 border-red-200",
+    dot: "bg-red-500",
+  },
+  rejected: {
+    label: "Rejected",
+    bg: "bg-red-50 text-red-700 border-red-200",
+    dot: "bg-red-500",
+  },
+};
 
-    fetchLiveOrders();
-    const interval = setInterval(fetchLiveOrders, 5000);
-    return () => clearInterval(interval);
-  }, []);
+/* ─── KPI card config ─────────────────────────────────── */
+const KPI_CARDS = [
+  {
+    key: "todayOrders",
+    title: "Today's Orders",
+    icon: ShoppingBag,
+    variant: "orange",
+    subtitleKey: "todayRevenue",
+    subtitlePrefix: "₹",
+    subtitleSuffix: " today revenue",
+    navigateTo: "/vendor/all/orders",
+  },
+  {
+    key: "pendingOrders",
+    title: "Pending Approval",
+    icon: Clock3,
+    variantKey: "pendingOrders",
+    variantIf: "amber",
+    subtitleIfActive: "Action needed: Accept order",
+    subtitleIfInactive: "All new orders reviewed",
+    navigateTo: "/vendor/new/orders",
+  },
+  {
+    key: "acceptedOrders",
+    title: "Accepted & Preparing",
+    icon: ChefHat,
+    variant: "purple",
+    subtitle: "Food in preparation",
+    navigateTo: "/vendor/preparing",
+  },
+  {
+    key: "completedToday",
+    title: "Completed Today",
+    icon: CheckCircle2,
+    variant: "emerald",
+    subtitleKey: "completedOrders",
+    subtitlePrefix: "",
+    subtitleSuffix: " all-time deliveries",
+    navigateTo: "/vendor/all/orders",
+  },
+  {
+    key: "totalRevenue",
+    title: "Total Lifetime Revenue",
+    icon: IndianRupee,
+    variant: "emerald",
+    isCurrency: true,
+    subtitleKey: "todayRevenue",
+    subtitlePrefix: "₹",
+    subtitleSuffix: " earned today",
+    navigateTo: "/vendor/earnings",
+  },
+  {
+    key: "totalVendorEarnings",
+    title: "Your Net Earnings",
+    icon: Wallet,
+    variant: "orange",
+    isCurrency: true,
+    fallbackKey: "vendorEarning",
+    subtitleKey: "vendorEarning",
+    subtitlePrefix: "₹",
+    subtitleSuffix: " credited today",
+    navigateTo: "/vendor/earnings",
+  },
+  {
+    key: "averageOrderValue",
+    title: "Average Order Value",
+    icon: TrendingUp,
+    variant: "blue",
+    isCurrency: true,
+    subtitle: "Per delivered order",
+  },
+  {
+    key: "cancelledOrders",
+    title: "Cancelled / Rejected",
+    icon: AlertCircle,
+    variantKey: "cancelledOrders",
+    variantIf: "red",
+    subtitleKey: "totalOrders",
+    subtitlePrefix: "",
+    subtitleSuffix: " total lifetime orders",
+  },
+];
 
-  // ─── Sort live orders (newest first) ────────────────────
-  const sortedLiveOrders = useMemo(() => {
-    return [...liveOrders].sort(
-      (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
-    );
-  }, [liveOrders]);
-
-  // ─── Trend data ────────────────────────────────────────
-  const trendData = useMemo(
-    () => generateTrendData(liveOrders.length),
-    [liveOrders.length],
-  );
-
-  if (loading) {
-    return (
-      <div className="flex min-h-[400px] items-center justify-center">
-        <div className="relative">
-          <div className="w-16 h-16 border-4 border-orange-200 rounded-full animate-spin border-t-orange-500" />
-          <div className="absolute inset-0 flex items-center justify-center">
-            <ShoppingBag className="w-6 h-6 text-orange-500" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const stats = data?.stats || {};
-  const vendorData = vendor || data?.vendor || {};
-
-  return (
-    <div className="px-4 py-6 mx-auto space-y-6 max-w-7xl sm:px-6">
-      {/* ─── Header ─────────────────────────────────────────── */}
-      <div className="relative p-6 overflow-hidden shadow-xl rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 shadow-orange-500/20">
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmZmZmYiIGZpbGwtb3BhY2l0eT0iMC4wNSI+PHBhdGggZD0iTTM2IDM0djItSDI0di0yaDEyek0zNiAyNHYySDI0di0yaDEyeiIvPjwvZz48L2c+PC9zdmc+')] opacity-30" />
-        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">
-                Welcome back, {vendorData.businessName || "Partner"}
-              </h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
-                <Sparkles className="w-3 h-3" />
-                Live
-              </span>
-            </div>
-            <p className="mt-1 text-sm text-orange-100">
-              {liveOrders.length} active orders · {stats.todayOrders || 0} today
-            </p>
-          </div>
-          <div className="flex items-center gap-2 px-4 py-2 rounded-full bg-white/20 backdrop-blur-sm">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex w-full h-full bg-green-400 rounded-full opacity-75 animate-ping" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-400" />
-            </span>
-            <span className="text-sm font-bold text-white">
-              {liveOrders.length} orders live
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── Stats Grid ───────────────────────────────────── */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <StatCard
-          icon={ShoppingBag}
-          label="Today's Orders"
-          value={stats.todayOrders}
-          color="blue"
-          trend="+12%"
-          changeType="up"
-        />
-        <StatCard
-          icon={Clock3}
-          label="Pending"
-          value={stats.pendingOrders}
-          color="amber"
-          trend="-3%"
-          changeType="down"
-        />
-        <StatCard
-          icon={CheckCircle2}
-          label="Completed"
-          value={stats.completedToday}
-          color="emerald"
-          trend="+8%"
-          changeType="up"
-        />
-        <StatCard
-          icon={IndianRupee}
-          label="Earnings"
-          value={`₹${stats.vendorEarning || 0}`}
-          color="purple"
-          trend="+5%"
-          changeType="up"
-        />
-      </div>
-
-      {/* ─── Two-column: Chart + Finance ────────────────── */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Chart */}
-        <section className="p-5 border shadow-lg rounded-2xl border-gray-200/60 bg-white/80 shadow-gray-200/40 backdrop-blur-sm lg:col-span-2">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <div className="rounded-lg bg-orange-50 p-1.5 text-orange-500">
-                <BarChart3 className="w-4 h-4" />
-              </div>
-              <h3 className="text-sm font-bold text-gray-900">Order Trend</h3>
-              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-400">
-                Last 7 days
-              </span>
-            </div>
-            <div className="flex items-center gap-1 text-[10px] text-gray-400">
-              <span className="inline-block w-2 h-2 bg-orange-400 rounded-full" />
-              {liveOrders.length} active now
-            </div>
-          </div>
-          <div className="w-full h-52">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData}>
-                <defs>
-                  <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#f97316" stopOpacity={0.3} />
-                    <stop offset="100%" stopColor="#f97316" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="#f1f5f9"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="day"
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fontSize: 10, fill: "#94a3b8" }}
-                />
-                <YAxis
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fontSize: 10, fill: "#94a3b8" }}
-                  allowDecimals={false}
-                  width={24}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: "0.75rem",
-                    border: "none",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
-                    fontSize: 12,
-                    padding: "8px 12px",
-                    background: "rgba(255,255,255,0.95)",
-                    backdropFilter: "blur(4px)",
-                  }}
-                  formatter={(v) => [`${v} orders`, "Volume"]}
-                  labelFormatter={(l) => `${l}`}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="orders"
-                  stroke="#f97316"
-                  strokeWidth={2.5}
-                  fill="url(#trendGrad)"
-                  activeDot={{ r: 5, fill: "#f97316" }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="orders"
-                  stroke="#f97316"
-                  strokeWidth={2.5}
-                  dot={{ r: 3, fill: "#f97316", strokeWidth: 0 }}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="mt-2 text-center text-[10px] text-gray-400">
-            {liveOrders.length > 5
-              ? "📈 High order volume – trend is rising"
-              : liveOrders.length > 2
-                ? "📊 Moderate order activity"
-                : "📉 Low order volume – trend is cooling"}
-          </p>
-        </section>
-
-        {/* Finance Cards */}
-        <div className="space-y-4">
-          <FinanceCard
-            icon={Wallet}
-            label="Gross Revenue"
-            value={`₹${stats.todayRevenue || 0}`}
-            color="gray"
-            subtext="Today"
-          />
-          <FinanceCard
-            icon={IndianRupee}
-            label="Your Earnings"
-            value={`₹${stats.vendorEarning || 0}`}
-            color="orange"
-            subtext="Net after commission"
-          />
-          <FinanceCard
-            icon={Percent}
-            label="Commission"
-            value={`₹${stats.platformCommission || 0}`}
-            color="indigo"
-            subtext="Platform fee"
-          />
-        </div>
-      </div>
-
-      {/* ─── Live Orders ──────────────────────────────────── */}
-      <section className="overflow-hidden border shadow-lg rounded-2xl border-gray-200/60 bg-white/80 shadow-gray-200/40 backdrop-blur-sm">
-        <div className="flex items-center justify-between border-b border-gray-200/60 bg-gradient-to-r from-orange-50/50 to-white/80 px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 text-orange-600 bg-orange-100 rounded-xl">
-              <Zap className="w-4 h-4" />
-            </div>
-            <h3 className="text-sm font-bold text-gray-900">Live Orders</h3>
-            {liveOrders.length > 0 && (
-              <span className="inline-flex items-center rounded-full bg-orange-500 px-2.5 py-0.5 text-xs font-bold text-white shadow-sm shadow-orange-500/20">
-                {liveOrders.length}
-              </span>
-            )}
-          </div>
-          <button
-            onClick={() => navigate("/vendor/all/orders")}
-            className="flex items-center gap-1 text-xs font-medium text-orange-500 transition hover:text-orange-600"
-          >
-            View all <ChevronRight className="w-3 h-3" />
-          </button>
-        </div>
-
-        <div className="overflow-y-auto divide-y max-h-80 divide-gray-100/80">
-          <AnimatePresence>
-            {sortedLiveOrders.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-sm text-gray-400">
-                <AlertCircle className="w-8 h-8 mb-2 text-gray-300" />
-                <p className="font-medium">No active orders at the moment</p>
-                <p className="text-xs">
-                  New orders will appear here automatically
-                </p>
-              </div>
-            ) : (
-              sortedLiveOrders.map((order) => {
-                const isNew = newOrderIds.includes(order._id);
-                return (
-                  <motion.div
-                    key={order._id}
-                    initial={isNew ? { backgroundColor: "#fef3c7" } : {}}
-                    animate={isNew ? { backgroundColor: "#ffffff" } : {}}
-                    transition={{ duration: 1.5 }}
-                    className="flex flex-col gap-2 px-5 py-4 transition hover:bg-orange-50/40 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="flex items-center min-w-0 gap-4">
-                      <div className="flex items-center justify-center w-10 h-10 text-orange-500 rounded-full shrink-0 bg-orange-50">
-                        <Package className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-bold text-gray-900 truncate">
-                            Order #{order.orderNumber}
-                          </p>
-                          {isNew && (
-                            <span className="inline-block animate-pulse rounded-full bg-orange-500 px-2 py-0.5 text-[9px] font-bold uppercase text-white shadow-sm shadow-orange-500/30">
-                              New
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
-                          <span className="flex items-center gap-1">
-                            <User className="w-3 h-3" />
-                            {order.customer?.firstName}{" "}
-                            {order.customer?.lastName}
-                          </span>
-                          <span>•</span>
-                          <span>
-                            {new Date(order.createdAt).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                          <span>•</span>
-                          <span>{order.items?.length || 0} items</span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 ml-auto shrink-0 sm:ml-0">
-                      <p className="text-sm font-bold text-gray-900">
-                        ₹{order.pricing?.grandTotal || 0}
-                      </p>
-                      <span
-                        className={`inline-block rounded-full px-2.5 py-0.5 text-[9px] font-bold uppercase ${
-                          order.status === "placed"
-                            ? "bg-amber-100 text-amber-700"
-                            : order.status === "confirmed"
-                              ? "bg-blue-100 text-blue-700"
-                              : order.status === "preparing"
-                                ? "bg-purple-100 text-purple-700"
-                                : order.status === "ready_for_pickup"
-                                  ? "bg-green-100 text-green-700"
-                                  : order.status === "rider_assigned"
-                                    ? "bg-cyan-100 text-cyan-700"
-                                    : "bg-gray-100 text-gray-700"
-                        }`}
-                      >
-                        {order.status.replace(/_/g, " ")}
-                      </span>
-                    </div>
-                  </motion.div>
-                );
-              })
-            )}
-          </AnimatePresence>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-// ─── StatCard ─────────────────────────────────────────────
-function StatCard({ icon: Icon, label, value, color, trend, changeType }) {
-  const gradientMap = {
-    blue: "from-blue-50 to-cyan-50 border-blue-200",
-    amber: "from-amber-50 to-yellow-50 border-amber-200",
-    emerald: "from-emerald-50 to-green-50 border-emerald-200",
-    purple: "from-purple-50 to-pink-50 border-purple-200",
+/* ═══════════════════════════════════════════════════════
+   STAT CARD
+   ═══════════════════════════════════════════════════════ */
+function StatCard({
+  title,
+  value,
+  subtitle,
+  icon: Icon,
+  variant = "default",
+  onClick,
+}) {
+  const variantStyles = {
+    orange:
+      "border-orange-200/80 bg-gradient-to-br from-orange-50/70 to-white text-orange-600",
+    amber:
+      "border-amber-200/80 bg-gradient-to-br from-amber-50/70 to-white text-amber-600",
+    emerald:
+      "border-emerald-200/80 bg-gradient-to-br from-emerald-50/70 to-white text-emerald-600",
+    purple:
+      "border-purple-200/80 bg-gradient-to-br from-purple-50/70 to-white text-purple-600",
+    blue: "border-blue-200/80 bg-gradient-to-br from-blue-50/70 to-white text-blue-600",
+    red: "border-red-200/80 bg-gradient-to-br from-red-50/70 to-white text-red-600",
+    default: "border-slate-200/80 bg-white text-slate-600",
   };
-  const colorMap = {
-    blue: "text-blue-600",
-    amber: "text-amber-600",
-    emerald: "text-emerald-600",
-    purple: "text-purple-600",
-  };
-  const bg = gradientMap[color] || gradientMap.blue;
-  const textColor = colorMap[color] || colorMap.blue;
+
+  const currentStyle = variantStyles[variant] || variantStyles.default;
 
   return (
     <motion.div
-      whileHover={{ y: -4, transition: { duration: 0.2 } }}
-      className={`relative overflow-hidden rounded-2xl border bg-gradient-to-br p-4 shadow-sm ${bg}`}
+      whileHover={{ y: -3, scale: 1.01 }}
+      whileTap={{ scale: 0.98 }}
+      transition={springSnappy}
+      onClick={onClick}
+      className={`relative rounded-2xl border bg-white p-5 shadow-xs transition-shadow duration-200 ${
+        onClick ? "cursor-pointer hover:shadow-md" : ""
+      }`}
     >
       <div className="flex items-start justify-between">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
-            {label}
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+            {title}
           </p>
-          <p className="mt-0.5 text-2xl font-black text-gray-900">{value}</p>
+          <motion.h4
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15, type: "spring", stiffness: 300 }}
+            className="mt-1 text-2xl font-black tracking-tight text-slate-900"
+          >
+            {value}
+          </motion.h4>
+          {subtitle && (
+            <p className="mt-1 text-xs font-medium truncate text-slate-500">
+              {subtitle}
+            </p>
+          )}
         </div>
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl bg-white/60 backdrop-blur-sm ${textColor}`}
+        <motion.div
+          whileHover={{ scale: 1.1, rotate: -4 }}
+          transition={springSnappy}
+          className={`shrink-0 rounded-xl border p-2.5 ${currentStyle}`}
         >
           <Icon className="w-5 h-5" />
-        </div>
+        </motion.div>
       </div>
-      {trend && (
-        <div className="flex items-center gap-1 mt-2 text-xs font-medium">
-          {changeType === "up" ? (
-            <TrendingUp className="w-3 h-3 text-emerald-500" />
-          ) : (
-            <TrendingUp className="w-3 h-3 text-red-500 rotate-180" />
-          )}
-          <span
-            className={
-              changeType === "up" ? "text-emerald-600" : "text-red-600"
-            }
-          >
-            {trend}
-          </span>
-          <span className="text-gray-400">vs last period</span>
-        </div>
-      )}
     </motion.div>
   );
 }
 
-// ─── FinanceCard ──────────────────────────────────────────
-function FinanceCard({ icon: Icon, label, value, color, subtext }) {
-  const colorMap = {
-    gray: "from-gray-700 to-gray-900",
-    orange: "from-orange-500 to-amber-500",
-    indigo: "from-indigo-500 to-indigo-700",
+/* ═══════════════════════════════════════════════════════
+   CUSTOM CHART TOOLTIP
+   ═══════════════════════════════════════════════════════ */
+function CustomChartTooltip({ active, payload, label }) {
+  if (active && payload && payload.length) {
+    return (
+      <div className="p-3 text-xs text-white border shadow-xl rounded-xl border-slate-800 bg-slate-900/95 backdrop-blur-md">
+        <p className="pb-1 font-bold border-b border-slate-800 text-slate-300">
+          {label}
+        </p>
+        <div className="mt-2 space-y-1">
+          {payload.map((entry, index) => (
+            <div
+              key={`tooltip-${index}`}
+              className="flex items-center justify-between gap-4"
+            >
+              <span className="flex items-center gap-1.5 text-slate-400">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: entry.color }}
+                />
+                {entry.name}:
+              </span>
+              <span className="font-bold text-white">
+                {entry.name.toLowerCase().includes("revenue") ||
+                entry.name.toLowerCase().includes("earning") ||
+                entry.name.toLowerCase().includes("sales")
+                  ? `₹${entry.value}`
+                  : entry.value}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+/* ═══════════════════════════════════════════════════════
+   MAIN DASHBOARD
+   ═══════════════════════════════════════════════════════ */
+export default function VendorDashboard() {
+  const { vendor, setVendor } = useVendor();
+  const navigate = useNavigate();
+
+  const [dashboardData, setDashboardData] = useState(null);
+  const [liveOrders, setLiveOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [activeTab, setActiveTab] = useState("live");
+  const [chartMetric, setChartMetric] = useState("revenue");
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchDashboard = async (showLoader = false) => {
+    try {
+      if (showLoader) setRefreshing(true);
+      const res = await getVendorDashboardApi();
+      if (res?.data) {
+        setDashboardData(res.data);
+        setError("");
+      }
+    } catch (err) {
+      console.error("Dashboard error:", err);
+      setError(
+        err?.response?.data?.message || "Could not load dashboard statistics.",
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   };
+
+  const fetchLiveOrders = async () => {
+    try {
+      const res = await getVendorLiveOrdersApi();
+      const orders = res?.data?.orders || [];
+      setLiveOrders(orders);
+    } catch (err) {
+      console.error("Live orders error:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchDashboard(false);
+    fetchLiveOrders();
+
+    const interval = setInterval(() => {
+      fetchLiveOrders();
+      fetchDashboard(false);
+    }, 6000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const stats = dashboardData?.stats || {};
+  const menuStats = dashboardData?.menuStats || {};
+  const orderTrends = dashboardData?.orderTrends || [];
+  const statusBreakdown = dashboardData?.statusBreakdown || {};
+  const recentOrders = dashboardData?.recentOrders || [];
+
+  const resolveKPIValue = (config) => {
+    const rawValue =
+      stats[config.key] ?? (config.fallbackKey ? stats[config.fallbackKey] : 0);
+    if (config.isCurrency) return `₹${rawValue || 0}`;
+    return rawValue || 0;
+  };
+
+  const resolveKPISubtitle = (config) => {
+    if (config.subtitle) return config.subtitle;
+
+    if (config.subtitleIfActive !== undefined) {
+      return stats[config.key] > 0
+        ? config.subtitleIfActive
+        : config.subtitleIfInactive;
+    }
+
+    if (config.subtitleKey) {
+      const subValue = stats[config.subtitleKey] ?? 0;
+      return `${config.subtitlePrefix}${subValue}${config.subtitleSuffix}`;
+    }
+
+    return null;
+  };
+
+  const resolveKPIVariant = (config) => {
+    if (config.variantKey) {
+      return stats[config.variantKey] > 0 ? config.variantIf : "default";
+    }
+    return config.variant;
+  };
+
+  /* ─── Loading ─────────────────────────────────────── */
+  if (loading) {
+    return <VendorLoadingState label="Loading your kitchen analytics..." />;
+  }
+
+  /* ─── Error ───────────────────────────────────────── */
+  if (error && !dashboardData) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={springSoft}
+        className="max-w-xl p-8 mx-auto text-center bg-white border border-red-200 shadow-sm rounded-3xl"
+      >
+        <motion.div
+          animate={{ rotate: [0, -8, 8, -4, 0] }}
+          transition={{ duration: 0.8, ease: "easeInOut" }}
+          className="flex items-center justify-center w-16 h-16 mx-auto mb-4 text-red-500 rounded-2xl bg-red-50"
+        >
+          <AlertCircle className="w-8 h-8" />
+        </motion.div>
+        <h3 className="text-lg font-black text-slate-900">
+          Unable to load dashboard
+        </h3>
+        <p className="mt-1 text-sm text-slate-500">{error}</p>
+        <motion.button
+          onClick={() => fetchDashboard(true)}
+          whileHover={{ y: -1, scale: 1.02 }}
+          whileTap={{ scale: 0.97 }}
+          transition={springSnappy}
+          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-sm font-bold text-white shadow-md shadow-orange-500/25 transition-shadow hover:shadow-lg hover:shadow-orange-500/30"
+        >
+          <RefreshCw className="w-4 h-4" /> Try Again
+        </motion.button>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
-      whileHover={{ y: -2, scale: 1.01 }}
-      className={`rounded-2xl bg-gradient-to-br ${colorMap[color]} p-4 text-white shadow-md shadow-black/5`}
+      variants={pageContainer}
+      initial="hidden"
+      animate="visible"
+      className="pb-12 space-y-6"
     >
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-bold tracking-wider uppercase opacity-70">
-          {label}
-        </span>
-        <Icon className="w-4 h-4 opacity-70" />
+      {/* ═══════════════════════════════════════════════
+          1. HERO BANNER
+      ═══════════════════════════════════════════════ */}
+      <VendorPageHeader
+        eyebrow="Restaurant command center"
+        icon={ChefHat}
+        title={`${vendor?.businessName || "Restaurant Partner"} Dashboard`}
+        subtitle={`${
+          vendor?.isOnline ? "Open and accepting orders" : "Kitchen offline"
+        } · ${liveOrders.length} live ${
+          liveOrders.length === 1 ? "order" : "orders"
+        } · ₹${stats.todayRevenue || 0} today`}
+        actions={
+          <>
+            <Link to="/vendor/new/orders" className={vendorSecondaryButton}>
+              <Zap className="h-4 w-4 text-[#e85d3a]" />
+              Live Orders ({liveOrders.length})
+            </Link>
+            <Link
+              to="/vendor/menu"
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-[#e85d3a] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-[#e85d3a]/20 transition hover:bg-[#d44d2b]"
+            >
+              <Plus className="w-4 h-4" />
+              Add Menu Item
+            </Link>
+            <button
+              type="button"
+              onClick={() => fetchDashboard(true)}
+              className={`${vendorSecondaryButton} px-3`}
+              title="Refresh Dashboard"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+              />
+            </button>
+          </>
+        }
+      />
+
+      {/* <motion.section
+        variants={pageItem}
+        aria-label="Kitchen operations"
+        className="grid overflow-hidden rounded-2xl border border-slate-200/90 bg-[#252a32] text-white shadow-[0_16px_44px_rgba(15,23,42,0.10)] md:grid-cols-[1.2fr_1fr]"
+      >
+        <div className="p-5 sm:p-6">
+          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-white/50">
+            <span className={`h-2 w-2 rounded-full ${vendor?.isOnline ? "bg-emerald-400" : "bg-slate-400"} ring-4 ${vendor?.isOnline ? "ring-emerald-400/10" : "ring-slate-400/10"}`} />
+            Kitchen status
+          </div>
+          <p className="mt-2 text-xl font-bold tracking-tight">
+            {vendor?.isOnline ? "Open for incoming orders" : "Kitchen is currently offline"}
+          </p>
+          <p className="mt-1 text-sm text-white/55">
+            {liveOrders.length} live {liveOrders.length === 1 ? "order" : "orders"} · ₹{stats.todayRevenue || 0} today
+          </p>
+        </div>
+        <div className="grid grid-cols-3 border-t border-white/10 bg-white/[0.025] md:border-l md:border-t-0">
+          {[
+            ["Pending", stats.pendingOrders || 0],
+            ["Preparing", stats.acceptedOrders || 0],
+            ["Completed", stats.completedToday || 0],
+          ].map(([label, value]) => (
+            <div key={label} className="px-3 py-5 text-center border-r border-white/10 last:border-r-0">
+              <p className="text-xl font-bold tabular-nums">{value}</p>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-white/45">{label}</p>
+            </div>
+          ))}
+        </div>
+      </motion.section> */}
+
+      {/* ═══════════════════════════════════════════════
+          2. KPI GRID
+      ═══════════════════════════════════════════════ */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+        {KPI_CARDS.map((config) => (
+          <motion.div key={config.key} variants={pageItem}>
+            <StatCard
+              title={config.title}
+              value={resolveKPIValue(config)}
+              subtitle={resolveKPISubtitle(config)}
+              icon={config.icon}
+              variant={resolveKPIVariant(config)}
+              onClick={
+                config.navigateTo
+                  ? () => navigate(config.navigateTo)
+                  : undefined
+              }
+            />
+          </motion.div>
+        ))}
       </div>
-      <p className="mt-1 text-xl font-bold">{value}</p>
-      <p className="text-[10px] opacity-60">{subtext || label}</p>
+
+      {/* ═══════════════════════════════════════════════
+          3. CHARTS + SIDE PANEL
+      ═══════════════════════════════════════════════ */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Left: Chart */}
+        <motion.div
+          variants={pageItem}
+          className="p-6 bg-white border shadow-sm rounded-3xl border-slate-100 lg:col-span-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-slate-100">
+            <div>
+              <div className="flex items-center gap-2">
+                <motion.div
+                  whileHover={{ scale: 1.1, rotate: -4 }}
+                  transition={springSnappy}
+                  className="rounded-lg bg-orange-50 p-1.5 text-orange-500"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                </motion.div>
+                <h3 className="text-base font-black text-slate-900">
+                  Performance & Revenue Analytics
+                </h3>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Real backend-aggregated order trends over the last 7 days
+              </p>
+            </div>
+
+            {/* Metric Toggle — sliding pill */}
+            <div className="flex items-center p-1 rounded-xl bg-slate-100">
+              {[
+                { key: "revenue", label: "Revenue (₹)" },
+                { key: "orders", label: "Orders Count" },
+              ].map((m) => {
+                const isActive = chartMetric === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() => setChartMetric(m.key)}
+                    className="relative rounded-lg px-3 py-1.5 text-xs font-bold transition-colors"
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="chart-metric-pill"
+                        transition={springSnappy}
+                        className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                      />
+                    )}
+                    <span
+                      className={`relative ${
+                        isActive
+                          ? "text-orange-600"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {m.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="h-[280px] w-full pt-2">
+            {orderTrends.length > 0 ? (
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={chartMetric}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.22 }}
+                  className="w-full h-full"
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    {chartMetric === "revenue" ? (
+                      <AreaChart data={orderTrends}>
+                        <defs>
+                          <linearGradient
+                            id="revenueGrad"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="5%"
+                              stopColor="#f97316"
+                              stopOpacity={0.4}
+                            />
+                            <stop
+                              offset="95%"
+                              stopColor="#f97316"
+                              stopOpacity={0}
+                            />
+                          </linearGradient>
+                          <linearGradient
+                            id="earningsGrad"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="5%"
+                              stopColor="#10b981"
+                              stopOpacity={0.3}
+                            />
+                            <stop
+                              offset="95%"
+                              stopColor="#10b981"
+                              stopOpacity={0}
+                            />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="#f1f5f9"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="day"
+                          tick={{
+                            fill: "#94a3b8",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                          axisLine={{ stroke: "#e2e8f0" }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{
+                            fill: "#94a3b8",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={(val) => `₹${val}`}
+                        />
+                        <Tooltip content={<CustomChartTooltip />} />
+                        <Legend
+                          wrapperStyle={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            paddingTop: 8,
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="revenue"
+                          name="Gross Sales"
+                          stroke="#f97316"
+                          strokeWidth={2.5}
+                          fillOpacity={1}
+                          fill="url(#revenueGrad)"
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="earnings"
+                          name="Net Earnings"
+                          stroke="#10b981"
+                          strokeWidth={2}
+                          fillOpacity={1}
+                          fill="url(#earningsGrad)"
+                        />
+                      </AreaChart>
+                    ) : (
+                      <BarChart data={orderTrends} barGap={4}>
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          stroke="#f1f5f9"
+                          vertical={false}
+                        />
+                        <XAxis
+                          dataKey="day"
+                          tick={{
+                            fill: "#94a3b8",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                          axisLine={{ stroke: "#e2e8f0" }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{
+                            fill: "#94a3b8",
+                            fontSize: 11,
+                            fontWeight: 600,
+                          }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <Tooltip content={<CustomChartTooltip />} />
+                        <Legend
+                          wrapperStyle={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            paddingTop: 8,
+                          }}
+                        />
+                        <Bar
+                          dataKey="orders"
+                          name="Total Orders"
+                          fill="#f97316"
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="delivered"
+                          name="Delivered"
+                          fill="#10b981"
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Bar
+                          dataKey="cancelled"
+                          name="Cancelled"
+                          fill="#ef4444"
+                          radius={[6, 6, 0, 0]}
+                        />
+                      </BarChart>
+                    )}
+                  </ResponsiveContainer>
+                </motion.div>
+              </AnimatePresence>
+            ) : (
+              <div className="flex items-center justify-center h-full text-xs text-slate-400">
+                No orders registered in the last 7 days.
+              </div>
+            )}
+          </div>
+        </motion.div>
+
+        {/* Right: Side Panel */}
+        <motion.div variants={pageItem} className="space-y-6">
+          {/* Menu Catalog */}
+          <div className="p-6 bg-white border shadow-sm rounded-3xl border-slate-100">
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <motion.div
+                  whileHover={{ scale: 1.1, rotate: -4 }}
+                  transition={springSnappy}
+                  className="rounded-lg bg-orange-50 p-1.5 text-orange-500"
+                >
+                  <Utensils className="w-4 h-4" />
+                </motion.div>
+                <h3 className="text-base font-black text-slate-900">
+                  Menu Catalog
+                </h3>
+              </div>
+              <Link
+                to="/vendor/menu"
+                className="flex items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700"
+              >
+                Manage <ChevronRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              {[
+                {
+                  label: "Total Items",
+                  value: menuStats.totalItems || 0,
+                  bg: "bg-slate-50",
+                  text: "text-slate-900",
+                },
+                {
+                  label: "Available",
+                  value: menuStats.activeItems || 0,
+                  bg: "bg-emerald-50",
+                  text: "text-emerald-600",
+                },
+                {
+                  label: "Out of Stock",
+                  value: menuStats.inactiveItems || 0,
+                  bg: "bg-amber-50",
+                  text: "text-amber-600",
+                },
+              ].map((item, i) => (
+                <motion.div
+                  key={item.label}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.4 + i * 0.06, ...springSoft }}
+                  whileHover={{ y: -2, scale: 1.02 }}
+                  className={`rounded-2xl ${item.bg} p-3 transition-shadow hover:shadow-sm`}
+                >
+                  <span className={`block text-lg font-black ${item.text}`}>
+                    {item.value}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold uppercase ${item.text} opacity-70`}
+                  >
+                    {item.label}
+                  </span>
+                </motion.div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between pt-4 mt-4 border-t border-slate-100">
+              <span className="text-xs font-medium text-slate-500">
+                Need to update pricing?
+              </span>
+              <motion.div whileHover={{ x: 2 }} transition={springSnappy}>
+                <Link
+                  to="/vendor/menu"
+                  className="text-xs font-bold transition-colors text-slate-700 hover:text-orange-600"
+                >
+                  Edit Catalog →
+                </Link>
+              </motion.div>
+            </div>
+          </div>
+
+          {/* Kitchen Workflow */}
+          <div className="p-6 bg-white border shadow-sm rounded-3xl border-slate-100">
+            <h3 className="flex items-center gap-2 mb-3 text-base font-black text-slate-900">
+              <motion.div
+                animate={{ rotate: [0, -8, 8, -4, 0] }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 3,
+                  ease: "easeInOut",
+                  repeatDelay: 2,
+                }}
+                className="rounded-lg bg-orange-50 p-1.5 text-orange-500"
+              >
+                <Flame className="w-4 h-4" />
+              </motion.div>
+              Kitchen Workflow
+            </h3>
+
+            <div className="space-y-2.5 text-xs">
+              {[
+                {
+                  label: "Placed / Pending",
+                  value: statusBreakdown.placed || 0,
+                  dot: "bg-amber-400",
+                },
+                {
+                  label: "Confirmed",
+                  value: statusBreakdown.confirmed || 0,
+                  dot: "bg-blue-500",
+                },
+                {
+                  label: "Cooking / Preparing",
+                  value: statusBreakdown.preparing || 0,
+                  dot: "bg-purple-500",
+                },
+                {
+                  label: "Ready for Pickup",
+                  value: statusBreakdown.ready_for_pickup || 0,
+                  dot: "bg-emerald-500",
+                },
+                {
+                  label: "Out for Delivery",
+                  value:
+                    (statusBreakdown.picked_up || 0) +
+                    (statusBreakdown.on_the_way || 0) +
+                    (statusBreakdown.rider_assigned || 0),
+                  dot: "bg-orange-500",
+                },
+                {
+                  label: "Delivered",
+                  value: statusBreakdown.delivered || 0,
+                  dot: "bg-slate-400",
+                  divider: true,
+                },
+              ].map((row, idx) => (
+                <motion.div
+                  key={row.label}
+                  initial={{ opacity: 0, x: -6 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{
+                    delay: 0.45 + idx * 0.04,
+                    ...springSoft,
+                  }}
+                  whileHover={{ x: 2 }}
+                  className={`flex items-center justify-between ${
+                    row.divider ? "border-t border-slate-100 pt-2" : ""
+                  }`}
+                >
+                  <span className="flex items-center gap-2 text-slate-600">
+                    <motion.span
+                      animate={
+                        row.value > 0 ? { scale: [1, 1.25, 1] } : { scale: 1 }
+                      }
+                      transition={{
+                        repeat: row.value > 0 ? Infinity : 0,
+                        duration: 2,
+                        ease: "easeInOut",
+                      }}
+                      className={`h-2.5 w-2.5 rounded-full ${row.dot}`}
+                    />
+                    {row.label}
+                  </span>
+                  <motion.span
+                    animate={{ scale: row.value > 0 ? 1.05 : 1 }}
+                    transition={springSnappy}
+                    className={`rounded-md px-2 py-0.5 font-bold ${
+                      row.value > 0
+                        ? "bg-slate-100 text-slate-900"
+                        : "text-slate-400"
+                    }`}
+                  >
+                    {row.value}
+                  </motion.span>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════
+          4. LIVE & RECENT ORDERS
+      ═══════════════════════════════════════════════ */}
+      <motion.div
+        variants={pageItem}
+        className="p-6 bg-white border shadow-sm rounded-3xl border-slate-100"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-slate-100">
+          {/* Tab switcher with sliding pill */}
+          <div className="flex items-center p-1 rounded-xl bg-slate-100">
+            {[
+              {
+                key: "live",
+                label: `Live Active Orders (${liveOrders.length})`,
+                icon: Zap,
+              },
+              {
+                key: "recent",
+                label: `Recent Orders (${recentOrders.length})`,
+                icon: ShoppingBag,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className="relative flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors"
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="orders-tab-pill"
+                      transition={springSnappy}
+                      className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                    />
+                  )}
+                  <span
+                    className={`relative flex items-center gap-1.5 ${
+                      isActive
+                        ? "text-orange-600"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Icon
+                      className={`h-3.5 w-3.5 ${
+                        tab.key === "live" ? "text-orange-500" : ""
+                      }`}
+                    />
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <motion.div whileHover={{ x: 2 }} transition={springSnappy}>
+            <Link
+              to="/vendor/all/orders"
+              className="flex items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700"
+            >
+              View All Orders <ChevronRight className="w-4 h-4" />
+            </Link>
+          </motion.div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <AnimatePresence mode="wait">
+            {activeTab === "live" ? (
+              <motion.div
+                key="live"
+                variants={tabContent}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+              >
+                {liveOrders.length > 0 ? (
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                        <th className="pb-3 pl-2">Order ID</th>
+                        <th className="pb-3">Customer</th>
+                        <th className="pb-3">Items</th>
+                        <th className="pb-3">Total</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3">Time</th>
+                        <th className="pb-3 pr-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-medium divide-y divide-slate-100">
+                      {liveOrders.map((order, idx) => {
+                        const badge =
+                          STATUS_BADGES[order.status] || STATUS_BADGES.placed;
+                        return (
+                          <motion.tr
+                            key={order._id}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{
+                              delay: Math.min(idx * 0.03, 0.3),
+                              duration: 0.32,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            onClick={() =>
+                              navigate(`/vendor/orders/${order._id}`)
+                            }
+                            className="group cursor-pointer transition-colors duration-150 hover:bg-[#fff8f3] active:bg-[#fdf6f0]"
+                          >
+                            <td className="py-3.5 pl-2 font-mono font-bold text-slate-900 transition-colors group-hover:text-[#d44d2b]">
+                              #
+                              {order.orderNumber ||
+                                String(order._id).slice(-8).toUpperCase()}
+                            </td>
+                            <td className="py-3.5 font-semibold text-slate-800">
+                              {order.customer?.firstName
+                                ? `${order.customer.firstName} ${order.customer.lastName || ""}`
+                                : order.deliveryAddress?.name || "Customer"}
+                            </td>
+                            <td className="max-w-xs truncate py-3.5 text-slate-600">
+                              {order.items
+                                ?.map((i) => `${i.quantity}x ${i.name}`)
+                                .join(", ") || "Food Items"}
+                            </td>
+                            <td className="py-3.5 font-bold text-slate-900">
+                              ₹{order.pricing?.grandTotal || 0}
+                            </td>
+                            <td className="py-3.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${badge.bg}`}
+                              >
+                                <motion.span
+                                  animate={
+                                    order.status === "placed"
+                                      ? { scale: [1, 1.3, 1] }
+                                      : { scale: 1 }
+                                  }
+                                  transition={{
+                                    repeat:
+                                      order.status === "placed" ? Infinity : 0,
+                                    duration: 1.8,
+                                    ease: "easeInOut",
+                                  }}
+                                  className={`h-1.5 w-1.5 rounded-full ${badge.dot}`}
+                                />
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="py-3.5 text-[11px] text-slate-400">
+                              {order.createdAt
+                                ? formatDistanceToNow(
+                                    new Date(order.createdAt),
+                                    { addSuffix: true },
+                                  )
+                                : "Recently"}
+                            </td>
+                            <td className="py-3.5 pr-2 text-right">
+                              <motion.button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate(`/vendor/orders/${order._id}`);
+                                }}
+                                whileHover={{ y: -1, scale: 1.05 }}
+                                whileTap={{ scale: 0.94 }}
+                                transition={springSnappy}
+                                className="inline-flex items-center gap-1 rounded-lg bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-600 transition-colors hover:bg-orange-100"
+                              >
+                                <Eye className="h-3.5 w-3.5" /> Details
+                              </motion.button>
+                            </td>
+                          </motion.tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="py-12 text-center text-slate-400">
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={springSoft}
+                      className="flex items-center justify-center w-16 h-16 mx-auto mb-3 text-orange-400 rounded-2xl bg-orange-50"
+                    >
+                      <ChefHat className="h-8 w-8 stroke-[1.5]" />
+                    </motion.div>
+                    <p className="text-sm font-bold text-slate-700">
+                      No active orders right now
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      New incoming orders will appear here automatically in real
+                      time.
+                    </p>
+                  </div>
+                )}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="recent"
+                variants={tabContent}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+              >
+                {recentOrders.length > 0 ? (
+                  <table className="w-full text-xs text-left">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                        <th className="pb-3 pl-2">Order ID</th>
+                        <th className="pb-3">Customer</th>
+                        <th className="pb-3">Items</th>
+                        <th className="pb-3">Total</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3">Date</th>
+                        <th className="pb-3 pr-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-medium divide-y divide-slate-100">
+                      {recentOrders.map((order, idx) => {
+                        const badge =
+                          STATUS_BADGES[order.status] ||
+                          STATUS_BADGES.delivered;
+                        return (
+                          <motion.tr
+                            key={order._id}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{
+                              delay: Math.min(idx * 0.03, 0.3),
+                              duration: 0.32,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            onClick={() =>
+                              navigate(`/vendor/orders/${order._id}`)
+                            }
+                            className="group cursor-pointer transition-colors duration-150 hover:bg-[#fff8f3] active:bg-[#fdf6f0]"
+                          >
+                            <td className="py-3.5 pl-2 font-mono font-bold text-slate-900 transition-colors group-hover:text-[#d44d2b]">
+                              #
+                              {order.orderNumber ||
+                                String(order._id).slice(-8).toUpperCase()}
+                            </td>
+                            <td className="py-3.5 font-semibold text-slate-800">
+                              {order.customer?.firstName
+                                ? `${order.customer.firstName} ${order.customer.lastName || ""}`
+                                : order.deliveryAddress?.name || "Customer"}
+                            </td>
+                            <td className="max-w-xs truncate py-3.5 text-slate-600">
+                              {order.items
+                                ?.map((i) => `${i.quantity}x ${i.name}`)
+                                .join(", ") || "Food Items"}
+                            </td>
+                            <td className="py-3.5 font-bold text-slate-900">
+                              ₹{order.pricing?.grandTotal || 0}
+                            </td>
+                            <td className="py-3.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${badge.bg}`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${badge.dot}`}
+                                />
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="py-3.5 text-[11px] text-slate-400">
+                              {order.createdAt
+                                ? format(
+                                    new Date(order.createdAt),
+                                    "dd MMM, hh:mm a",
+                                  )
+                                : "N/A"}
+                            </td>
+                            <td className="py-3.5 pr-2 text-right">
+                              <motion.button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate(`/vendor/orders/${order._id}`);
+                                }}
+                                whileHover={{ y: -1, scale: 1.05 }}
+                                whileTap={{ scale: 0.94 }}
+                                transition={springSnappy}
+                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-200"
+                              >
+                                <Eye className="h-3.5 w-3.5" /> Details
+                              </motion.button>
+                            </td>
+                          </motion.tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="py-12 text-center text-slate-400">
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={springSoft}
+                      className="flex items-center justify-center w-16 h-16 mx-auto mb-3 rounded-2xl bg-slate-50 text-slate-400"
+                    >
+                      <ShoppingBag className="h-8 w-8 stroke-[1.5]" />
+                    </motion.div>
+                    <p className="text-sm font-bold text-slate-700">
+                      No past orders found
+                    </p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Delivered and past order history will be shown here.
+                    </p>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </motion.div>
     </motion.div>
   );
 }

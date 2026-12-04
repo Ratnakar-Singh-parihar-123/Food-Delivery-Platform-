@@ -61,27 +61,30 @@
 
 import admin from "firebase-admin";
 
+let firebaseAdmin = null;
+
 try {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, "\n");
 
-  if (!projectId || !clientEmail || !privateKey) {
-    throw new Error("Firebase environment variables are missing");
+  if (projectId && clientEmail && privateKey) {
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId,
+        clientEmail,
+        privateKey,
+      }),
+    });
+    firebaseAdmin = admin;
+    console.log("✅ Firebase Admin initialized successfully");
+  } else {
+    console.warn(
+      "⚠️ Firebase Admin is disabled because environment variables are missing.",
+    );
   }
-
-  admin.initializeApp({
-    credential: admin.credential.cert({
-      projectId,
-      clientEmail,
-      privateKey,
-    }),
-  });
-
-  console.log("✅ Firebase Admin initialized successfully");
 } catch (error) {
-  console.error("❌ Firebase Admin configuration failed:", error.message);
-  process.exit(1);
+  console.warn("⚠️ Firebase Admin init skipped:", error.message);
 }
 
-export default admin;
+export default firebaseAdmin || admin;

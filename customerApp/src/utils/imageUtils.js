@@ -1,4 +1,6 @@
-const STATIC_BASE = 'https://food-delivery-platform-ypx6.onrender.com';
+import { SOCKET_BASE } from '../config/api';
+
+const STATIC_BASE = SOCKET_BASE || 'http://192.168.1.10:9000';
 const DEFAULT_AVATAR =
   'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=200&q=80';
 

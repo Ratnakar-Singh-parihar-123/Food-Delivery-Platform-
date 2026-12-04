@@ -59,6 +59,18 @@ export const errorHandler = (err, req, res, next) => {
     message = "Invalid resource ID";
   }
 
+  /* JWT errors */
+
+  if (err.name === "JsonWebTokenError") {
+    statusCode = 401;
+    message = "Invalid authentication token";
+  }
+
+  if (err.name === "TokenExpiredError") {
+    statusCode = 401;
+    message = "Authentication token has expired";
+  }
+
   res.status(statusCode).json({
     success: false,
 

@@ -16,6 +16,7 @@ import {
   deletePopularFood,
 } from "../../src/api/adminApi";
 import { buildImageUrl } from "../../src/utils/helpers.js";
+import { AdminConfirmDialog } from "../components/ui/AdminUI";
 
 export default function AdminPopularFoods() {
   const [popularFoods, setPopularFoods] = useState([]);
@@ -24,6 +25,7 @@ export default function AdminPopularFoods() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actionLoading, setActionLoading] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const fetchData = async () => {
     try {
@@ -59,7 +61,13 @@ export default function AdminPopularFoods() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Delete this popular food entry?")) return;
+    setDeleteTarget(id);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget;
+    setDeleteTarget(null);
     setActionLoading(id);
     try {
       await deletePopularFood(id);
@@ -89,6 +97,15 @@ export default function AdminPopularFoods() {
           </p>
         </div>
       </div>
+        <AdminConfirmDialog
+          open={Boolean(deleteTarget)}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={confirmDelete}
+          title="Delete popular food"
+          message="Remove this item from the popular-food collection?"
+          confirmLabel="Remove item"
+          tone="danger"
+        />
 
       {error && (
         <div className="flex items-center gap-3 p-4 text-sm text-red-600 border border-red-200 bg-red-50 rounded-xl">

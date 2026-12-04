@@ -1,21 +1,8 @@
 // screens/PersonalInformationScreen.js
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  Animated,
-  Easing,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  ActivityIndicator,
-  TouchableOpacity,
-} from 'react-native';
+import AppText from '../../components/common/AppText';
+import AppTextInput from '../../components/common/AppTextInput';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View, ActivityIndicator, TouchableOpacity, Alert } from "react-native";
 import {
   SafeAreaView,
   useSafeAreaInsets,
@@ -27,42 +14,21 @@ import {
   getCustomerProfile,
   updateCustomerProfile,
   uploadCustomerImage,
+  MAX_PROFILE_IMAGE_SIZE_BYTES,
+  PROFILE_IMAGE_MIME_TYPES,
 } from '../../api/customerApi';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
+import { SOCKET_BASE } from '../../config/api';
 
-// ─── CONSTANTS ──────────────────────────────────────────────
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryDark: '#E94A0D',
-  background: '#FCF9F7',
-  white: '#FFFFFF',
-  title: '#1C1C1E',
-  text: '#3A3A3C',
-  muted: '#8E8E93',
-  border: '#E5E5EA',
-  soft: '#FFF0E9',
-  success: '#34C759',
-  successSoft: '#E8F9ED',
-  successBorder: '#B7F0C8',
-  danger: '#FF3B30',
-  dangerSoft: '#FFEBEA',
-  dangerBorder: '#FFC7C4',
-  info: '#007AFF',
-  infoSoft: '#E3F0FF',
-  infoBorder: '#B8D4FF',
-  dark: '#1C1C1E',
-};
-
-const STATIC_BASE = 'https://food-delivery-platform-ypx6.onrender.com';
-const DEFAULT_AVATAR =
-  'https://ui-avatars.com/api/?name=User&background=FF5A1F&color=fff&size=120';
+const STATIC_BASE = SOCKET_BASE || 'http://192.168.2.137:9000';
 
 const buildImageUrl = path => {
-  if (!path) return DEFAULT_AVATAR;
+  if (!path) return null;
   if (path.startsWith('http')) return path;
   const clean = path.startsWith('/') ? path : `/${path}`;
   return `${STATIC_BASE}${clean}`;
 };
-
 // ─── DATE HELPER ─────────────────────────────────────────────
 const formatDate = dateString => {
   if (!dateString) return '';
@@ -106,7 +72,11 @@ const parseDateForPicker = displayDate => {
     };
     const month = months[parts[1]];
     if (month !== undefined) {
-      return new Date(parseInt(parts[2]), month, parseInt(parts[0]));
+      return new Date(
+        parseInt(parts[2], 10),
+        month,
+        parseInt(parts[0], 10),
+      );
     }
   }
   return date;
@@ -123,6 +93,9 @@ const cleanPhone = phone => {
 // ─── MAIN COMPONENT ──────────────────────────────────────────
 export default function PersonalInformationScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
 
   const [form, setForm] = useState({
     name: '',
@@ -130,13 +103,15 @@ export default function PersonalInformationScreen({ navigation }) {
     phone: '',
     birthday: '',
     gender: '',
-    image: DEFAULT_AVATAR,
+    image: null,
   });
   const [errors, setErrors] = useState({});
   const [isSelectingImage, setIsSelectingImage] = useState(false);
+  const [selectedImageAsset, setSelectedImageAsset] = useState(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageUploadProgress, setImageUploadProgress] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [originalImage, setOriginalImage] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [tempDate, setTempDate] = useState(new Date());
@@ -151,20 +126,12 @@ export default function PersonalInformationScreen({ navigation }) {
   const toastOpacity = useRef(new Animated.Value(0)).current;
   const toastTimer = useRef(null);
 
-  useEffect(() => {
-    fetchProfile();
-    return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    };
-  }, []);
-
   // ─── FETCH PROFILE ──────────────────────────────────────────
-  const fetchProfile = async () => {
+  const fetchProfile = useCallback(async () => {
     try {
       setLoading(true);
       const response = await getCustomerProfile();
       const customer = response.data.customer;
-      console.log('Profile data:', customer);
 
       const fullName = `${customer.firstName || ''} ${
         customer.lastName || ''
@@ -179,22 +146,31 @@ export default function PersonalInformationScreen({ navigation }) {
         gender: customer.gender || '',
         image: imageUrl,
       });
-      setOriginalImage(imageUrl);
     } catch (error) {
-      console.warn('Using fallback data');
+      console.error('Failed to load customer profile:', error);
       setForm({
-        name: 'Ratnakar Singh',
-        email: 'ratnakar@foodmitra.in',
-        phone: '9876543245',
-        birthday: '12 August 1997',
-        gender: 'Male',
-        image: DEFAULT_AVATAR,
+        name: '',
+        email: '',
+        phone: '',
+        birthday: '',
+        gender: '',
+        image: null,
       });
-      setOriginalImage(DEFAULT_AVATAR);
+      Alert.alert(
+        'Profile unavailable',
+        'Unable to load your profile. Check your connection and retry.',
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchProfile();
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, [fetchProfile]);
 
   // ─── HELPERS ────────────────────────────────────────────────
   const updateField = (field, value) => {
@@ -265,7 +241,9 @@ export default function PersonalInformationScreen({ navigation }) {
       setIsSelectingImage(true);
       const result = await launchImageLibrary({
         mediaType: 'photo',
-        quality: 0.8,
+        quality: 0.7,
+        maxWidth: 1280,
+        maxHeight: 1280,
         selectionLimit: 1,
       });
       if (result.didCancel) return;
@@ -277,8 +255,8 @@ export default function PersonalInformationScreen({ navigation }) {
         });
         return;
       }
-      const uri = result.assets?.[0]?.uri;
-      if (!uri) {
+      const asset = result.assets?.[0];
+      if (!asset?.uri) {
         showToast({
           title: 'Invalid image',
           message: 'Image load nahi hui.',
@@ -286,7 +264,27 @@ export default function PersonalInformationScreen({ navigation }) {
         });
         return;
       }
-      updateField('image', uri);
+      if (
+        asset.type &&
+        !PROFILE_IMAGE_MIME_TYPES.includes(asset.type.toLowerCase())
+      ) {
+        showToast({
+          title: 'Unsupported image',
+          message: 'Choose a JPG, PNG, or WebP image.',
+          type: 'danger',
+        });
+        return;
+      }
+      if (asset.fileSize > MAX_PROFILE_IMAGE_SIZE_BYTES) {
+        showToast({
+          title: 'Image too large',
+          message: 'Choose an image smaller than 5 MB.',
+          type: 'danger',
+        });
+        return;
+      }
+      setSelectedImageAsset(asset);
+      updateField('image', asset.uri);
       showToast({
         title: 'Photo updated',
         message: 'New profile photo selected.',
@@ -324,21 +322,21 @@ export default function PersonalInformationScreen({ navigation }) {
 
   // ─── VALIDATION ──────────────────────────────────────────────
   const validate = () => {
-    const errors = {};
+    const fieldErrors = {};
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!form.name.trim()) errors.name = 'Full name required.';
+    if (!form.name.trim()) fieldErrors.name = 'Full name required.';
     else if (form.name.trim().length < 3)
-      errors.name = 'At least 3 characters.';
-    if (!form.email.trim()) errors.email = 'Email required.';
+      fieldErrors.name = 'At least 3 characters.';
+    if (!form.email.trim()) fieldErrors.email = 'Email required.';
     else if (!emailRegex.test(form.email.trim()))
-      errors.email = 'Valid email required.';
-    if (!form.phone.trim()) errors.phone = 'Phone required.';
+      fieldErrors.email = 'Valid email required.';
+    if (!form.phone.trim()) fieldErrors.phone = 'Phone required.';
     else if (!/^[6-9]\d{9}$/.test(form.phone.trim()))
-      errors.phone = '10-digit mobile number.';
-    if (!form.birthday.trim()) errors.birthday = 'Birthday required.';
-    if (!form.gender.trim()) errors.gender = 'Gender required.';
-    setErrors(errors);
-    return Object.keys(errors).length === 0;
+      fieldErrors.phone = '10-digit mobile number.';
+    if (!form.birthday.trim()) fieldErrors.birthday = 'Birthday required.';
+    if (!form.gender.trim()) fieldErrors.gender = 'Gender required.';
+    setErrors(fieldErrors);
+    return Object.keys(fieldErrors).length === 0;
   };
 
   // ─── SAVE ────────────────────────────────────────────────────
@@ -377,7 +375,11 @@ export default function PersonalInformationScreen({ navigation }) {
           };
           const month = months[parts[1]];
           if (month !== undefined) {
-            const d = new Date(parseInt(parts[2]), month, parseInt(parts[0]));
+            const d = new Date(
+              parseInt(parts[2], 10),
+              month,
+              parseInt(parts[0], 10),
+            );
             dateOfBirth = d.toISOString();
           }
         } else {
@@ -398,19 +400,33 @@ export default function PersonalInformationScreen({ navigation }) {
       await updateCustomerProfile(payload);
 
       // upload image if changed
-      if (form.image !== originalImage && form.image !== DEFAULT_AVATAR) {
+      if (selectedImageAsset) {
         const formData = new FormData();
         formData.append('profileImage', {
-          uri: form.image,
-          type: 'image/jpeg',
-          name: 'profile.jpg',
+          uri: selectedImageAsset.uri,
+          type: selectedImageAsset.type || 'image/jpeg',
+          name: selectedImageAsset.fileName || 'profile.jpg',
         });
-        const uploadRes = await uploadCustomerImage(formData);
-        const newUrl = buildImageUrl(uploadRes.data.profileImage);
+        setUploadingImage(true);
+        setImageUploadProgress(0);
+        const uploadRes = await uploadCustomerImage(formData, {
+          onUploadProgress: event => {
+            if (event.total > 0) {
+              setImageUploadProgress(
+                Math.min(event.loaded / event.total, 1),
+              );
+            }
+          },
+        });
+        const profileImage =
+          uploadRes.data?.profileImage || uploadRes.data?.data?.profileImage;
+        if (!profileImage) {
+          throw new Error('The server did not return the uploaded image URL.');
+        }
+        const newUrl = buildImageUrl(profileImage);
         setForm(prev => ({ ...prev, image: newUrl }));
-        setOriginalImage(newUrl);
-      } else {
-        setOriginalImage(form.image);
+        setSelectedImageAsset(null);
+        setImageUploadProgress(1);
       }
 
       showToast({
@@ -426,6 +442,7 @@ export default function PersonalInformationScreen({ navigation }) {
         type: 'danger',
       });
     } finally {
+      setUploadingImage(false);
       setSaving(false);
     }
   };
@@ -466,7 +483,7 @@ export default function PersonalInformationScreen({ navigation }) {
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.loader}>
           <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.loaderText}>Loading profile...</Text>
+          <AppText style={styles.loaderText}>Loading profile...</AppText>
         </View>
       </SafeAreaView>
     );
@@ -476,7 +493,10 @@ export default function PersonalInformationScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       {/* Header */}
       <View style={styles.header}>
@@ -487,8 +507,8 @@ export default function PersonalInformationScreen({ navigation }) {
           <Ionicons name="chevron-back" size={28} color={COLORS.title} />
         </Pressable>
         <View style={styles.headerTitleWrapper}>
-          <Text style={styles.headerTitle}>Personal Information</Text>
-          <Text style={styles.headerSubtitle}>Manage your profile details</Text>
+          <AppText style={styles.headerTitle}>Personal Information</AppText>
+          <AppText style={styles.headerSubtitle}>Manage your profile details</AppText>
         </View>
         <Pressable onPress={toggleEdit} style={styles.editToggle}>
           <Ionicons
@@ -520,7 +540,7 @@ export default function PersonalInformationScreen({ navigation }) {
                 </View>
                 <Pressable
                   onPress={chooseImage}
-                  disabled={!isEditing || isSelectingImage}
+                  disabled={!isEditing || isSelectingImage || saving}
                   style={({ pressed }) => [
                     styles.cameraButton,
                     pressed && styles.cameraPressed,
@@ -530,30 +550,35 @@ export default function PersonalInformationScreen({ navigation }) {
                   <Ionicons
                     name={isSelectingImage ? 'hourglass' : 'camera'}
                     size={20}
-                    color={COLORS.white}
+                    color={COLORS.onPrimary}
                   />
                 </Pressable>
               </View>
-              <Text style={styles.heroName}>{form.name || 'Your Name'}</Text>
-              <Text style={styles.heroSub}>
+              <AppText style={styles.heroName}>{form.name || 'Your Name'}</AppText>
+              <AppText style={styles.heroSub}>
                 {isEditing
                   ? 'Tap camera to change photo'
                   : 'Enable edit to change photo'}
-              </Text>
+              </AppText>
+              {uploadingImage ? (
+                <AppText style={styles.uploadProgressText}>
+                  Uploading photo: {Math.round(imageUploadProgress * 100)}%
+                </AppText>
+              ) : null}
             </View>
           </View>
 
           {/* Form Card */}
           <View style={styles.card}>
             <View style={styles.cardHeader}>
-              <Text style={styles.cardTitle}>Basic Details</Text>
+              <AppText style={styles.cardTitle}>Basic Details</AppText>
               <View style={styles.badge}>
                 <Ionicons
                   name="shield-checkmark"
                   size={14}
                   color={COLORS.success}
                 />
-                <Text style={styles.badgeText}>PRIVATE</Text>
+                <AppText style={styles.badgeText}>PRIVATE</AppText>
               </View>
             </View>
 
@@ -615,9 +640,9 @@ export default function PersonalInformationScreen({ navigation }) {
           {/* Privacy Note */}
           <View style={styles.privacyBox}>
             <Ionicons name="lock-closed" size={20} color={COLORS.success} />
-            <Text style={styles.privacyText}>
+            <AppText style={styles.privacyText}>
               Your personal data is secure and will never be shared publicly.
-            </Text>
+            </AppText>
           </View>
 
           {/* Save Button */}
@@ -632,12 +657,12 @@ export default function PersonalInformationScreen({ navigation }) {
               ]}
             >
               <View>
-                <Text style={styles.saveTitle}>
+                <AppText style={styles.saveTitle}>
                   {saving ? 'Saving...' : 'Save Changes'}
-                </Text>
-                <Text style={styles.saveSub}>
+                </AppText>
+                <AppText style={styles.saveSub}>
                   {saving ? 'Updating your profile' : 'Update your information'}
-                </Text>
+                </AppText>
               </View>
               <View style={styles.saveIcon}>
                 {saving ? (
@@ -685,8 +710,8 @@ export default function PersonalInformationScreen({ navigation }) {
               />
             </View>
             <View style={styles.toastContent}>
-              <Text style={styles.toastTitle}>{toast.title}</Text>
-              <Text style={styles.toastMessage}>{toast.message}</Text>
+              <AppText style={styles.toastTitle}>{toast.title}</AppText>
+              <AppText style={styles.toastMessage}>{toast.message}</AppText>
             </View>
             <Pressable onPress={hideToast} style={styles.toastClose}>
               <Ionicons name="close" size={20} color={COLORS.muted} />
@@ -712,6 +737,9 @@ function InputField({
   noBorderBottom,
   ...rest
 }) {
+  const { colors } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const Wrapper = isDate ? TouchableOpacity : View;
   return (
     <Wrapper
@@ -727,14 +755,14 @@ function InputField({
         />
       </View>
       <View style={styles.inputContent}>
-        <Text style={styles.inputLabel}>{label}</Text>
+        <AppText style={styles.inputLabel}>{label}</AppText>
         {isDate ? (
           <TouchableOpacity
             onPress={onPress}
             disabled={!editable}
             activeOpacity={0.7}
           >
-            <Text
+            <AppText
               style={[
                 styles.inputValue,
                 error && styles.inputValueError,
@@ -742,10 +770,10 @@ function InputField({
               ]}
             >
               {value || 'Select date'}
-            </Text>
+            </AppText>
           </TouchableOpacity>
         ) : (
-          <TextInput
+          <AppTextInput
             style={[
               styles.inputValue,
               error && styles.inputValueError,
@@ -754,14 +782,14 @@ function InputField({
             value={value}
             onChangeText={onChangeText}
             editable={editable}
-            placeholderTextColor="#ccc"
+            placeholderTextColor={COLORS.subtle}
             {...rest}
           />
         )}
         {error && (
           <View style={styles.errorRow}>
             <Ionicons name="alert-circle" size={14} color={COLORS.danger} />
-            <Text style={styles.errorText}>{error}</Text>
+            <AppText style={styles.errorText}>{error}</AppText>
           </View>
         )}
       </View>
@@ -778,7 +806,7 @@ function InputField({
 }
 
 // ─── STYLES ──────────────────────────────────────────────────
-const styles = StyleSheet.create({
+const createStyles = COLORS => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
   loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   loaderText: { marginTop: 12, color: COLORS.muted, fontSize: 14 },
@@ -787,11 +815,12 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 10,
     backgroundColor: COLORS.background,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.borderLight,
   },
   backButton: { padding: 4, marginRight: 12 },
   headerTitleWrapper: { flex: 1 },
@@ -810,30 +839,30 @@ const styles = StyleSheet.create({
 
   // ─── Hero ──────────────────────────────────────────────────
   hero: {
-    borderRadius: 28,
+    borderRadius: 30,
     overflow: 'hidden',
-    backgroundColor: COLORS.dark,
-    marginBottom: 24,
+    backgroundColor: COLORS.primaryDark,
+    marginBottom: 26,
   },
   heroGradient: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#2C2C2E',
+    backgroundColor: COLORS.primaryDark,
   },
   heroGlow: {
     position: 'absolute',
     width: 200,
     height: 200,
     borderRadius: 100,
-    backgroundColor: 'rgba(255,90,31,0.3)',
+    backgroundColor: COLORS.primaryShadow,
     right: -60,
     top: -60,
   },
   avatarSection: { paddingVertical: 30, alignItems: 'center' },
   avatarOuter: { position: 'relative' },
   avatarWrapper: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
+    width: 118,
+    height: 118,
+    borderRadius: 59,
     borderWidth: 3,
     borderColor: COLORS.white,
     overflow: 'hidden',
@@ -850,7 +879,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
-    borderColor: COLORS.dark,
+    borderColor: COLORS.primaryDark,
   },
   cameraPressed: { opacity: 0.8, transform: [{ scale: 0.92 }] },
   cameraDisabled: { opacity: 0.5 },
@@ -858,31 +887,37 @@ const styles = StyleSheet.create({
     marginTop: 16,
     fontSize: 18,
     fontWeight: '900',
-    color: COLORS.white,
+    color: COLORS.onPrimary,
   },
-  heroSub: { marginTop: 4, fontSize: 12, color: 'rgba(255,255,255,0.6)' },
+  heroSub: { marginTop: 4, fontSize: 12, color: COLORS.onImage },
+  uploadProgressText: {
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.onImage,
+  },
 
   // ─── Form Card ─────────────────────────────────────────────
   card: {
     backgroundColor: COLORS.white,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderRadius: 26,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.borderLight,
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 12,
-    elevation: 3,
+    shadowOpacity: 0.04,
+    shadowRadius: 14,
+    elevation: 2,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F0EDEA',
+    paddingVertical: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.borderLight,
   },
   cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.title },
   badge: {
@@ -908,7 +943,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: COLORS.white,
   },
-  inputBorder: { borderBottomWidth: 1, borderBottomColor: '#F0EDEA' },
+  inputBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
   inputIcon: {
     width: 40,
     height: 40,
@@ -957,7 +992,7 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 10,
     fontSize: 11,
-    color: '#477051',
+    color: COLORS.success,
     lineHeight: 16,
   },
 
@@ -979,8 +1014,8 @@ const styles = StyleSheet.create({
   },
   savePressed: { opacity: 0.9, transform: [{ scale: 0.98 }] },
   saveDisabled: { opacity: 0.6 },
-  saveTitle: { color: COLORS.white, fontSize: 16, fontWeight: '900' },
-  saveSub: { color: 'rgba(255,255,255,0.7)', fontSize: 10, marginTop: 2 },
+  saveTitle: { color: COLORS.onPrimary, fontSize: 16, fontWeight: '900' },
+  saveSub: { color: COLORS.onImage, fontSize: 10, marginTop: 2 },
   saveIcon: {
     width: 40,
     height: 40,
@@ -999,7 +1034,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     backgroundColor: COLORS.white,
-    shadowColor: '#000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.12,
     shadowRadius: 16,

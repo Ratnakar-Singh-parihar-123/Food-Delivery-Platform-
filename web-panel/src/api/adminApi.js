@@ -127,6 +127,110 @@ export const getAdminNotificationHistory = async ({
   return response.data;
 };
 
+export const getAdminNotificationInbox = async ({
+  page = 1,
+  limit = 20,
+} = {}) => {
+  const response = await api.get("/admin/notifications/inbox", {
+    params: { page, limit },
+  });
+  return response.data;
+};
+
+export const getAdminUnreadCountsApi = async () => {
+  const response = await api.get("/admin/notifications/unread-count");
+  return response.data;
+};
+
+export const markAdminNotificationReadApi = async (notificationId) => {
+  const response = await api.patch(
+    `/admin/notifications/${notificationId}/read`,
+  );
+  return response.data;
+};
+
+export const markAdminNotificationsReadApi = async (type) => {
+  const response = await api.patch(
+    "/admin/notifications/read-all",
+    undefined,
+    { params: type ? { type } : {} },
+  );
+  return response.data;
+};
+
+export const getAllTiffinHousesApi = async (params = {}) => {
+  const response = await api.get("/admin/vendors/tiffin-houses", { params });
+  return response.data;
+};
+
+export const getTiffinHouseApi = async (tiffinHouseId) => {
+  const response = await api.get(
+    `/admin/vendors/tiffin-houses/${tiffinHouseId}`,
+  );
+  return response.data;
+};
+
+export const updateTiffinHouseStatusApi = async (tiffinHouseId, isActive) => {
+  const response = await api.patch(
+    `/admin/vendors/tiffin-houses/${tiffinHouseId}/status`,
+    { isActive },
+  );
+  return response.data;
+};
+
+export const updateTiffinHouseLocationApi = async (
+  tiffinHouseId,
+  payload,
+) => {
+  const response = await api.patch(
+    `/admin/vendors/tiffin-houses/${tiffinHouseId}/location`,
+    payload,
+  );
+  return response.data;
+};
+
+export const reverseGeocodeTiffinHouseLocationApi = async (lat, lng) => {
+  const response = await api.post(
+    "/admin/vendors/tiffin-houses/location/reverse-geocode",
+    { lat, lng },
+  );
+  return response.data;
+};
+
+export const getAdminEventBookingsApi = async (params = {}) => {
+  const response = await api.get("/event-bookings/admin", { params });
+  return response.data;
+};
+
+export const updateAdminEventBookingFeatureApi = async (vendorId, data) => {
+  const response = await api.patch(
+    `/event-bookings/admin/vendors/${vendorId}/feature`,
+    data,
+  );
+  return response.data;
+};
+
+export const updateAdminEventBookingApi = async (bookingId, data) => {
+  const response = await api.patch(
+    `/event-bookings/admin/${bookingId}`,
+    data,
+  );
+  return response.data;
+};
+
+export const getAdminFeatureSubscriptionsApi = async (params = {}) => {
+  const response = await api.get("/feature-subscriptions/admin", { params });
+  return response.data;
+};
+
+export const createAdminFeatureSubscriptionApi = async (vendorId, data) => {
+  const response = await api.post(
+    `/feature-subscriptions/admin/vendors/${vendorId}`,
+    data,
+  );
+  return response.data;
+};
+
 /* =====================================================
    BANNERS
 ===================================================== */
@@ -213,15 +317,19 @@ export const getPendingVendorsApi = async () => {
   return response.data;
 };
 
-export const approveVendorApi = async (vendorId) => {
-  const response = await api.patch(`/admin/vendors/${vendorId}/approve`);
+export const approveVendorApi = async (vendorId, entityType) => {
+  const response = await api.patch(
+    `/admin/vendors/${vendorId}/approve`,
+    {},
+    entityType ? { params: { entityType } } : undefined,
+  );
   return response.data;
 };
 
-export const rejectVendorApi = async (vendorId, reason) => {
+export const rejectVendorApi = async (vendorId, reason, entityType) => {
   const response = await api.patch(`/admin/vendors/${vendorId}/reject`, {
     reason,
-  });
+  }, entityType ? { params: { entityType } } : undefined);
   return response.data;
 };
 
@@ -256,6 +364,19 @@ export const getVendorByIdApi = async (vendorId) => {
   return response.data;
 };
 
+export const updateVendorTableBookingFeatureApi = async (vendorId, data) => {
+  const response = await api.patch(
+    `/table-bookings/admin/vendors/${vendorId}/feature`,
+    data,
+  );
+  return response.data;
+};
+
+export const getAdminTableBookingsApi = async (params = {}) => {
+  const response = await api.get("/table-bookings/admin", { params });
+  return response.data;
+};
+
 export const blockVendorApi = async (vendorId, reason) => {
   const response = await api.patch(`/admin/vendors/${vendorId}/block`, {
     reason,
@@ -281,6 +402,84 @@ export const updateVendorCommissionApi = async (
 ) => {
   const response = await api.patch(`/admin/vendors/${vendorId}/commission`, {
     commissionPercentage,
+  });
+  return response.data;
+};
+
+export const updateVendorCommissionRulesApi = async (
+  vendorId,
+  commissionOverrides,
+) => {
+  const response = await api.patch(
+    `/admin/vendors/${vendorId}/commission-rules`,
+    { commissionOverrides },
+  );
+  return response.data;
+};
+
+export const updateTiffinHouseCommissionRuleApi = async (
+  tiffinHouseId,
+  foodOrders,
+) => {
+  const response = await api.patch(
+    `/admin/vendors/tiffin-houses/${tiffinHouseId}/commission-rules`,
+    { commissionOverrides: { foodOrders } },
+  );
+  return response.data;
+};
+
+export const getVendorGalleryReviewsApi = async (filters = {}) => {
+  const params = new URLSearchParams();
+  if (filters.status) params.append("status", filters.status);
+  if (filters.page) params.append("page", String(filters.page));
+  if (filters.limit) params.append("limit", String(filters.limit));
+  const response = await api.get(`/admin/vendors/gallery/review?${params}`);
+  return response.data;
+};
+
+export const moderateVendorGalleryImageApi = async (
+  vendorId,
+  imageId,
+  data,
+) => {
+  const response = await api.patch(
+    `/admin/vendors/${vendorId}/gallery/${imageId}/moderation`,
+    data,
+  );
+  return response.data;
+};
+
+export const verifyVendorBankDetailsApi = async (
+  vendorId,
+  status,
+  remarks = "",
+) => {
+  const response = await api.patch(
+    `/admin/vendors/${vendorId}/bank/verification`,
+    { status, remarks },
+  );
+  return response.data;
+};
+
+export const updateVendorLinkedAccountApi = async (
+  vendorId,
+  data,
+  entityType = "vendor",
+) => {
+  const response = await api.patch(
+    `/admin/vendors/${vendorId}/linked-account`,
+    data,
+    { params: { entityType } },
+  );
+  return response.data;
+};
+
+export const getVendorLinkedAccountApi = async (
+  vendorId,
+  entityType = "vendor",
+) => {
+  const response = await api.get(`/admin/vendors/${vendorId}/linked-account`, {
+    params: { entityType },
   });
   return response.data;
 };
@@ -487,28 +686,48 @@ export const getAllMenuItems = async () => {
   const res = await api.get("/admin/menu/items"); // adjust endpoint
   return res.data;
 };
-export const getFoodCategories = async (params = {}) => {
-  const response = await api.get("/admin/food/categories", { params });
+// ─── Global Food Categories (Admin) ──────────────────────
+export const getGlobalCategories = async (params = {}) => {
+  const response = await api.get("/admin/global-categories", { params });
   return response.data;
 };
-export const createFoodCategory = async (data) => {
-  const response = await api.post("/admin/food/categories", data, {
+
+export const getGlobalCategoryById = async (id) => {
+  const response = await api.get(`/admin/global-categories/${id}`);
+  return response.data;
+};
+
+export const createGlobalCategory = async (data) => {
+  const response = await api.post("/admin/global-categories", data, {
     headers: { "Content-Type": "multipart/form-data" },
   });
   return response.data;
 };
 
-// ─── Update food category with image ──────────────────────
-export const updateFoodCategory = async (id, data) => {
-  const response = await api.put(`/admin/food/categories/${id}`, data, {
+export const updateGlobalCategory = async (id, data) => {
+  const response = await api.put(`/admin/global-categories/${id}`, data, {
     headers: { "Content-Type": "multipart/form-data" },
   });
   return response.data;
 };
-export const deleteFoodCategory = async (id) => {
-  const response = await api.delete(`/admin/food/categories/${id}`);
+
+export const patchGlobalCategoryStatus = async (id, status) => {
+  const response = await api.patch(`/admin/global-categories/${id}/status`, {
+    status,
+  });
   return response.data;
 };
+
+export const deleteGlobalCategory = async (id) => {
+  const response = await api.delete(`/admin/global-categories/${id}`);
+  return response.data;
+};
+
+// Aliases for backwards compatibility
+export const getFoodCategories = getGlobalCategories;
+export const createFoodCategory = createGlobalCategory;
+export const updateFoodCategory = updateGlobalCategory;
+export const deleteFoodCategory = deleteGlobalCategory;
 // In adminApi.js
 
 // ─── Get all rider locations (for admin map) ──────────────
@@ -546,8 +765,10 @@ export const getOrderTracking = async (orderId) => {
   const response = await api.get(`/admin/orders/${orderId}/tracking`);
   return response.data;
 };
-export const getPendingTiffinVendorsApi = () => {
-  return api.get("/admin/vendors/pending?businessType=tiffin_center");
+export const getPendingTiffinHousesApi = () => {
+  return api.get("/admin/vendors/pending", {
+    params: { entityType: "tiffinHouse" },
+  });
 };
 
 // export const approveVendorApi = (vendorId) => {
@@ -565,18 +786,16 @@ export const getTiffinHouses = (params) => {
 };
 
 // Get aggregate earnings for all tiffin houses (optional)
-export const getTiffinEarningsSummary = () => {
-  return api.get("/admin/tiffin-houses/earnings-summary");
+export const getTiffinEarningsSummary = (params = {}) => {
+  return api.get("/admin/tiffin/financials", { params });
 };
 
-// Get all subscription plans (admin can see all)
 export const getAllSubscriptionPlans = () => {
-  return api.get("/admin/subscription-plans");
+  return api.get("/admin/tiffin/subscription-data");
 };
 
-// Get all subscriptions (customer subscriptions)
 export const getAllSubscriptions = () => {
-  return api.get("/admin/subscriptions");
+  return api.get("/admin/tiffin/subscription-data");
 };
 
 // Get all reviews (with filter for vendor type)
@@ -734,6 +953,38 @@ export const getPaymentOverview = async () => {
   return response.data;
 };
 
+export const getAdminEventSettlementsApi = async (params = {}) => {
+  const query = new URLSearchParams(params).toString();
+  const response = await api.get(`/admin/payments/event-settlements?${query}`);
+  return response.data;
+};
+
+export const approveEventSettlementApi = async (settlementId) => {
+  const response = await api.post(
+    `/admin/payments/event-settlements/${settlementId}/approve`,
+  );
+  return response.data;
+};
+
+export const processEventSettlementApi = async (
+  settlementId,
+  amountPaise,
+  idempotencyKey,
+) => {
+  const response = await api.post(
+    `/admin/payments/event-settlements/${settlementId}/process`,
+    { amountPaise, idempotencyKey },
+  );
+  return response.data;
+};
+
+export const cancelEventSettlementApi = async (settlementId) => {
+  const response = await api.post(
+    `/admin/payments/event-settlements/${settlementId}/cancel`,
+  );
+  return response.data;
+};
+
 /**
  * Get vendor settlements
  * @param {Object} params - { status, vendorId, page, limit }
@@ -786,6 +1037,35 @@ export const processRiderPayout = async (payoutId) => {
   return response.data;
 };
 
+export const approveRiderPayout = async (payoutId) => {
+  const response = await api.post(
+    `/admin/payments/rider-payouts/${payoutId}/approve`,
+  );
+  return response.data;
+};
+
+export const getRiderCashRemittances = async (params = {}) => {
+  const response = await api.get("/admin/payments/rider-cash-remittances", {
+    params,
+  });
+  return response.data;
+};
+
+export const confirmRiderCashRemittance = async (remittanceId) => {
+  const response = await api.post(
+    `/admin/payments/rider-cash-remittances/${remittanceId}/confirm`,
+  );
+  return response.data;
+};
+
+export const rejectRiderCashRemittance = async (remittanceId, reason) => {
+  const response = await api.post(
+    `/admin/payments/rider-cash-remittances/${remittanceId}/reject`,
+    { reason },
+  );
+  return response.data;
+};
+
 /**
  * Get refunds list
  * @param {Object} params - { status, page, limit }
@@ -793,6 +1073,21 @@ export const processRiderPayout = async (payoutId) => {
 export const getRefunds = async (params = {}) => {
   const query = new URLSearchParams(params).toString();
   const response = await api.get(`/admin/payments/refunds?${query}`);
+  return response.data;
+};
+
+export const approveRefund = async (refundId) => {
+  const response = await api.post(
+    `/admin/payments/refunds/${refundId}/approve`,
+  );
+  return response.data;
+};
+
+export const rejectRefund = async (refundId, reason) => {
+  const response = await api.post(
+    `/admin/payments/refunds/${refundId}/reject`,
+    { reason },
+  );
   return response.data;
 };
 
@@ -809,10 +1104,22 @@ export const getReconciliation = async () => {
  * @param {string} startDate - YYYY-MM-DD
  * @param {string} endDate - YYYY-MM-DD
  */
-export const getPaymentAnalytics = async (startDate, endDate) => {
+export const getPaymentAnalytics = async (startDate, endDate, filters = {}) => {
   const params = new URLSearchParams();
   if (startDate) params.append("startDate", startDate);
   if (endDate) params.append("endDate", endDate);
+  if (filters.vendorId) params.append("vendorId", filters.vendorId);
+  if (filters.status) params.append("status", filters.status);
   const response = await api.get(`/admin/payments/analytics?${params}`);
+  return response.data;
+};
+
+export const getFinancialConfiguration = async () => {
+  const response = await api.get("/admin/financial-config");
+  return response.data;
+};
+
+export const updateFinancialConfiguration = async (data) => {
+  const response = await api.put("/admin/financial-config", data);
   return response.data;
 };

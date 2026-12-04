@@ -1,25 +1,41 @@
-// src/adminPanel/pages/AdminServiceAreas.jsx
-import React, { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
 import {
-  Plus,
-  Search,
+  CheckCircle2,
+  Clock,
   Edit,
-  Trash2,
+  LoaderCircle,
+  MapPin,
+  MapPinned,
+  Plus,
   Power,
   PowerOff,
-  LoaderCircle,
-  AlertCircle,
-  X,
-  Check,
-  MapPin,
+  RefreshCw,
+  Trash2,
 } from "lucide-react";
 import {
-  getServiceAreas,
   createServiceArea,
-  updateServiceArea,
   deleteServiceArea,
+  getServiceAreas,
   toggleServiceAreaStatus,
+  updateServiceArea,
 } from "../../src/api/adminApi";
+import {
+  AdminBadge,
+  AdminConfirmDialog,
+  AdminEmptyState,
+  AdminErrorBanner,
+  AdminLoadingState,
+  AdminModal,
+  AdminPageHeader,
+  AdminSearchInput,
+  AdminStatCard,
+  AdminSurface,
+  AdminTableWrapper,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  fmInputClass,
+} from "../components/ui/AdminUI";
 
 export default function AdminServiceAreas() {
   const [areas, setAreas] = useState([]);
@@ -28,7 +44,6 @@ export default function AdminServiceAreas() {
   const [search, setSearch] = useState("");
   const [filterActive, setFilterActive] = useState("all");
 
-  // Modal states
   const [modalOpen, setModalOpen] = useState(false);
   const [editingArea, setEditingArea] = useState(null);
   const [formData, setFormData] = useState({
@@ -42,6 +57,8 @@ export default function AdminServiceAreas() {
   });
   const [formErrors, setFormErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchAreas = useCallback(async () => {
     try {
@@ -63,7 +80,6 @@ export default function AdminServiceAreas() {
     fetchAreas();
   }, [fetchAreas]);
 
-  // ─── Handlers ──────────────────────────────────────────
   const openCreateModal = () => {
     setEditingArea(null);
     setFormData({
@@ -83,8 +99,8 @@ export default function AdminServiceAreas() {
     setEditingArea(area);
     setFormData({
       name: area.name,
-      latitude: area.location.coordinates[1],
-      longitude: area.location.coordinates[0],
+      latitude: area.location?.coordinates?.[1] ?? "",
+      longitude: area.location?.coordinates?.[0] ?? "",
       radius: area.radius || 5000,
       deliveryCharge: area.deliveryCharge || 0,
       minOrderAmount: area.minOrderAmount || 0,
@@ -97,30 +113,38 @@ export default function AdminServiceAreas() {
   const handleToggle = async (area) => {
     try {
       await toggleServiceAreaStatus(area._id, !area.isActive);
+      toast.success(
+        `${area.name} ${area.isActive ? "deactivated" : "activated"}`,
+      );
       fetchAreas();
     } catch (err) {
-      alert(err?.response?.data?.message || "Failed to toggle status");
+      toast.error(err?.response?.data?.message || "Failed to toggle status");
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this service area?"))
-      return;
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
     try {
-      await deleteServiceArea(id);
+      setDeleting(true);
+      await deleteServiceArea(deleteTarget._id);
+      toast.success("Service area deleted");
+      setDeleteTarget(null);
       fetchAreas();
     } catch (err) {
-      alert(err?.response?.data?.message || "Failed to delete");
+      toast.error(err?.response?.data?.message || "Failed to delete");
+    } finally {
+      setDeleting(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    // Validate
     const errors = {};
     if (!formData.name.trim()) errors.name = "Name is required";
-    if (!formData.latitude) errors.latitude = "Latitude is required";
-    if (!formData.longitude) errors.longitude = "Longitude is required";
+    if (!formData.latitude && formData.latitude !== 0)
+      errors.latitude = "Latitude is required";
+    if (!formData.longitude && formData.longitude !== 0)
+      errors.longitude = "Longitude is required";
     if (Object.keys(errors).length) {
       setFormErrors(errors);
       return;
@@ -132,371 +156,414 @@ export default function AdminServiceAreas() {
         name: formData.name.trim(),
         latitude: parseFloat(formData.latitude),
         longitude: parseFloat(formData.longitude),
-        radius: parseInt(formData.radius),
+        radius: parseInt(formData.radius, 10),
         deliveryCharge: parseFloat(formData.deliveryCharge),
         minOrderAmount: parseFloat(formData.minOrderAmount),
-        estimatedDeliveryTime: parseInt(formData.estimatedDeliveryTime),
+        estimatedDeliveryTime: parseInt(formData.estimatedDeliveryTime, 10),
       };
-
       if (editingArea) {
         await updateServiceArea(editingArea._id, payload);
+        toast.success("Service area updated");
       } else {
         await createServiceArea(payload);
+        toast.success("Service area created");
       }
       setModalOpen(false);
       fetchAreas();
     } catch (err) {
-      alert(err?.response?.data?.message || "Failed to save");
+      toast.error(err?.response?.data?.message || "Failed to save service area");
     } finally {
       setSubmitting(false);
     }
   };
 
-  // ─── Render ─────────────────────────────────────────────
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
-      </div>
-    );
+  const activeCount = areas.filter((a) => a.isActive).length;
+  const inactiveCount = areas.length - activeCount;
+
+  if (loading && areas.length === 0) {
+    return <AdminLoadingState label="Loading delivery zones..." />;
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Service Areas</h1>
-          <p className="text-sm text-gray-500">
-            Manage delivery coverage zones
-          </p>
-        </div>
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600"
-        >
-          <Plus className="w-4 h-4" />
-          Add Area
-        </button>
+    <div className="mx-auto max-w-[1440px] space-y-6">
+      <AdminPageHeader
+        badge="Geo-Coverage"
+        icon={MapPinned}
+        title="Service Areas"
+        subtitle="Configure active delivery zones, coverage radii, delivery fees, and ETA windows."
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={fetchAreas}
+              className={fmBtnSecondary}
+            >
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className={fmBtnPrimary}
+            >
+              <Plus className="h-4 w-4" />
+              Add Service Area
+            </button>
+          </div>
+        }
+      />
+
+      <AdminErrorBanner message={error} onRetry={fetchAreas} />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <AdminStatCard
+          label="Total Zones"
+          value={areas.length}
+          subtitle="Configured territories"
+          icon={MapPinned}
+          tone="orange"
+        />
+        <AdminStatCard
+          label="Active Zones"
+          value={activeCount}
+          subtitle="Accepting orders"
+          icon={CheckCircle2}
+          tone="emerald"
+        />
+        <AdminStatCard
+          label="Paused Zones"
+          value={inactiveCount}
+          subtitle="Temporarily offline"
+          icon={Clock}
+          tone="amber"
+        />
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-          <input
-            type="text"
+      <AdminSurface>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <AdminSearchInput
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by name..."
-            className="w-full py-2.5 pl-10 pr-4 text-sm border border-gray-200 rounded-xl outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+            onClear={() => setSearch("")}
+            placeholder="Search service areas by name..."
+            ariaLabel="Search service areas"
           />
-        </div>
-        <select
-          value={filterActive}
-          onChange={(e) => setFilterActive(e.target.value)}
-          className="px-4 py-2.5 text-sm border border-gray-200 rounded-xl outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-        >
-          <option value="all">All Status</option>
-          <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
-        </select>
-      </div>
-
-      {/* Error */}
-      {error && (
-        <div className="flex items-center gap-3 p-4 text-sm text-red-600 border border-red-200 bg-red-50 rounded-xl">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <p>{error}</p>
-          <button
-            onClick={() => setError("")}
-            className="ml-auto text-xs font-bold text-red-500 hover:text-red-700"
+          <select
+            aria-label="Filter service areas by status"
+            value={filterActive}
+            onChange={(e) => setFilterActive(e.target.value)}
+            className={`${fmInputClass} sm:w-48`}
           >
-            Dismiss
-          </button>
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
         </div>
-      )}
+      </AdminSurface>
 
-      {/* Table */}
-      <div className="overflow-hidden bg-white border border-gray-200 rounded-2xl">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-gray-100 bg-gray-50">
+      <AdminTableWrapper ariaLabel="Service areas list">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-[11px] font-semibold tracking-wider text-slate-500 uppercase backdrop-blur-xs">
+            <tr>
+              <th className="px-4 py-3.5">Zone Name</th>
+              <th className="px-4 py-3.5">Coordinates</th>
+              <th className="px-4 py-3.5">Radius</th>
+              <th className="px-4 py-3.5">Delivery Fee</th>
+              <th className="px-4 py-3.5">Min Order</th>
+              <th className="px-4 py-3.5">Est. ETA</th>
+              <th className="px-4 py-3.5">Status</th>
+              <th className="px-4 py-3.5 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {areas.length === 0 ? (
               <tr>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Name
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Location
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Radius
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Delivery Charge
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Min Order
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Est. Time
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-left text-gray-400 uppercase">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-xs font-bold text-right text-gray-400 uppercase">
-                  Actions
-                </th>
+                <td colSpan={8}>
+                  <AdminEmptyState
+                    icon={MapPinned}
+                    title="No service areas found"
+                    description="Create a new service area to define delivery coverage."
+                    action={
+                      <button
+                        type="button"
+                        onClick={openCreateModal}
+                        className={fmBtnPrimary}
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add Area
+                      </button>
+                    }
+                  />
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {areas.length === 0 ? (
-                <tr>
-                  <td colSpan="8" className="py-12 text-center text-gray-400">
-                    No service areas found
+            ) : (
+              areas.map((area) => (
+                <tr key={area._id} className="transition hover:bg-slate-50/70">
+                  <td className="px-4 py-3.5 font-semibold text-slate-900">
+                    {area.name}
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-600">
+                      <MapPin className="h-3.5 w-3.5 text-[#e85d3a]" />
+                      {area.location?.coordinates?.[1]?.toFixed(4)},{" "}
+                      {area.location?.coordinates?.[0]?.toFixed(4)}
+                    </span>
+                  </td>
+                  <td className="fm-tabular px-4 py-3.5 text-slate-700">
+                    {area.radius}m
+                  </td>
+                  <td className="fm-tabular px-4 py-3.5 font-semibold text-slate-900">
+                    ₹{area.deliveryCharge}
+                  </td>
+                  <td className="fm-tabular px-4 py-3.5 text-slate-700">
+                    ₹{area.minOrderAmount}
+                  </td>
+                  <td className="fm-tabular px-4 py-3.5 text-slate-700">
+                    {area.estimatedDeliveryTime} min
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <AdminBadge
+                      status={area.isActive ? "Active" : "Inactive"}
+                    />
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleToggle(area)}
+                        title={area.isActive ? "Deactivate" : "Activate"}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+                      >
+                        {area.isActive ? (
+                          <PowerOff className="h-4 w-4 text-amber-600" />
+                        ) : (
+                          <Power className="h-4 w-4 text-emerald-600" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(area)}
+                        title="Edit area"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-50 hover:text-[#e85d3a]"
+                      >
+                        <Edit className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(area)}
+                        title="Delete area"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              ) : (
-                areas.map((area) => (
-                  <tr key={area._id} className="hover:bg-gray-50/50">
-                    <td className="px-4 py-3 font-medium text-gray-900">
-                      {area.name}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      <span className="inline-flex items-center gap-1 text-xs">
-                        <MapPin className="w-3 h-3" />
-                        {area.location.coordinates[1].toFixed(4)},{" "}
-                        {area.location.coordinates[0].toFixed(4)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">{area.radius}m</td>
-                    <td className="px-4 py-3 text-gray-600">
-                      ₹{area.deliveryCharge}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      ₹{area.minOrderAmount}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {area.estimatedDeliveryTime} min
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full ${
-                          area.isActive
-                            ? "bg-green-50 text-green-600"
-                            : "bg-gray-50 text-gray-400"
-                        }`}
-                      >
-                        {area.isActive ? "Active" : "Inactive"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => handleToggle(area)}
-                          className="p-1.5 text-gray-400 rounded-lg hover:bg-gray-100"
-                          title={area.isActive ? "Deactivate" : "Activate"}
-                        >
-                          {area.isActive ? (
-                            <PowerOff className="w-4 h-4" />
-                          ) : (
-                            <Power className="w-4 h-4 text-green-500" />
-                          )}
-                        </button>
-                        <button
-                          onClick={() => openEditModal(area)}
-                          className="p-1.5 text-gray-400 rounded-lg hover:bg-gray-100"
-                          title="Edit"
-                        >
-                          <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(area._id)}
-                          className="p-1.5 text-gray-400 rounded-lg hover:bg-red-50 hover:text-red-500"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              ))
+            )}
+          </tbody>
+        </table>
+      </AdminTableWrapper>
 
-      {/* ─── Create/Edit Modal ──────────────────────────── */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold text-gray-900">
-                {editingArea ? "Edit Service Area" : "Add Service Area"}
-              </h2>
-              <button
-                onClick={() => setModalOpen(false)}
-                className="p-1.5 text-gray-400 rounded-lg hover:bg-gray-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Name *
-                </label>
-                <input
-                  type="text"
-                  value={formData.name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, name: e.target.value })
-                  }
-                  className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                  placeholder="e.g., Indore City"
-                />
-                {formErrors.name && (
-                  <p className="mt-1 text-sm text-red-500">{formErrors.name}</p>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Latitude *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={formData.latitude}
-                    onChange={(e) =>
-                      setFormData({ ...formData, latitude: e.target.value })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                    placeholder="22.7196"
-                  />
-                  {formErrors.latitude && (
-                    <p className="mt-1 text-sm text-red-500">
-                      {formErrors.latitude}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Longitude *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={formData.longitude}
-                    onChange={(e) =>
-                      setFormData({ ...formData, longitude: e.target.value })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                    placeholder="75.8577"
-                  />
-                  {formErrors.longitude && (
-                    <p className="mt-1 text-sm text-red-500">
-                      {formErrors.longitude}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Radius (meters)
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.radius}
-                    onChange={(e) =>
-                      setFormData({ ...formData, radius: e.target.value })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Est. Delivery Time (min)
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.estimatedDeliveryTime}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        estimatedDeliveryTime: e.target.value,
-                      })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Delivery Charge (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={formData.deliveryCharge}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        deliveryCharge: e.target.value,
-                      })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">
-                    Min Order Amount (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={formData.minOrderAmount}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        minOrderAmount: e.target.value,
-                      })
-                    }
-                    className="w-full px-4 py-2 mt-1 border border-gray-200 outline-none rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
-                  />
-                </div>
-              </div>
-
-              <div className="flex gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="flex-1 px-4 py-2.5 text-sm font-bold text-gray-600 border border-gray-200 rounded-xl hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex-1 px-4 py-2.5 text-sm font-bold text-white bg-orange-500 rounded-xl hover:bg-orange-600 disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {submitting ? (
-                    <LoaderCircle className="w-4 h-4 animate-spin" />
-                  ) : null}
-                  {editingArea ? "Update" : "Create"}
-                </button>
-              </div>
-            </form>
+      {/* Create / Edit Modal */}
+      <AdminModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingArea ? "Edit Service Area" : "Add Service Area"}
+        subtitle="Define center coordinates, radius, and delivery pricing parameters."
+        icon={MapPinned}
+        size="md"
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="area-name"
+              className="mb-1 block text-xs font-semibold text-slate-700"
+            >
+              Zone Name <span className="text-rose-500">*</span>
+            </label>
+            <input
+              id="area-name"
+              type="text"
+              value={formData.name}
+              onChange={(e) =>
+                setFormData({ ...formData, name: e.target.value })
+              }
+              className={fmInputClass}
+              placeholder="e.g., Indore City"
+            />
+            {formErrors.name && (
+              <p className="mt-1 text-xs font-medium text-rose-600">
+                {formErrors.name}
+              </p>
+            )}
           </div>
-        </div>
-      )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="area-lat"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Latitude <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="area-lat"
+                type="number"
+                step="any"
+                value={formData.latitude}
+                onChange={(e) =>
+                  setFormData({ ...formData, latitude: e.target.value })
+                }
+                className={fmInputClass}
+                placeholder="22.7196"
+              />
+              {formErrors.latitude && (
+                <p className="mt-1 text-xs font-medium text-rose-600">
+                  {formErrors.latitude}
+                </p>
+              )}
+            </div>
+            <div>
+              <label
+                htmlFor="area-lng"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Longitude <span className="text-rose-500">*</span>
+              </label>
+              <input
+                id="area-lng"
+                type="number"
+                step="any"
+                value={formData.longitude}
+                onChange={(e) =>
+                  setFormData({ ...formData, longitude: e.target.value })
+                }
+                className={fmInputClass}
+                placeholder="75.8577"
+              />
+              {formErrors.longitude && (
+                <p className="mt-1 text-xs font-medium text-rose-600">
+                  {formErrors.longitude}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="area-radius"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Radius (meters)
+              </label>
+              <input
+                id="area-radius"
+                type="number"
+                value={formData.radius}
+                onChange={(e) =>
+                  setFormData({ ...formData, radius: e.target.value })
+                }
+                className={fmInputClass}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="area-eta"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Est. Delivery Time (min)
+              </label>
+              <input
+                id="area-eta"
+                type="number"
+                value={formData.estimatedDeliveryTime}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    estimatedDeliveryTime: e.target.value,
+                  })
+                }
+                className={fmInputClass}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="area-charge"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Delivery Charge (₹)
+              </label>
+              <input
+                id="area-charge"
+                type="number"
+                step="0.5"
+                value={formData.deliveryCharge}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    deliveryCharge: e.target.value,
+                  })
+                }
+                className={fmInputClass}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="area-min-order"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Min Order Amount (₹)
+              </label>
+              <input
+                id="area-min-order"
+                type="number"
+                step="0.5"
+                value={formData.minOrderAmount}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    minOrderAmount: e.target.value,
+                  })
+                }
+                className={fmInputClass}
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className={fmBtnSecondary}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className={fmBtnPrimary}
+            >
+              {submitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
+              {editingArea ? "Save Changes" : "Create Service Area"}
+            </button>
+          </div>
+        </form>
+      </AdminModal>
+
+      <AdminConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDelete}
+        title="Delete Service Area"
+        message={`Are you sure you want to delete "${deleteTarget?.name}"? Vendors inside this zone may lose active delivery coverage.`}
+        confirmLabel="Delete Zone"
+        loading={deleting}
+      />
     </div>
   );
 }

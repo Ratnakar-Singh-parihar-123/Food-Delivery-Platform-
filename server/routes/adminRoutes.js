@@ -1,6 +1,15 @@
 import express from "express";
 
 import {
+  getGlobalCategories,
+  getGlobalCategoryById,
+  createGlobalCategory,
+  updateGlobalCategory,
+  patchGlobalCategoryStatus,
+  deleteGlobalCategory,
+} from "../controllers/adminGlobalCategoryController.js";
+
+import {
   registerAdmin,
   loginAdmin,
   logoutAdmin,
@@ -18,10 +27,6 @@ import {
   createCategory,
   updateCategory,
   deleteCategory,
-  getFoodCategories,
-  createFoodCategory,
-  updateFoodCategory,
-  deleteFoodCategory,
   getRiderLocations,
   getRiderLocation,
   getVendorLocation,
@@ -67,7 +72,14 @@ import {
   adminDeletePopularFood,
 } from "../controllers/popularFoodController.js";
 
-import { protectAdmin } from "../middleware/adminAuth.js";
+import {
+  protectAdmin,
+  requireAdminPermission,
+} from "../middleware/adminAuth.js";
+import {
+  getAdminTiffinFinancials,
+  getAdminTiffinSubscriptionData,
+} from "../controllers/adminTiffinFinancialController.js";
 import {
   uploadAdminProfile,
   uploadCategoryImage,
@@ -79,7 +91,7 @@ router.get("/locations", protectAdmin, getRiderLocations);
 router.get("/:riderId/location", protectAdmin, getRiderLocation);
 router.get("/vendors/:vendorId/location", protectAdmin, getVendorLocation);
 router.get("/orders/:orderId/tracking", protectAdmin, getOrderTracking);
-router.get("/vendors/pending", getPendingVendors);
+router.get("/vendors/pending", protectAdmin, getPendingVendors);
 /* =================================================
    PUBLIC ROUTES (no authentication required)
 ================================================= */
@@ -103,6 +115,12 @@ router.patch("/email", updateAdminEmail);
 router.patch("/change/password", changeAdminPassword);
 router.patch("/profile/image", uploadAdminProfile, updateAdminProfileImage);
 router.delete("/profile/image", deleteAdminProfileImage);
+router.get(
+  "/tiffin/financials",
+  requireAdminPermission("financial:read"),
+  getAdminTiffinFinancials,
+);
+router.get("/tiffin/subscription-data", getAdminTiffinSubscriptionData);
 
 // ─── Explore Categories ──────────────────────────
 router.get("/explore", adminGetExploreCategories);
@@ -134,15 +152,32 @@ router.get("/orders", adminGetOrders);
 router.get("/orders/live", adminGetLiveOrders);
 router.get("/orders/recent", getRecentOrders);
 router.get("/orders/:orderId", getOrderDetails);
-router.put("/orders/:orderId/status", adminUpdateOrderStatus);
+router.put(
+  "/orders/:orderId/status",
+  requireAdminPermission("orders:manage"),
+  adminUpdateOrderStatus,
+);
 router.put("/orders/:orderId/assign-rider", adminAssignOrderRider);
-router.put("/orders/:orderId/cancel", adminCancelOrder);
+router.put(
+  "/orders/:orderId/cancel",
+  requireAdminPermission("orders:exception_cancel"),
+  adminCancelOrder,
+);
 
-// ─── Food Categories (Global) ─────────────────────
-router.get("/food/categories", getFoodCategories);
-router.post("/food/categories", uploadCategoryImage, createFoodCategory);
-router.put("/food/categories/:id", uploadCategoryImage, updateFoodCategory);
-router.delete("/food/categories/:id", deleteFoodCategory);
+// ─── Global Categories (Admin REST API) ─────────────
+router.get("/global-categories", getGlobalCategories);
+router.post("/global-categories", uploadCategoryImage, createGlobalCategory);
+router.get("/global-categories/:id", getGlobalCategoryById);
+router.put("/global-categories/:id", uploadCategoryImage, updateGlobalCategory);
+router.patch("/global-categories/:id/status", patchGlobalCategoryStatus);
+router.delete("/global-categories/:id", deleteGlobalCategory);
+
+// Backward-compatible Food Categories aliases
+router.get("/food/categories", getGlobalCategories);
+router.post("/food/categories", uploadCategoryImage, createGlobalCategory);
+router.put("/food/categories/:id", uploadCategoryImage, updateGlobalCategory);
+router.delete("/food/categories/:id", deleteGlobalCategory);
+router.patch("/food/categories/:id/status", patchGlobalCategoryStatus);
 
 // ─── Categories (Vendor‑specific – if needed) ────
 router.get("/categories", getAllCategories);
@@ -151,10 +186,10 @@ router.put("/categories/:id", updateCategory);
 router.delete("/categories/:id", deleteCategory);
 
 // ─── Vendor / Tiffin House Management ──────────────
-router.get("/vendors/:vendorId", protectAdmin, getVendorDetails);
-router.put("/vendors/:vendorId/approve", protectAdmin, approveVendor);
-router.put("/vendors/:vendorId/reject", protectAdmin, rejectVendor);
-router.put("/vendors/:vendorId/block", protectAdmin, blockVendor);
-router.put("/vendors/:vendorId/unblock", protectAdmin, unblockVendor);
+router.get("/vendors/:vendorId", getVendorDetails);
+router.put("/vendors/:vendorId/approve", approveVendor);
+router.put("/vendors/:vendorId/reject", rejectVendor);
+router.put("/vendors/:vendorId/block", blockVendor);
+router.put("/vendors/:vendorId/unblock", unblockVendor);
 
 export default router;

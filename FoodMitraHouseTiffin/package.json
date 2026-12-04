@@ -22,9 +22,11 @@
     "react-native": "0.86.2",
     "react-native-gesture-handler": "^3.2.1",
     "react-native-linear-gradient": "^2.8.3",
+    "react-native-maps": "^1.29.11",
     "react-native-permissions": "^5.6.1",
     "react-native-safe-area-context": "^5.9.1",
-    "react-native-screens": "^4.27.0"
+    "react-native-screens": "^4.27.0",
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
@@ -35,7 +37,7 @@
     "@react-native-community/cli-platform-ios": "20.1.0",
     "@react-native/babel-preset": "0.86.2",
     "@react-native/eslint-config": "0.86.2",
-    "@react-native/jest-preset": "0.86.2",
+    "@react-native/jest-preset": "^0.86.3",
     "@react-native/metro-config": "0.86.2",
     "@react-native/typescript-config": "0.86.2",
     "@types/jest": "^29.5.13",

@@ -1,4 +1,3 @@
-// src/vendorPanel/pages/AllOrders.jsx
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -7,717 +6,782 @@ import {
   Eye,
   Bike,
   Clock,
-  MapPin,
   Package,
   AlertCircle,
   CheckCircle2,
   Truck,
-  Phone,
-  Hash,
   LoaderCircle,
   RefreshCw,
+  Calendar,
+  ChefHat,
 } from "lucide-react";
+import { format, isToday, isYesterday, subDays } from "date-fns";
+import toast from "react-hot-toast";
 
-// ─── API Imports ──────────────────────────────────────────
-import { getVendorOrdersApi } from "../../src/api/vendorApi";
-import { useVendor } from "../../src/context/VendorContext";
+import {
+  getVendorOrdersApi,
+  acceptVendorOrderApi,
+  updateVendorOrderStatusApi,
+} from "../../src/api/vendorApi";
+import VendorOrderDetails from "./VendorOrderDetails";
 
-// ─── Helper: Format address object to string ──────────────
-const formatAddress = (address) => {
-  if (!address) return "Address not available";
-  if (typeof address === "string") return address;
+/* ─── Springs (shared with rest of app) ───────────────── */
+const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
+const springSoft = { type: "spring", stiffness: 260, damping: 26 };
+const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
 
-  // Build a readable string from object
-  const parts = [
-    address.addressLine,
-    address.landmark,
-    address.city,
-    address.state,
-    address.pincode,
-  ].filter(Boolean);
-
-  return parts.length > 0 ? parts.join(", ") : "Address not available";
+/* ─── Modal stagger variants ──────────────────────────── */
+const modalContainer = {
+  hidden: { opacity: 0, scale: 0.96, y: 20 },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    y: 0,
+    transition: {
+      type: "spring",
+      stiffness: 280,
+      damping: 28,
+      staggerChildren: 0.06,
+      delayChildren: 0.08,
+    },
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.96,
+    y: 20,
+    transition: { duration: 0.2, ease: [0.4, 0, 1, 1] },
+  },
 };
 
-// ─── Status Badge ──────────────────────────────────────────
-function StatusBadge({ status }) {
-  const config = {
-    placed: {
-      label: "Placed",
-      className: "bg-amber-50 text-amber-600 border-amber-200",
-      icon: Clock,
-    },
-    confirmed: {
-      label: "Confirmed",
-      className: "bg-blue-50 text-blue-600 border-blue-200",
-      icon: CheckCircle2,
-    },
-    preparing: {
-      label: "Preparing",
-      className: "bg-purple-50 text-purple-600 border-purple-200",
-      icon: Package,
-    },
-    ready_for_pickup: {
-      label: "Ready",
-      className: "bg-green-50 text-green-600 border-green-200",
-      icon: CheckCircle2,
-    },
-    rider_assigned: {
-      label: "Rider Assigned",
-      className: "bg-indigo-50 text-indigo-600 border-indigo-200",
-      icon: Truck,
-    },
-    picked_up: {
-      label: "Picked Up",
-      className: "bg-orange-50 text-orange-600 border-orange-200",
-      icon: Truck,
-    },
-    on_the_way: {
-      label: "On the Way",
-      className: "bg-cyan-50 text-cyan-600 border-cyan-200",
-      icon: Truck,
-    },
-    delivered: {
-      label: "Delivered",
-      className: "bg-gray-50 text-gray-500 border-gray-200",
-      icon: CheckCircle2,
-    },
-    cancelled: {
-      label: "Cancelled",
-      className: "bg-red-50 text-red-600 border-red-200",
-      icon: AlertCircle,
-    },
-    rejected: {
-      label: "Rejected",
-      className: "bg-gray-50 text-gray-500 border-gray-200",
-      icon: AlertCircle,
-    },
-  };
+const modalItem = {
+  hidden: { opacity: 0, y: 12 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { type: "spring", stiffness: 300, damping: 26 },
+  },
+};
 
-  const c = config[status] || config.placed;
-  const Icon = c.icon;
+/* ─── Status config ───────────────────────────────────── */
+const STATUS_CONFIG = {
+  placed: {
+    label: "Placed",
+    badge: "bg-amber-50 text-amber-700 border-amber-200",
+    dot: "bg-amber-500",
+    icon: Clock,
+  },
+  confirmed: {
+    label: "Confirmed",
+    badge: "bg-blue-50 text-blue-700 border-blue-200",
+    dot: "bg-blue-500",
+    icon: CheckCircle2,
+  },
+  preparing: {
+    label: "Preparing",
+    badge: "bg-purple-50 text-purple-700 border-purple-200",
+    dot: "bg-purple-500",
+    icon: ChefHat,
+  },
+  ready_for_pickup: {
+    label: "Ready",
+    badge: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    dot: "bg-emerald-500",
+    icon: CheckCircle2,
+  },
+  rider_assigned: {
+    label: "Rider Assigned",
+    badge: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dot: "bg-indigo-500",
+    icon: Bike,
+  },
+  picked_up: {
+    label: "Picked Up",
+    badge: "bg-cyan-50 text-cyan-700 border-cyan-200",
+    dot: "bg-cyan-500",
+    icon: Truck,
+  },
+  on_the_way: {
+    label: "On the Way",
+    badge: "bg-orange-50 text-orange-700 border-orange-200",
+    dot: "bg-orange-500",
+    icon: Truck,
+  },
+  delivered: {
+    label: "Delivered",
+    badge: "bg-slate-100 text-slate-700 border-slate-200",
+    dot: "bg-slate-400",
+    icon: CheckCircle2,
+  },
+  cancelled: {
+    label: "Cancelled",
+    badge: "bg-red-50 text-red-700 border-red-200",
+    dot: "bg-red-500",
+    icon: AlertCircle,
+  },
+  rejected: {
+    label: "Rejected",
+    badge: "bg-red-50 text-red-700 border-red-200",
+    dot: "bg-red-500",
+    icon: AlertCircle,
+  },
+};
 
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${c.className}`}
-    >
-      <Icon className="w-3 h-3" />
-      {c.label}
-    </span>
-  );
-}
+const FILTER_CHIPS = [
+  { key: "all", label: "All Orders", color: "default", countKey: "all" },
+  { key: "placed", label: "New / Placed", color: "orange", countKey: "placed" },
+  {
+    key: "confirmed",
+    label: "Confirmed",
+    color: "blue",
+    countKey: "confirmed",
+  },
+  {
+    key: "preparing",
+    label: "Preparing",
+    color: "purple",
+    countKey: "preparing",
+  },
+  {
+    key: "ready_for_pickup",
+    label: "Ready to Pickup",
+    color: "emerald",
+    countKey: "ready_for_pickup",
+  },
+  {
+    key: "delivered",
+    label: "Delivered",
+    color: "default",
+    countKey: "delivered",
+  },
+  { key: "cancelled", label: "Cancelled", color: "red", countKey: "cancelled" },
+];
 
-// ─── Order Detail Modal ────────────────────────────────────
-function OrderDetailModal({ order, onClose }) {
-  if (!order) return null;
+const DATE_FILTERS = [
+  { key: "all", label: "All Time" },
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "week", label: "Past 7 Days" },
+];
 
-  const statusSteps = [
-    "placed",
-    "confirmed",
-    "preparing",
-    "ready_for_pickup",
-    "rider_assigned",
-    "picked_up",
-    "on_the_way",
-    "delivered",
-  ];
-  const currentStepIndex = statusSteps.indexOf(order.status);
-
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <motion.div
-        initial={{ scale: 0.95, opacity: 0, y: 20 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        transition={{ type: "spring", damping: 25 }}
-        className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 z-10 rounded-full bg-gray-100 p-1.5 text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        <div className="p-6">
-          <div className="flex items-start justify-between gap-4 mb-4">
-            <div>
-              <div className="flex items-center gap-3">
-                <h2 className="text-xl font-bold text-gray-900">
-                  {order.orderNumber}
-                </h2>
-                <StatusBadge status={order.status} />
-              </div>
-              <p className="mt-1 text-sm text-gray-400">
-                {new Date(order.createdAt).toLocaleString("en-IN", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </p>
-            </div>
-          </div>
-
-          <div className="p-4 mb-6 rounded-xl bg-gray-50/80">
-            <div className="flex items-center justify-between">
-              {statusSteps.map((step, index) => {
-                const isDone = index <= currentStepIndex;
-                const isActive = index === currentStepIndex;
-                return (
-                  <div key={step} className="flex items-center flex-1">
-                    <div className="flex flex-col items-center flex-1">
-                      <div
-                        className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
-                          isDone
-                            ? "bg-orange-500 text-white"
-                            : "bg-gray-200 text-gray-400"
-                        } ${isActive ? "ring-2 ring-orange-300 ring-offset-2" : ""}`}
-                      >
-                        {index + 1}
-                      </div>
-                      <span
-                        className={`mt-1 text-[9px] font-medium uppercase tracking-wide ${
-                          isDone ? "text-gray-700" : "text-gray-400"
-                        }`}
-                      >
-                        {step.replace("_", " ")}
-                      </span>
-                    </div>
-                    {index < statusSteps.length - 1 && (
-                      <div
-                        className={`h-0.5 flex-1 mx-1 ${
-                          isDone && index < currentStepIndex
-                            ? "bg-orange-400"
-                            : "bg-gray-200"
-                        }`}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mb-6">
-            <h4 className="mb-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-              Order Items
-            </h4>
-            <div className="border border-gray-100 divide-y divide-gray-100 rounded-xl bg-gray-50/50">
-              {order.items.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between px-4 py-2.5"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium text-gray-600">
-                      {item.quantity}×
-                    </span>
-                    <span className="text-sm font-medium text-gray-900">
-                      {item.name}
-                    </span>
-                  </div>
-                  <span className="text-sm font-bold text-gray-900">
-                    ₹{item.price * item.quantity}
-                  </span>
-                </div>
-              ))}
-              <div className="flex items-center justify-between px-4 py-2.5 border-t border-gray-200 bg-white rounded-b-xl">
-                <span className="text-sm font-bold text-gray-900">Total</span>
-                <span className="text-base font-black text-orange-600">
-                  ₹{order.pricing?.grandTotal || 0}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* ─── Address ─────────────────────────────────── */}
-            <div className="p-4 border border-gray-100 rounded-xl">
-              <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-                <MapPin className="w-3.5 h-3.5" />
-                Delivery Address
-              </div>
-              <p className="mt-1.5 text-sm font-medium text-gray-800">
-                {formatAddress(order.deliveryAddress)}
-              </p>
-              {order.customer?.phone && (
-                <p className="mt-1 text-xs text-gray-500">
-                  Phone: {order.customer.phone}
-                </p>
-              )}
-            </div>
-
-            {/* ─── Rider ──────────────────────────────────── */}
-            <div className="p-4 border border-gray-100 rounded-xl">
-              <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-gray-400 uppercase">
-                <Bike className="w-3.5 h-3.5" />
-                Rider
-              </div>
-              {order.rider ? (
-                <div className="mt-1.5 space-y-0.5">
-                  <p className="text-sm font-bold text-gray-900">
-                    {order.rider.name}
-                  </p>
-                  <div className="flex items-center gap-3 text-xs text-gray-500">
-                    <span className="flex items-center gap-1">
-                      <Phone className="w-3 h-3" />
-                      {order.rider.phone}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Truck className="w-3 h-3" />
-                      {order.rider.vehicle}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-1.5 text-sm text-amber-500">
-                  No rider assigned yet
-                </p>
-              )}
-            </div>
-          </div>
-
-          {!["delivered", "cancelled", "rejected"].includes(order.status) && (
-            <div className="mt-4 flex items-center gap-2 rounded-xl bg-orange-50 px-4 py-2.5 text-sm text-orange-700">
-              <Clock className="w-4 h-4" />
-              <span>
-                Estimated delivery by{" "}
-                <strong>
-                  {new Date(order.estimatedDelivery).toLocaleTimeString(
-                    "en-IN",
-                    { hour: "2-digit", minute: "2-digit" },
-                  )}
-                </strong>
-              </span>
-            </div>
-          )}
-        </div>
-      </motion.div>
-    </motion.div>
-  );
-}
-
-// ─── Filter Chip ──────────────────────────────────────────
-function FilterChip({ label, count, active, onClick, color = "gray" }) {
-  const colorMap = {
-    amber: "border-amber-200 bg-amber-50 text-amber-600",
-    blue: "border-blue-200 bg-blue-50 text-blue-600",
-    purple: "border-purple-200 bg-purple-50 text-purple-600",
-    green: "border-green-200 bg-green-50 text-green-600",
-    indigo: "border-indigo-200 bg-indigo-50 text-indigo-600",
-    gray: "border-gray-200 bg-gray-50 text-gray-600",
-  };
-
-  const activeMap = {
-    amber: "ring-2 ring-amber-300 border-amber-400",
-    blue: "ring-2 ring-blue-300 border-blue-400",
-    purple: "ring-2 ring-purple-300 border-purple-400",
-    green: "ring-2 ring-green-300 border-green-400",
-    indigo: "ring-2 ring-indigo-300 border-indigo-400",
-    gray: "ring-2 ring-gray-300 border-gray-400",
+/* ─── Filter Chip ─────────────────────────────────────── */
+function FilterChip({ label, count, active, onClick, color = "orange" }) {
+  const activeColors = {
+    orange: "bg-orange-500 text-white shadow-md shadow-orange-500/25",
+    blue: "bg-blue-600 text-white shadow-md shadow-blue-500/25",
+    purple: "bg-purple-600 text-white shadow-md shadow-purple-500/25",
+    emerald: "bg-emerald-600 text-white shadow-md shadow-emerald-500/25",
+    red: "bg-red-600 text-white shadow-md shadow-red-500/25",
+    default: "bg-slate-800 text-white shadow-md shadow-slate-800/25",
   };
 
   return (
-    <button
+    <motion.button
+      type="button"
       onClick={onClick}
-      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-all hover:scale-105 ${
+      whileHover={{ y: -1 }}
+      whileTap={{ scale: 0.96 }}
+      transition={springSnappy}
+      className={`relative inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
         active
-          ? `${colorMap[color]} ${activeMap[color]}`
-          : "border-gray-200 bg-white text-gray-400 hover:border-gray-300 hover:text-gray-600"
+          ? activeColors[color] || activeColors.default
+          : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
       }`}
     >
-      {label}
-      <span
-        className={`rounded-full px-1.5 py-0.5 text-[9px] ${
-          active ? "bg-white/50" : "bg-gray-100"
-        }`}
-      >
-        {count}
-      </span>
-    </button>
+      <span>{label}</span>
+      {count !== undefined && (
+        <motion.span
+          animate={{
+            scale: active ? 1.05 : 1,
+          }}
+          transition={springSnappy}
+          className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+            active ? "bg-white/25 text-white" : "bg-slate-100 text-slate-600"
+          }`}
+        >
+          {count}
+        </motion.span>
+      )}
+    </motion.button>
   );
 }
 
-// ─── Main Component ──────────────────────────────────────
 export default function AllOrders() {
-  const { vendor, isAuthenticated } = useVendor();
   const [orders, setOrders] = useState([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedOrder, setSelectedOrder] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [filterStatus, setFilterStatus] = useState("all");
+  const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("all");
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
 
-  // ─── Fetch orders ──────────────────────────────────────
-  const fetchOrders = useCallback(async () => {
-    if (!isAuthenticated || !vendor) {
-      setLoading(false);
-      return;
-    }
-
+  const fetchOrders = useCallback(async (showLoader = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!showLoader) setRefreshing(true);
+
       const res = await getVendorOrdersApi();
-      const fetchedOrders = res.data?.orders || [];
-      const mappedOrders = fetchedOrders.map((order) => ({
-        ...order,
-        createdAt: new Date(order.createdAt),
-        updatedAt: new Date(order.updatedAt),
-        estimatedDelivery: order.estimatedDelivery
-          ? new Date(order.estimatedDelivery)
-          : new Date(Date.now() + 3600000),
-        rider: order.rider || null,
-        pricing: order.pricing || {
-          subtotal: 0,
-          deliveryFee: 0,
-          grandTotal: 0,
-        },
-        items: order.items || [],
-        customer: order.customer || { firstName: "N/A" },
-        deliveryAddress: order.deliveryAddress || null,
-      }));
-      setOrders(mappedOrders);
+      const orderList =
+        res?.data?.orders || (Array.isArray(res?.data) ? res.data : []);
+      setOrders(orderList);
     } catch (err) {
-      console.error("Failed to fetch orders:", err);
-      setError(err?.response?.data?.message || "Failed to load orders.");
+      console.error("Failed to load vendor orders:", err);
+      toast.error(err?.response?.data?.message || "Failed to load orders");
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  }, [isAuthenticated, vendor]);
+  }, []);
 
   useEffect(() => {
-    const loadOrders = () => {
-      fetchOrders();
+    let ignore = false;
+    void getVendorOrdersApi()
+      .then((res) => {
+        if (!ignore) {
+          const orderList =
+            res?.data?.orders || (Array.isArray(res?.data) ? res.data : []);
+          setOrders(orderList);
+        }
+      })
+      .catch((err) => {
+        if (!ignore) {
+          console.error("Failed to load vendor orders:", err);
+          toast.error(err?.response?.data?.message || "Failed to load orders");
+        }
+      })
+      .finally(() => {
+        if (!ignore) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
+    return () => {
+      ignore = true;
     };
-    loadOrders();
-    const interval = setInterval(loadOrders, 10000);
-    return () => clearInterval(interval);
-  }, [fetchOrders]);
+  }, []);
 
-  const filteredOrders = useMemo(() => {
-    let result = orders;
-    if (filterStatus !== "all") {
-      result = result.filter((o) => o.status === filterStatus);
-    }
-    if (searchQuery.trim()) {
-      const query = searchQuery.trim().toLowerCase();
-      result = result.filter((o) =>
-        o.orderNumber?.toLowerCase().includes(query),
-      );
-    }
-    return result;
-  }, [orders, searchQuery, filterStatus]);
-
-  const stats = useMemo(() => {
-    const total = orders.length;
-    const placed = orders.filter((o) => o.status === "placed").length;
-    const confirmed = orders.filter((o) => o.status === "confirmed").length;
-    const preparing = orders.filter((o) => o.status === "preparing").length;
-    const ready = orders.filter((o) => o.status === "ready_for_pickup").length;
-    const riderAssigned = orders.filter(
-      (o) => o.status === "rider_assigned",
-    ).length;
-    const pickedUp = orders.filter((o) => o.status === "picked_up").length;
-    const onTheWay = orders.filter((o) => o.status === "on_the_way").length;
-    const delivered = orders.filter((o) => o.status === "delivered").length;
-    const cancelled = orders.filter((o) => o.status === "cancelled").length;
-    const rejected = orders.filter((o) => o.status === "rejected").length;
-    return {
-      total,
-      placed,
-      confirmed,
-      preparing,
-      ready,
-      riderAssigned,
-      pickedUp,
-      onTheWay,
-      delivered,
-      cancelled,
-      rejected,
+  const counts = useMemo(() => {
+    const map = {
+      all: orders.length,
+      placed: 0,
+      confirmed: 0,
+      preparing: 0,
+      ready_for_pickup: 0,
+      delivered: 0,
+      cancelled: 0,
     };
+    orders.forEach((o) => {
+      if (o.status === "placed") map.placed++;
+      else if (o.status === "confirmed") map.confirmed++;
+      else if (o.status === "preparing") map.preparing++;
+      else if (o.status === "ready_for_pickup") map.ready_for_pickup++;
+      else if (o.status === "delivered") map.delivered++;
+      else if (o.status === "cancelled" || o.status === "rejected")
+        map.cancelled++;
+    });
+    return map;
   }, [orders]);
 
-  const handleViewDetails = (order) => {
-    setSelectedOrder(order);
+  const handleAcceptOrder = async (orderId, e) => {
+    e.stopPropagation();
+    try {
+      await acceptVendorOrderApi(orderId);
+      toast.success("Order accepted!");
+      fetchOrders(false);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to accept order");
+    }
   };
 
-  if (loading && orders.length === 0) {
+  const handleUpdateStatus = async (orderId, nextStatus, e) => {
+    e.stopPropagation();
+    try {
+      await updateVendorOrderStatusApi(orderId, nextStatus);
+      toast.success(`Order marked as ${nextStatus.replace(/_/g, " ")}`);
+      fetchOrders(false);
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message || "Failed to update order status",
+      );
+    }
+  };
+
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      if (statusFilter !== "all") {
+        if (statusFilter === "cancelled") {
+          if (order.status !== "cancelled" && order.status !== "rejected")
+            return false;
+        } else if (order.status !== statusFilter) {
+          return false;
+        }
+      }
+
+      if (dateFilter !== "all" && order.createdAt) {
+        const orderDate = new Date(order.createdAt);
+        if (dateFilter === "today" && !isToday(orderDate)) return false;
+        if (dateFilter === "yesterday" && !isYesterday(orderDate)) return false;
+        if (dateFilter === "week") {
+          const sevenDaysAgo = subDays(new Date(), 7);
+          if (orderDate < sevenDaysAgo) return false;
+        }
+      }
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const num = (order.orderNumber || String(order._id)).toLowerCase();
+        const custName = (
+          order.customer?.firstName
+            ? `${order.customer.firstName} ${order.customer.lastName || ""}`
+            : order.deliveryAddress?.name || ""
+        ).toLowerCase();
+        const items = (order.items || [])
+          .map((i) => (i.name || "").toLowerCase())
+          .join(" ");
+
+        if (!num.includes(q) && !custName.includes(q) && !items.includes(q)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [orders, statusFilter, dateFilter, searchQuery]);
+
+  /* ─── Loading state ────────────────────────────────── */
+  if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-100">
-        <LoaderCircle className="w-6 h-6 text-orange-500 animate-spin" />
+      <div className="flex min-h-[450px] items-center justify-center">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={springSmooth}
+          className="flex flex-col items-center gap-3"
+        >
+          <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
+          <p className="text-sm font-semibold text-slate-500">
+            Loading your orders...
+          </p>
+        </motion.div>
       </div>
     );
   }
 
   return (
-    <div className="px-4 mx-auto space-y-5 max-w-7xl">
-      {error && (
-        <div className="flex items-center gap-2 p-4 text-sm text-red-600 border border-red-200 rounded-2xl bg-red-50">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <p>{error}</p>
-          <button
-            onClick={() => setError("")}
-            className="ml-auto text-xs font-bold text-red-500 hover:text-red-700"
-          >
-            Dismiss
-          </button>
+    <div className="pb-12 space-y-6">
+      {/* ═══════════════════════════════════════════════
+          PAGE HEADER
+      ═══════════════════════════════════════════════ */}
+      <motion.div
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={springSoft}
+        className="flex flex-col justify-between gap-4 p-6 bg-white border shadow-sm rounded-3xl border-slate-100 sm:flex-row sm:items-center"
+      >
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">
+              Order Management
+            </h2>
+            <motion.span
+              initial={{ scale: 0.8, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ ...springSnappy, delay: 0.15 }}
+              className="rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-bold text-orange-600"
+            >
+              {orders.length} Total
+            </motion.span>
+          </div>
+          <p className="mt-1 text-xs text-slate-400">
+            Monitor, accept, cook, and track delivery handovers across all your
+            customer orders.
+          </p>
         </div>
-      )}
 
-      <div className="flex flex-wrap gap-2">
-        <FilterChip
-          label="All"
-          count={stats.total}
-          active={filterStatus === "all"}
-          onClick={() => setFilterStatus("all")}
-        />
-        <FilterChip
-          label="Placed"
-          count={stats.placed}
-          active={filterStatus === "placed"}
-          onClick={() => setFilterStatus("placed")}
-          color="amber"
-        />
-        <FilterChip
-          label="Confirmed"
-          count={stats.confirmed}
-          active={filterStatus === "confirmed"}
-          onClick={() => setFilterStatus("confirmed")}
-          color="blue"
-        />
-        <FilterChip
-          label="Preparing"
-          count={stats.preparing}
-          active={filterStatus === "preparing"}
-          onClick={() => setFilterStatus("preparing")}
-          color="purple"
-        />
-        <FilterChip
-          label="Ready"
-          count={stats.ready}
-          active={filterStatus === "ready_for_pickup"}
-          onClick={() => setFilterStatus("ready_for_pickup")}
-          color="green"
-        />
-        <FilterChip
-          label="Rider Assigned"
-          count={stats.riderAssigned}
-          active={filterStatus === "rider_assigned"}
-          onClick={() => setFilterStatus("rider_assigned")}
-          color="indigo"
-        />
-        <FilterChip
-          label="Picked Up"
-          count={stats.pickedUp}
-          active={filterStatus === "picked_up"}
-          onClick={() => setFilterStatus("picked_up")}
-          color="gray"
-        />
-        <FilterChip
-          label="On the Way"
-          count={stats.onTheWay}
-          active={filterStatus === "on_the_way"}
-          onClick={() => setFilterStatus("on_the_way")}
-          color="gray"
-        />
-        <FilterChip
-          label="Delivered"
-          count={stats.delivered}
-          active={filterStatus === "delivered"}
-          onClick={() => setFilterStatus("delivered")}
-          color="gray"
-        />
-        <FilterChip
-          label="Cancelled"
-          count={stats.cancelled}
-          active={filterStatus === "cancelled"}
-          onClick={() => setFilterStatus("cancelled")}
-          color="red"
-        />
-        <FilterChip
-          label="Rejected"
-          count={stats.rejected}
-          active={filterStatus === "rejected"}
-          onClick={() => setFilterStatus("rejected")}
-          color="red"
-        />
-      </div>
+        <div className="flex items-center gap-2">
+          <motion.button
+            type="button"
+            onClick={() => fetchOrders(false)}
+            whileHover={{ y: -1, scale: 1.04 }}
+            whileTap={{ scale: 0.94 }}
+            transition={springSnappy}
+            className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+            title="Refresh orders"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+            />
+          </motion.button>
+        </div>
+      </motion.div>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+      {/* ═══════════════════════════════════════════════
+          STATUS FILTER TABS
+      ═══════════════════════════════════════════════ */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...springSoft, delay: 0.08 }}
+        className="flex flex-wrap items-center gap-2 p-3 overflow-x-auto bg-white border shadow-sm rounded-2xl border-slate-100"
+      >
+        {FILTER_CHIPS.map((chip) => (
+          <FilterChip
+            key={chip.key}
+            label={chip.label}
+            count={counts[chip.countKey]}
+            active={statusFilter === chip.key}
+            onClick={() => setStatusFilter(chip.key)}
+            color={chip.color}
+          />
+        ))}
+      </motion.div>
+
+      {/* ═══════════════════════════════════════════════
+          SEARCH + DATE FILTER
+      ═══════════════════════════════════════════════ */}
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...springSoft, delay: 0.14 }}
+        className="flex flex-col justify-between gap-3 p-4 bg-white border shadow-sm rounded-2xl border-slate-100 sm:flex-row sm:items-center"
+      >
+        <div className="relative flex-1 max-w-md">
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by order ID (e.g. ORD-1001)..."
-            className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition-colors focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+            placeholder="Search by order ID, customer name, or dish..."
+            className="w-full py-2 pl-10 pr-8 text-xs transition border outline-none rounded-xl border-slate-200 bg-slate-50 focus:border-orange-500 focus:bg-white focus:ring-4 focus:ring-orange-500/10"
           />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <AnimatePresence>
+            {searchQuery && (
+              <motion.button
+                type="button"
+                initial={{ scale: 0, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0, opacity: 0 }}
+                transition={springSnappy}
+                whileHover={{ scale: 1.15 }}
+                whileTap={{ scale: 0.85 }}
+                onClick={() => setSearchQuery("")}
+                className="absolute -translate-y-1/2 top-1/2 right-3 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </motion.button>
+            )}
+          </AnimatePresence>
         </div>
-        <div className="flex items-center gap-2 text-xs text-gray-400">
-          <span className="hidden sm:inline">
-            {filteredOrders.length} orders found
-          </span>
-          <button
-            onClick={fetchOrders}
-            className="p-1.5 text-gray-400 hover:text-gray-600 transition-colors"
-            title="Refresh"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
 
-      <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-2xl">
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-gray-100 bg-gray-50/80">
-              <tr>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Order ID
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Items
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Total
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Rider
-                </th>
-                <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-400">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              <AnimatePresence>
-                {filteredOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan="6">
-                      <div className="flex items-center justify-center py-12 text-gray-400">
-                        <AlertCircle className="w-5 h-5 mr-2" />
-                        No orders found
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredOrders.map((order) => (
+        <div className="flex items-center gap-2 text-xs">
+          <Calendar className="hidden w-4 h-4 text-slate-400 sm:block" />
+          <div className="flex items-center p-1 font-bold rounded-xl bg-slate-100">
+            {DATE_FILTERS.map((df) => {
+              const isActive = dateFilter === df.key;
+              return (
+                <button
+                  key={df.key}
+                  type="button"
+                  onClick={() => setDateFilter(df.key)}
+                  className="relative px-3 py-1 text-xs transition-colors rounded-lg"
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="vendor-date-pill"
+                      transition={springSnappy}
+                      className="absolute inset-0 bg-white rounded-lg shadow-xs"
+                    />
+                  )}
+                  <span
+                    className={`relative ${
+                      isActive
+                        ? "text-orange-600"
+                        : "text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    {df.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </motion.div>
+
+      {/* ═══════════════════════════════════════════════
+          ORDERS TABLE
+      ═══════════════════════════════════════════════ */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ ...springSoft, delay: 0.2 }}
+        className="p-4 overflow-hidden bg-white border shadow-sm rounded-3xl border-slate-100"
+      >
+        {filteredOrders.length === 0 ? (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={springSoft}
+            className="p-12 text-center text-slate-400"
+          >
+            <Package className="mx-auto h-12 w-12 stroke-[1.5] text-slate-300" />
+            <h4 className="mt-3 text-base font-black text-slate-800">
+              No orders found
+            </h4>
+            <p className="mt-1 text-xs text-slate-400">
+              {searchQuery
+                ? `No orders matching "${searchQuery}". Try adjusting your filters.`
+                : "No customer orders recorded for the selected criteria."}
+            </p>
+          </motion.div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-100 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                  <th className="pb-3 pl-2">Order ID</th>
+                  <th className="pb-3">Customer & Delivery</th>
+                  <th className="pb-3">Dishes</th>
+                  <th className="pb-3">Amount</th>
+                  <th className="pb-3">Payment</th>
+                  <th className="pb-3">Status</th>
+                  <th className="pb-3">Rider</th>
+                  <th className="pb-3 pr-2 text-right">Quick Action</th>
+                </tr>
+              </thead>
+              <tbody className="font-medium divide-y divide-slate-100">
+                {filteredOrders.map((order, idx) => {
+                  const statusInfo =
+                    STATUS_CONFIG[order.status] || STATUS_CONFIG.placed;
+                  const isPaid = order.payment?.status === "paid";
+
+                  return (
                     <motion.tr
                       key={order._id}
-                      initial={{ opacity: 0, y: 8 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -8 }}
-                      transition={{ duration: 0.2 }}
-                      onClick={() => handleViewDetails(order)}
-                      className="transition-colors cursor-pointer hover:bg-gray-50/50"
+                      transition={{
+                        delay: Math.min(idx * 0.025, 0.3),
+                        duration: 0.32,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      onClick={() => setSelectedOrderId(order._id)}
+                      className="group cursor-pointer transition-colors duration-150 hover:bg-[#fff8f3] active:bg-[#fdf6f0]"
                     >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Hash className="w-3.5 h-3.5 text-gray-300" />
-                          <span className="font-mono text-xs font-bold text-gray-900">
-                            {order.orderNumber}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col">
-                          <span
-                            className="text-xs text-gray-600 truncate max-w-45"
-                            title={order.items?.map((i) => i.name).join(", ")}
-                          >
-                            {order.items?.map((i) => i.name).join(", ")}
-                          </span>
-                          <span className="text-[10px] text-gray-400">
-                            {order.items?.length || 0} item
-                            {order.items?.length !== 1 ? "s" : ""}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="font-bold text-gray-900">
-                          ₹{order.pricing?.grandTotal || 0}
+                      {/* Order # */}
+                      <td className="py-3.5 pl-2">
+                        <span className="block font-mono font-bold text-slate-900 transition-colors group-hover:text-[#d44d2b]">
+                          #
+                          {order.orderNumber ||
+                            String(order._id).slice(-8).toUpperCase()}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] text-slate-400">
+                          {order.createdAt
+                            ? format(
+                                new Date(order.createdAt),
+                                "dd MMM, hh:mm a",
+                              )
+                            : "Recent"}
                         </span>
                       </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={order.status} />
+
+                      {/* Customer */}
+                      <td className="py-3.5">
+                        <p className="font-bold text-slate-900">
+                          {order.customer?.firstName
+                            ? `${order.customer.firstName} ${order.customer.lastName || ""}`
+                            : order.deliveryAddress?.name || "Customer"}
+                        </p>
+                        <p className="line-clamp-1 max-w-[180px] text-[10px] text-slate-400">
+                          {order.deliveryAddress?.addressLine ||
+                            "Address provided"}
+                        </p>
                       </td>
-                      <td className="px-4 py-3">
+
+                      {/* Items */}
+                      <td className="py-3.5">
+                        <p className="line-clamp-1 max-w-[200px] font-semibold text-slate-800">
+                          {(order.items || [])
+                            .map((i) => `${i.quantity}x ${i.name}`)
+                            .join(", ") || "Food Items"}
+                        </p>
+                        <span className="text-[10px] text-slate-400">
+                          {order.items?.length || 0} unique item
+                          {order.items?.length !== 1 ? "s" : ""}
+                        </span>
+                      </td>
+
+                      {/* Amount */}
+                      <td className="py-3.5 font-black text-slate-900">
+                        ₹{order.pricing?.grandTotal || 0}
+                      </td>
+
+                      {/* Payment */}
+                      <td className="py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            isPaid
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isPaid ? "bg-emerald-500" : "bg-amber-500"
+                            }`}
+                          />
+                          {order.payment?.method?.toUpperCase() || "COD"} •{" "}
+                          {isPaid ? "Paid" : "Pending"}
+                        </span>
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-3.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${statusInfo.badge}`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${statusInfo.dot}`}
+                          />
+                          {statusInfo.label}
+                        </span>
+                      </td>
+
+                      {/* Rider */}
+                      <td className="py-3.5">
                         {order.rider ? (
                           <div className="flex items-center gap-1.5">
-                            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-50 text-[9px] font-bold text-blue-500">
-                              {order.rider.name?.charAt(0) || "R"}
-                            </div>
-                            <span className="text-xs font-medium text-gray-700 truncate max-w-20">
-                              {order.rider.name}
+                            <Bike className="h-3.5 w-3.5 text-indigo-500" />
+                            <span className="font-semibold text-slate-700">
+                              {order.rider.firstName}
                             </span>
                           </div>
                         ) : (
-                          <span className="text-xs text-amber-500">
-                            Not assigned
+                          <span className="text-[10px] text-slate-400">
+                            Auto-assigning
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right">
+
+                      {/* Quick Action */}
+                      <td className="py-3.5 pr-2 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
+                          {order.status === "placed" && (
+                            <motion.button
+                              type="button"
+                              onClick={(e) => handleAcceptOrder(order._id, e)}
+                              whileHover={{ y: -1, scale: 1.05 }}
+                              whileTap={{ scale: 0.94 }}
+                              transition={springSnappy}
+                              className="rounded-lg bg-orange-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm shadow-orange-500/25 transition-colors hover:bg-orange-600"
+                            >
+                              Accept
+                            </motion.button>
+                          )}
+                          {order.status === "confirmed" && (
+                            <motion.button
+                              type="button"
+                              onClick={(e) =>
+                                handleUpdateStatus(order._id, "preparing", e)
+                              }
+                              whileHover={{ y: -1, scale: 1.05 }}
+                              whileTap={{ scale: 0.94 }}
+                              transition={springSnappy}
+                              className="rounded-lg bg-purple-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm shadow-purple-500/25 transition-colors hover:bg-purple-700"
+                            >
+                              Cook
+                            </motion.button>
+                          )}
+                          {order.status === "preparing" && (
+                            <motion.button
+                              type="button"
+                              onClick={(e) =>
+                                handleUpdateStatus(
+                                  order._id,
+                                  "ready_for_pickup",
+                                  e,
+                                )
+                              }
+                              whileHover={{ y: -1, scale: 1.05 }}
+                              whileTap={{ scale: 0.94 }}
+                              transition={springSnappy}
+                              className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm shadow-emerald-500/25 transition-colors hover:bg-emerald-700"
+                            >
+                              Ready
+                            </motion.button>
+                          )}
+                          <motion.button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              handleViewDetails(order);
+                              setSelectedOrderId(order._id);
                             }}
-                            className="rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
-                            title="View details"
+                            whileHover={{ y: -1, scale: 1.12 }}
+                            whileTap={{ scale: 0.9 }}
+                            transition={springSnappy}
+                            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                            title="View full order details"
                           >
                             <Eye className="w-4 h-4" />
-                          </button>
-                          {order.rider ? (
-                            <span className="text-[10px] text-green-500 font-medium">
-                              <Truck className="w-3.5 h-3.5 inline mr-0.5" />
-                              Rider assigned
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-amber-500 font-medium">
-                              Awaiting rider
-                            </span>
-                          )}
+                          </motion.button>
                         </div>
                       </td>
                     </motion.tr>
-                  ))
-                )}
-              </AnimatePresence>
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </motion.div>
 
-      <AnimatePresence>
-        {selectedOrder && (
-          <OrderDetailModal
-            order={selectedOrder}
-            onClose={() => setSelectedOrder(null)}
-          />
+      {/* ═══════════════════════════════════════════════
+          ORDER DETAILS MODAL — silky smooth
+      ═══════════════════════════════════════════════ */}
+      <AnimatePresence mode="wait">
+        {selectedOrderId && (
+          <motion.div
+            key="modal-backdrop"
+            initial={{ opacity: 0, backdropFilter: "blur(0px)" }}
+            animate={{ opacity: 1, backdropFilter: "blur(6px)" }}
+            exit={{ opacity: 0, backdropFilter: "blur(0px)" }}
+            transition={{ duration: 0.22 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-900/60 sm:p-6"
+            onClick={() => setSelectedOrderId(null)}
+          >
+            <motion.div
+              key="modal-content"
+              variants={modalContainer}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-slate-200 bg-[#F8FAFC] p-4 shadow-2xl sm:p-6"
+            >
+              {/* Close button — animates in last */}
+              <motion.button
+                variants={modalItem}
+                type="button"
+                onClick={() => setSelectedOrderId(null)}
+                whileHover={{ scale: 1.1, rotate: 90 }}
+                whileTap={{ scale: 0.9 }}
+                transition={springSnappy}
+                className="absolute z-20 p-2 transition-colors bg-white border shadow-sm top-4 right-4 rounded-2xl border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                aria-label="Close order details"
+              >
+                <X className="w-5 h-5" />
+              </motion.button>
+
+              {/* Body — cascades in from parent variants */}
+              <motion.div variants={modalItem}>
+                <VendorOrderDetails
+                  orderId={selectedOrderId}
+                  onClose={() => {
+                    setSelectedOrderId(null);
+                    fetchOrders(false);
+                  }}
+                />
+              </motion.div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </div>

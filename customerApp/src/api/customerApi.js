@@ -1,20 +1,29 @@
 // src/api/customerApi.js
 import api from './axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { setCustomerToken } from '../utils/authStorage';
+import { connectCustomerSocket } from '../services/socket';
+
+export const MAX_PROFILE_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
+export const PROFILE_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+];
 
 // ─── Phone Login ──────────────────────────────────────────
 export const phoneLogin = async idToken => {
   try {
     const res = await api.post('/customers/phone/login', { idToken });
 
-    // ✅ Save token from response
+    // ✅ Save token across all storage keys
     const token = res.data?.data?.token || res.data?.token;
-    if (token) {
-      await AsyncStorage.setItem('token', token);
-      console.log('✅ Token saved to AsyncStorage');
-    } else {
-      console.warn('⚠️ No token in login response:', res.data);
+    if (!token) {
+      throw new Error('Customer login response did not include an authentication token.');
     }
+
+    await setCustomerToken(token);
+    await connectCustomerSocket(token);
 
     return res.data;
   } catch (error) {
@@ -24,8 +33,8 @@ export const phoneLogin = async idToken => {
 };
 
 // ─── Get Customer Profile ─────────────────────────────────
-export const getCustomerProfile = async () => {
-  const { data } = await api.get('/customers/profile');
+export const getCustomerProfile = async config => {
+  const { data } = await api.get('/customers/profile', config);
   return data;
 };
 
@@ -36,9 +45,10 @@ export const updateCustomerProfile = async payload => {
 };
 
 // ─── Upload Customer Image ──────────────────────────────
-export const uploadCustomerImage = async formData => {
+export const uploadCustomerImage = async (formData, config = {}) => {
   const { data } = await api.patch('/customers/profile/image', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    ...config,
   });
   return data;
 };
@@ -62,8 +72,8 @@ export const getBanners = async (target = 'customer') => {
 };
 
 // ─── Customer Orders ──────────────────────────────────────
-export const getCustomerOrders = async (params = {}) => {
-  const response = await api.get('/orders/customer', { params });
+export const getCustomerOrders = async (params = {}, config = {}) => {
+  const response = await api.get('/orders/customer', { params, ...config });
   return response.data;
 };
 
@@ -86,8 +96,8 @@ export const cancelOrder = async (orderId, reason) => {
 };
 
 // ─── Addresses ─────────────────────────────────────────────
-export const getAddresses = async () => {
-  const response = await api.get('/customers/addresses');
+export const getAddresses = async config => {
+  const response = await api.get('/customers/addresses', config);
   return response.data;
 };
 
@@ -97,7 +107,7 @@ export const addAddress = async payload => {
 };
 
 export const updateAddress = async (id, payload) => {
-  const response = await api.put(`/customers/addresses/${id}`, payload);
+  const response = await api.patch(`/customers/addresses/${id}`, payload);
   return response.data;
 };
 
@@ -107,36 +117,121 @@ export const deleteAddress = async id => {
 };
 
 export const setDefaultAddress = async id => {
-  const response = await api.put(`/customers/addresses/${id}/default`);
+  const response = await api.patch(`/customers/addresses/${id}/default`);
   return response.data;
 };
 
-// ─── Place Order ───────────────────────────────────────────
-export const placeOrder = async orderData => {
-  const response = await api.post('/orders', orderData);
+export const getTableBookingOptions = async (vendorId, date, config = {}) => {
+  const response = await api.get(
+    `/table-bookings/vendors/${vendorId}/options`,
+    { params: { date }, ...config },
+  );
   return response.data;
 };
 
-export const search = async params => {
-  const response = await api.get('/customers/search', { params });
-  return response.data;
-};
-export const getNearbyPopularFoods = async params => {
-  const response = await api.get('/customers/popular/foods/nearby', { params });
+export const createTableBooking = async payload => {
+  const response = await api.post('/table-bookings', payload);
   return response.data;
 };
 
-export const getExploreCategories = async () => {
-  const response = await api.get('/customers/explore');
+export const getMyTableBookings = async (params = {}, config = {}) => {
+  const response = await api.get('/table-bookings/mine', { params, ...config });
   return response.data;
 };
 
-export const getExploreCategoryById = async categoryId => {
-  const response = await api.get(`/customers/explore/${categoryId}`);
+export const cancelTableBooking = async bookingId => {
+  const response = await api.patch(
+    `/table-bookings/${bookingId}/cancel`,
+  );
   return response.data;
 };
-export const getFoodCategories = async () => {
-  const response = await api.get('/customers/categories');
+
+export const getEventBookingOptions = async (vendorId, config = {}) => {
+  const response = await api.get(
+    `/event-bookings/vendors/${vendorId}/options`,
+    config,
+  );
+  return response.data;
+};
+
+export const createEventBooking = async payload => {
+  const response = await api.post('/event-bookings', payload);
+  return response.data;
+};
+
+export const getMyEventBookings = async (config = {}) => {
+  const response = await api.get('/event-bookings/mine', config);
+  return response.data;
+};
+
+export const approveEventBookingQuote = async bookingId => {
+  const response = await api.patch(
+    `/event-bookings/${bookingId}/quote/approve`,
+  );
+  return response.data;
+};
+
+export const createEventBookingPaymentOrder = async bookingId => {
+  const response = await api.post(
+    `/event-bookings/${bookingId}/payment/order`,
+  );
+  return response.data;
+};
+
+export const verifyEventBookingPayment = async (bookingId, payload) => {
+  const response = await api.post(
+    `/event-bookings/${bookingId}/payment/verify`,
+    payload,
+  );
+  return response.data;
+};
+
+// ─── Checkout & Payments ────────────────────────────────────
+export const quoteOrder = async orderData => {
+  const response = await api.post('/orders/quote', orderData);
+  return response.data;
+};
+
+export const placeOrder = async (orderData, idempotencyKey) => {
+  const response = await api.post('/orders', orderData, {
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
+  });
+  return response.data;
+};
+
+export const createPaymentOrder = async orderId => {
+  const response = await api.post('/payments/create-order', { orderId });
+  return response.data;
+};
+
+export const verifyPayment = async payload => {
+  const response = await api.post('/payments/verify', payload);
+  return response.data;
+};
+
+export const search = async (params, config = {}) => {
+  const response = await api.get('/customers/search', { params, ...config });
+  return response.data;
+};
+export const getNearbyPopularFoods = async (params, config = {}) => {
+  const response = await api.get('/customers/popular/foods/nearby', {
+    params,
+    ...config,
+  });
+  return response.data;
+};
+
+export const getExploreCategories = async config => {
+  const response = await api.get('/customers/explore', config);
+  return response.data;
+};
+
+export const getExploreCategoryById = async (categoryId, config) => {
+  const response = await api.get(`/customers/explore/${categoryId}`, config);
+  return response.data;
+};
+export const getFoodCategories = async config => {
+  const response = await api.get('/customers/categories', config);
   return response.data;
 };
 
@@ -151,8 +246,13 @@ export const getVendorsWithFilters = async params => {
   const response = await api.get('/customers/vendors', { params });
   return response.data;
 };
-export const getDishesByCategory = async categoryId => {
-  // if you have an endpoint for dishes per category
-  const res = await api.get(`/customers/dishes?category=${categoryId}`);
+export const getDishesByCategory = async (
+  categoryId,
+  { page = 1, limit = 24, ...config } = {},
+) => {
+  const res = await api.get('/customers/dishes', {
+    params: { category: categoryId, page, limit },
+    ...config,
+  });
   return res.data;
 };

@@ -10,15 +10,28 @@ import {
   LoaderCircle,
   Calendar,
 } from "lucide-react";
-import { getRiderPayouts, processRiderPayout } from "../../../src/api/adminApi";
+import {
+  confirmRiderCashRemittance,
+  getRiderCashRemittances,
+  getRiderPayouts,
+  approveRiderPayout,
+  rejectRiderCashRemittance,
+} from "../../../src/api/adminApi";
+import {
+  AdminPageHeader,
+  fmBtnPrimary,
+  AdminConfirmDialog,
+} from "../../components/ui/AdminUI";
 
 const AdminRiderPayouts = () => {
   const [payouts, setPayouts] = useState([]);
+  const [remittances, setRemittances] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [riderFilter, setRiderFilter] = useState("");
+  const [payoutConfirm, setPayoutConfirm] = useState(null);
 
   const loadPayouts = useCallback(async () => {
     try {
@@ -27,8 +40,12 @@ const AdminRiderPayouts = () => {
       const params = {};
       if (statusFilter) params.status = statusFilter;
       if (riderFilter) params.riderId = riderFilter;
-      const response = await getRiderPayouts(params);
+      const [response, cashResponse] = await Promise.all([
+        getRiderPayouts(params),
+        getRiderCashRemittances(params),
+      ]);
       setPayouts(response?.data?.payouts || []);
+      setRemittances(cashResponse?.data?.remittances || []);
     } catch (err) {
       setError(err?.response?.data?.message || "Failed to load rider payouts");
       console.error(err);
@@ -41,22 +58,66 @@ const AdminRiderPayouts = () => {
     loadPayouts();
   }, [loadPayouts]);
 
-  const handleProcess = async (payoutId) => {
-    if (!window.confirm("Process this rider payout?")) return;
+  const handleApprove = async (payoutId) => {
+    setPayoutConfirm({ type: "approve", id: payoutId });
+  };
+
+  const confirmApprove = async () => {
+    if (!payoutConfirm) return;
+    const payoutId = payoutConfirm.id;
+    setPayoutConfirm(null);
     try {
-      await processRiderPayout(payoutId);
-      setSuccess("Rider payout processed successfully");
+      await approveRiderPayout(payoutId);
+      setSuccess("Rider payout approved; provider confirmation is still required");
       loadPayouts();
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
-      setError(err?.response?.data?.message || "Failed to process payout");
-      setTimeout(() => setError(""), 3000);
+      setError(err?.response?.data?.message || "Failed to approve payout");
+    }
+  };
+
+  const handleConfirmRemittance = async (remittanceId) => {
+    setPayoutConfirm({ type: "remittance", id: remittanceId });
+  };
+
+  const confirmRemittance = async () => {
+    if (!payoutConfirm) return;
+    const remittanceId = payoutConfirm.id;
+    setPayoutConfirm(null);
+    try {
+      await confirmRiderCashRemittance(remittanceId);
+      setSuccess("Rider cash remittance confirmed");
+      loadPayouts();
+      setTimeout(() => setSuccess(""), 3000);
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to confirm cash remittance");
+    }
+  };
+
+  const handleRejectRemittance = async (remittanceId) => {
+    setPayoutConfirm({ type: "reject-remittance", id: remittanceId });
+  };
+
+  const confirmRejectRemittance = async (reason) => {
+    if (!payoutConfirm) return;
+    const remittanceId = payoutConfirm.id;
+    setPayoutConfirm(null);
+    try {
+      await rejectRiderCashRemittance(remittanceId, reason.trim());
+      setSuccess("Rider cash remittance rejected");
+      loadPayouts();
+      setTimeout(() => setSuccess(""), 3000);
+    } catch (err) {
+      setError(err?.response?.data?.message || "Failed to reject cash remittance");
     }
   };
 
   const formatCurrency = (value) => {
-    if (value === undefined || value === null) return "₹0";
-    return `₹${Number(value).toLocaleString("en-IN")}`;
+    const amount = Number(value || 0) / 100;
+    return `₹${amount.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   };
 
   const formatDate = (date) => {
@@ -80,34 +141,20 @@ const AdminRiderPayouts = () => {
   };
 
   return (
-    <div className="p-4 mx-auto space-y-6 max-w-7xl sm:p-6">
+    <div className="mx-auto max-w-[1600px] space-y-5">
       {/* ─── HEADER ─────────────────────────────────────────── */}
-      <div className="relative p-6 overflow-hidden shadow-xl rounded-2xl bg-gradient-to-br from-orange-500 to-amber-600 shadow-orange-100/30 md:p-8">
-        <div className="absolute top-0 right-0 w-64 h-64 translate-x-1/2 -translate-y-1/2 opacity-10">
-          <Truck className="w-full h-full text-white" />
-        </div>
-        <div className="relative flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-white uppercase bg-white/20 backdrop-blur-sm rounded-full">
-              <Truck className="w-3.5 h-3.5" />
-              Rider Payouts
-            </div>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-white">
-              Rider Payouts
-            </h1>
-            <p className="mt-1 text-orange-100">
-              Manage weekly payouts to delivery partners.
-            </p>
-          </div>
-          <button
-            onClick={loadPayouts}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-bold text-orange-700 transition duration-200 bg-white rounded-lg shadow-md hover:shadow-lg hover:scale-105"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+      <AdminPageHeader
+        badge="Rider Finance"
+        icon={Truck}
+        title="Rider Finance"
+        subtitle="Review weekly payout records and verify rider cash remittances."
+        actions={
+          <button onClick={loadPayouts} className={fmBtnPrimary}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* ─── ALERTS ──────────────────────────────────────────── */}
       {success && (
@@ -155,6 +202,50 @@ const AdminRiderPayouts = () => {
       </div>
 
       {/* ─── CONTENT ────────────────────────────────────────── */}
+      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="border-b border-gray-100 px-5 py-4">
+          <h2 className="font-bold text-gray-900">Cash remittances</h2>
+          <p className="mt-1 text-sm text-gray-500">Confirm physical cash only after it has been received and reconciled.</p>
+        </div>
+        {remittances.length === 0 ? (
+          <p className="p-6 text-center text-sm text-gray-500">No cash remittances found.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                <tr>
+                  <th className="px-5 py-3 text-left">Rider</th>
+                  <th className="px-5 py-3 text-left">Submitted</th>
+                  <th className="px-5 py-3 text-left">Reference</th>
+                  <th className="px-5 py-3 text-right">Amount</th>
+                  <th className="px-5 py-3 text-left">Status</th>
+                  <th className="px-5 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {remittances.map((item) => (
+                  <tr key={item._id}>
+                    <td className="px-5 py-3">{item.riderId?.firstName} {item.riderId?.lastName} · {item.riderId?.phone}</td>
+                    <td className="px-5 py-3">{formatDate(item.createdAt)}</td>
+                    <td className="px-5 py-3">{item.reference || "—"}</td>
+                    <td className="px-5 py-3 text-right font-semibold">{formatCurrency(item.amountPaise)}</td>
+                    <td className="px-5 py-3 capitalize">{item.status}</td>
+                    <td className="px-5 py-3 text-right">
+                      {item.status === "pending" ? (
+                        <div className="flex justify-end gap-2">
+                          <button onClick={() => handleConfirmRemittance(item._id)} className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white">Confirm</button>
+                          <button onClick={() => handleRejectRemittance(item._id)} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button>
+                        </div>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
       {loading ? (
         <div className="flex items-center justify-center min-h-[300px]">
           <div className="relative">
@@ -210,7 +301,9 @@ const AdminRiderPayouts = () => {
                     className="transition hover:bg-orange-50/30"
                   >
                     <td className="px-5 py-4 font-medium text-gray-800">
-                      {item.riderId?.name || "N/A"}
+                      {`${item.riderId?.firstName || ""} ${item.riderId?.lastName || ""}`.trim() ||
+                        item.riderId?.phone ||
+                        "N/A"}
                     </td>
                     <td className="px-5 py-4 text-xs text-gray-600">
                       {item.periodStart && formatDate(item.periodStart)} —{" "}
@@ -233,13 +326,15 @@ const AdminRiderPayouts = () => {
                       </span>
                     </td>
                     <td className="px-5 py-4 text-right">
-                      {item.status === "approved" ? (
+                      {item.status === "pending" ? (
                         <button
-                          onClick={() => handleProcess(item._id)}
-                          className="px-4 py-1.5 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition"
-                        >
-                          Process
-                        </button>
+                          onClick={() => handleApprove(item._id)}
+                          className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition"
+                        >Approve</button>
+                      ) : item.status === "approved" ? (
+                        <span className="text-xs text-gray-500">
+                          Payout provider unavailable
+                        </span>
                       ) : (
                         <span className="text-xs text-gray-400">—</span>
                       )}
@@ -251,6 +346,40 @@ const AdminRiderPayouts = () => {
           </div>
         </div>
       )}
+      <AdminConfirmDialog
+        open={Boolean(payoutConfirm)}
+        onClose={() => setPayoutConfirm(null)}
+        onConfirm={(reason) => {
+          if (payoutConfirm?.type === "approve") confirmApprove();
+          if (payoutConfirm?.type === "remittance") confirmRemittance();
+          if (payoutConfirm?.type === "reject-remittance") confirmRejectRemittance(reason);
+        }}
+        title={
+          payoutConfirm?.type === "reject-remittance"
+            ? "Reject remittance"
+            : payoutConfirm?.type === "remittance"
+              ? "Confirm remittance"
+              : "Approve rider payout"
+        }
+        message={
+          payoutConfirm?.type === "reject-remittance"
+            ? "Provide a clear reason for rejecting this cash remittance."
+            : payoutConfirm?.type === "remittance"
+              ? "Confirm that this rider has remitted the recorded cash?"
+              : "Approve this weekly payout for provider processing?"
+        }
+        confirmLabel={
+          payoutConfirm?.type === "reject-remittance"
+            ? "Reject remittance"
+            : payoutConfirm?.type === "remittance"
+              ? "Confirm remittance"
+              : "Approve payout"
+        }
+        tone="danger"
+        requireInput={payoutConfirm?.type === "reject-remittance"}
+        inputLabel="Rejection reason"
+        inputPlaceholder="Enter a reason with at least five characters"
+      />
     </div>
   );
 };

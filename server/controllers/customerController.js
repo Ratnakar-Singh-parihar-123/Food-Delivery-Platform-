@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import mongoose from "mongoose";
 
 import Customer from "../models/customer.js";
 import admin from "../config/firebaseAdmin.js";
@@ -1102,11 +1103,53 @@ export const deleteFoodCategory = async (req, res) => {
 };
 // controllers/customerController.js
 export const getDishesByCategory = async (req, res) => {
-  const { category } = req.query;
-  const filter = { isAvailable: true };
-  if (category) filter.foodCategory = category;
-  const dishes = await MenuItem.find(filter)
-    .populate("vendorId", "businessName profileImage")
-    .select("name price image description rating vendorId");
-  res.json({ success: true, data: dishes });
+  try {
+    const { category } = req.query;
+    const filter = { isAvailable: true };
+    if (category) filter.foodCategory = category;
+
+    // Guard: Check if global category is active
+    if (category && mongoose.Types.ObjectId.isValid(category)) {
+      const globalCat = await FoodCategory.findById(category);
+      if (
+        globalCat &&
+        (globalCat.status === "Inactive" || globalCat.isActive === false)
+      ) {
+        return res.json({
+          success: true,
+          data: [],
+          pagination: { page: 1, limit: 24, total: 0, pages: 0 },
+        });
+      }
+    }
+
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(Number.parseInt(req.query.limit, 10) || 24, 1),
+      50,
+    );
+    const skip = (page - 1) * limit;
+    const [dishes, total] = await Promise.all([
+      MenuItem.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate("vendorId", "businessName profileImage isOnline approvalStatus")
+        .select("name price image description vendorId categoryId foodCategory isPopular"),
+      MenuItem.countDocuments(filter),
+    ]);
+    res.json({
+      success: true,
+      data: dishes,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("❌ getDishesByCategory error:", error);
+    res.status(500).json({ success: false, message: error.message });
+  }
 };

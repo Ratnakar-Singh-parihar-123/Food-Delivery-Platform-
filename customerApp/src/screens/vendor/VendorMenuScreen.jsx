@@ -1,507 +1,43 @@
-// // screens/VendorMenuScreen.js
-// import React, { useState, useEffect, useCallback } from 'react';
-// import {
-//   View,
-//   Text,
-//   FlatList,
-//   Image,
-//   StyleSheet,
-//   StatusBar,
-//   ActivityIndicator,
-//   Pressable,
-//   Dimensions,
-//   RefreshControl,
-//   Alert,
-// } from 'react-native';
-// import { SafeAreaView } from 'react-native-safe-area-context';
-// import Ionicons from '@react-native-vector-icons/ionicons';
-// import { useAppUI } from '../../context/AppUIContext';
-// import { getVendorItems } from '../../api/vendorApi';
-
-// const { width } = Dimensions.get('window');
-// const ITEMS_PER_ROW = 2;
-// const CARD_WIDTH = (width - 16 * 2 - 10 * (ITEMS_PER_ROW - 1)) / ITEMS_PER_ROW;
-
-// const COLORS = {
-//   primary: '#FF5A1F',
-//   primaryLight: '#FF8A5C',
-//   primaryDark: '#E04A1A',
-//   white: '#FFFFFF',
-//   background: '#F8F9FC',
-//   title: '#1A1A2E',
-//   text: '#2D2D3F',
-//   muted: '#8E8EA0',
-//   lightGray: '#F5F6FA',
-//   border: '#EAEAEF',
-//   shadow: 'rgba(0,0,0,0.06)',
-//   success: '#22C55E',
-// };
-
-// const FALLBACK_IMAGE =
-//   'https://via.placeholder.com/120x120/ff5a1f/ffffff?text=Item';
-
-// // ─── Helper: Build full image URL ──────────────────────────
-// const buildImageUrl = imagePath => {
-//   if (!imagePath) return FALLBACK_IMAGE;
-//   if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-//     return imagePath;
-//   }
-//   const baseUrl = 'https://food-delivery-platform-ypx6.onrender.com'; // move to config
-//   const path = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
-//   return `${baseUrl}${path}`;
-// };
-
-// export default function VendorMenuScreen({ navigation, route }) {
-//   const { vendorId, vendorName } = route.params || {};
-//   const { addToCart, decreaseCartItem, removeFromCart, cartItems } = useAppUI();
-
-//   const [items, setItems] = useState([]);
-//   const [loading, setLoading] = useState(true);
-//   const [refreshing, setRefreshing] = useState(false);
-//   const [error, setError] = useState('');
-
-//   // ─── Fetch items ──────────────────────────────────────────
-//   const fetchItems = async (showLoading = true) => {
-//     if (!vendorId) {
-//       setLoading(false);
-//       setError('Vendor ID is missing');
-//       return;
-//     }
-//     try {
-//       if (showLoading) setLoading(true);
-//       else setRefreshing(true);
-//       const response = await getVendorItems(vendorId);
-//       const itemsData = response?.data?.items || [];
-//       setItems(itemsData);
-//       setError('');
-//     } catch (err) {
-//       console.error('Failed to fetch vendor items:', err);
-//       setError('Unable to load menu. Please try again.');
-//     } finally {
-//       setLoading(false);
-//       setRefreshing(false);
-//     }
-//   };
-
-//   useEffect(() => {
-//     fetchItems(true);
-//   }, [vendorId]);
-
-//   // ─── Cart helpers ─────────────────────────────────────────
-//   const getQuantity = itemId => {
-//     const cartItem = cartItems.find(item => item.id === itemId);
-//     return cartItem?.quantity || 0;
-//   };
-
-//   // ─── Handle add / decrease / remove ──────────────────────
-//   const handleAdd = item => {
-//     const id = item._id || item.id;
-//     addToCart({ ...item, id });
-//   };
-
-//   const handleDecrease = item => {
-//     const id = item._id || item.id;
-//     const quantity = getQuantity(id);
-//     if (quantity <= 1) {
-//       removeFromCart(id);
-//     } else {
-//       decreaseCartItem(id);
-//     }
-//   };
-
-//   const handleItemPress = item => {
-//     navigation.navigate('ItemDetail', { item });
-//   };
-
-//   // ─── Refresh ──────────────────────────────────────────────
-//   const onRefresh = useCallback(() => {
-//     fetchItems(false);
-//   }, [vendorId]);
-
-//   // ─── Render item card ──────────────────────────────────────
-//   const renderItem = ({ item }) => {
-//     const id = item._id || item.id;
-//     const quantity = getQuantity(id);
-//     const imageUrl = buildImageUrl(item.image);
-//     const isAvailable = item.isAvailable !== false;
-
-//     return (
-//       <Pressable
-//         style={({ pressed }) => [
-//           styles.card,
-//           pressed && styles.cardPressed,
-//           !isAvailable && styles.cardDisabled,
-//         ]}
-//         onPress={() => handleItemPress(item)}
-//         disabled={!isAvailable}
-//       >
-//         <View style={styles.imageWrapper}>
-//           <Image
-//             source={{ uri: imageUrl }}
-//             style={styles.image}
-//             onError={e => {
-//               e.target.source = { uri: FALLBACK_IMAGE };
-//             }}
-//           />
-//           {!isAvailable && (
-//             <View style={styles.unavailableOverlay}>
-//               <Text style={styles.unavailableText}>Unavailable</Text>
-//             </View>
-//           )}
-//         </View>
-//         <View style={styles.info}>
-//           <Text style={styles.name} numberOfLines={1}>
-//             {item.name}
-//           </Text>
-//           <Text style={styles.price}>₹{item.price}</Text>
-
-//           {/* Quantity controls */}
-//           {isAvailable && (
-//             <View style={styles.controls}>
-//               {quantity === 0 ? (
-//                 <Pressable
-//                   onPress={() => handleAdd(item)}
-//                   style={styles.addBtn}
-//                 >
-//                   <Ionicons name="add" size={18} color={COLORS.white} />
-//                 </Pressable>
-//               ) : (
-//                 <View style={styles.quantityContainer}>
-//                   <Pressable
-//                     onPress={() => handleDecrease(item)}
-//                     style={styles.quantityBtn}
-//                   >
-//                     <Ionicons name="remove" size={14} color={COLORS.primary} />
-//                   </Pressable>
-//                   <Text style={styles.quantityText}>{quantity}</Text>
-//                   <Pressable
-//                     onPress={() => handleAdd(item)}
-//                     style={styles.quantityBtn}
-//                   >
-//                     <Ionicons name="add" size={14} color={COLORS.primary} />
-//                   </Pressable>
-//                 </View>
-//               )}
-//             </View>
-//           )}
-//         </View>
-//       </Pressable>
-//     );
-//   };
-
-//   // ─── Loading ──────────────────────────────────────────────
-//   if (loading) {
-//     return (
-//       <SafeAreaView style={styles.safeArea}>
-//         <View style={styles.header}>
-//           <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-//             <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-//           </Pressable>
-//           <Text style={styles.headerTitle} numberOfLines={1}>
-//             {vendorName || 'Menu'}
-//           </Text>
-//           <View style={{ width: 24 }} />
-//         </View>
-//         <View style={styles.loaderContainer}>
-//           <ActivityIndicator size="large" color={COLORS.primary} />
-//         </View>
-//       </SafeAreaView>
-//     );
-//   }
-
-//   if (error) {
-//     return (
-//       <SafeAreaView style={styles.safeArea}>
-//         <View style={styles.header}>
-//           <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-//             <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-//           </Pressable>
-//           <Text style={styles.headerTitle} numberOfLines={1}>
-//             {vendorName || 'Menu'}
-//           </Text>
-//           <View style={{ width: 24 }} />
-//         </View>
-//         <View style={styles.errorContainer}>
-//           <Ionicons
-//             name="alert-circle-outline"
-//             size={48}
-//             color={COLORS.muted}
-//           />
-//           <Text style={styles.errorText}>{error}</Text>
-//           <Pressable style={styles.retryBtn} onPress={() => fetchItems(true)}>
-//             <Text style={styles.retryText}>Retry</Text>
-//           </Pressable>
-//         </View>
-//       </SafeAreaView>
-//     );
-//   }
-
-//   // ─── Main render ──────────────────────────────────────────
-//   return (
-//     <SafeAreaView style={styles.safeArea}>
-//       <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
-
-//       <View style={styles.header}>
-//         <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-//           <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-//         </Pressable>
-//         <Text style={styles.headerTitle} numberOfLines={1}>
-//           {vendorName || 'Menu'}
-//         </Text>
-//         <View style={{ width: 24 }} />
-//       </View>
-
-//       {items.length === 0 ? (
-//         <View style={styles.emptyContainer}>
-//           <Ionicons name="restaurant-outline" size={48} color={COLORS.muted} />
-//           <Text style={styles.emptyText}>No items available</Text>
-//         </View>
-//       ) : (
-//         <FlatList
-//           data={items}
-//           keyExtractor={item => item._id || item.id}
-//           renderItem={renderItem}
-//           numColumns={ITEMS_PER_ROW}
-//           columnWrapperStyle={styles.columnWrapper}
-//           contentContainerStyle={styles.listContent}
-//           showsVerticalScrollIndicator={false}
-//           refreshControl={
-//             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-//           }
-//         />
-//       )}
-//     </SafeAreaView>
-//   );
-// }
-
-// const styles = StyleSheet.create({
-//   safeArea: {
-//     flex: 1,
-//     backgroundColor: COLORS.white,
-//   },
-//   header: {
-//     flexDirection: 'row',
-//     alignItems: 'center',
-//     justifyContent: 'space-between',
-//     paddingHorizontal: 16,
-//     paddingVertical: 14,
-//     backgroundColor: COLORS.white,
-//     borderBottomWidth: 1,
-//     borderBottomColor: COLORS.border,
-//   },
-//   headerTitle: {
-//     flex: 1,
-//     fontSize: 18,
-//     fontWeight: '700',
-//     color: COLORS.title,
-//     textAlign: 'center',
-//     marginHorizontal: 8,
-//   },
-//   loaderContainer: {
-//     flex: 1,
-//     justifyContent: 'center',
-//     alignItems: 'center',
-//   },
-//   errorContainer: {
-//     flex: 1,
-//     justifyContent: 'center',
-//     alignItems: 'center',
-//     paddingHorizontal: 30,
-//   },
-//   errorText: {
-//     marginTop: 12,
-//     fontSize: 16,
-//     color: COLORS.muted,
-//     textAlign: 'center',
-//   },
-//   retryBtn: {
-//     marginTop: 16,
-//     paddingHorizontal: 24,
-//     paddingVertical: 10,
-//     backgroundColor: COLORS.primary,
-//     borderRadius: 10,
-//   },
-//   retryText: {
-//     color: COLORS.white,
-//     fontWeight: '700',
-//   },
-//   emptyContainer: {
-//     flex: 1,
-//     justifyContent: 'center',
-//     alignItems: 'center',
-//     paddingTop: 60,
-//   },
-//   emptyText: {
-//     marginTop: 12,
-//     fontSize: 16,
-//     color: COLORS.muted,
-//     fontWeight: '500',
-//   },
-//   listContent: {
-//     paddingHorizontal: 16,
-//     paddingVertical: 12,
-//     paddingBottom: 30,
-//   },
-//   columnWrapper: {
-//     justifyContent: 'space-between',
-//     marginBottom: 14,
-//   },
-//   card: {
-//     width: CARD_WIDTH,
-//     backgroundColor: COLORS.white,
-//     borderRadius: 14,
-//     borderWidth: 1,
-//     borderColor: COLORS.border,
-//     overflow: 'hidden',
-//     shadowColor: '#000',
-//     shadowOffset: { width: 0, height: 2 },
-//     shadowOpacity: 0.04,
-//     shadowRadius: 4,
-//     elevation: 2,
-//   },
-//   cardPressed: {
-//     opacity: 0.9,
-//     transform: [{ scale: 0.97 }],
-//   },
-//   cardDisabled: {
-//     opacity: 0.6,
-//   },
-//   imageWrapper: {
-//     width: '100%',
-//     height: 120,
-//     position: 'relative',
-//     backgroundColor: '#F3F4F6',
-//   },
-//   image: {
-//     width: '100%',
-//     height: '100%',
-//     resizeMode: 'cover',
-//   },
-//   unavailableOverlay: {
-//     position: 'absolute',
-//     top: 0,
-//     left: 0,
-//     right: 0,
-//     bottom: 0,
-//     backgroundColor: 'rgba(0,0,0,0.4)',
-//     justifyContent: 'center',
-//     alignItems: 'center',
-//   },
-//   unavailableText: {
-//     color: COLORS.white,
-//     fontSize: 12,
-//     fontWeight: '800',
-//     letterSpacing: 0.5,
-//   },
-//   info: {
-//     padding: 10,
-//     paddingBottom: 12,
-//   },
-//   name: {
-//     fontSize: 14,
-//     fontWeight: '700',
-//     color: COLORS.title,
-//     marginBottom: 2,
-//   },
-//   price: {
-//     fontSize: 15,
-//     fontWeight: '800',
-//     color: COLORS.primary,
-//     marginBottom: 4,
-//   },
-//   controls: {
-//     flexDirection: 'row',
-//     justifyContent: 'flex-end',
-//     marginTop: 2,
-//   },
-//   addBtn: {
-//     backgroundColor: COLORS.primary,
-//     width: 28,
-//     height: 28,
-//     borderRadius: 14,
-//     alignItems: 'center',
-//     justifyContent: 'center',
-//     shadowColor: COLORS.primary,
-//     shadowOffset: { width: 0, height: 2 },
-//     shadowOpacity: 0.2,
-//     shadowRadius: 4,
-//     elevation: 3,
-//   },
-//   quantityContainer: {
-//     flexDirection: 'row',
-//     alignItems: 'center',
-//     backgroundColor: '#FFF7F2',
-//     borderRadius: 14,
-//     borderWidth: 1,
-//     borderColor: '#FFD3BF',
-//     height: 28,
-//   },
-//   quantityBtn: {
-//     width: 28,
-//     height: 28,
-//     alignItems: 'center',
-//     justifyContent: 'center',
-//   },
-//   quantityText: {
-//     minWidth: 20,
-//     textAlign: 'center',
-//     fontSize: 12,
-//     fontWeight: '700',
-//     color: COLORS.primary,
-//   },
-// });
-
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  FlatList,
-  Image,
-  TouchableOpacity,
-  StyleSheet,
-  StatusBar,
-  ActivityIndicator,
-  Pressable,
-  Dimensions,
-  RefreshControl,
-  Alert,
-} from 'react-native';
+import AppText from '../../components/common/AppText';
+import AppTextInput from '../../components/common/AppTextInput';
+import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import { View, FlatList, Image, StyleSheet, StatusBar, ActivityIndicator, Pressable, TouchableOpacity, RefreshControl, Alert } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { useAppUI } from '../../context/AppUIContext';
-import { getVendorById } from '../../api/vendorApi';
+import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
+import {
+  getPublicTiffinHouseById,
+  getVendorById,
+  getVendorItems,
+} from '../../api/vendorApi';
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
+import DietaryBadge from '../../components/DietaryBadge';
+import QuantityStepper from '../../components/QuantityStepper';
+import EmptyState from '../../components/EmptyState';
+import FloatingCartBar from '../FloatingCartBar';
+import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
+import { SOCKET_BASE } from '../../config/api';
+import { getFoodItemImageUri } from '../../utils/foodImageHelper';
+import { useVegFilter } from '../../context/VegFilterContext';
 
-const { width } = Dimensions.get('window');
-
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryLight: '#FF8A5C',
-  primaryDark: '#E04A1A',
-  white: '#FFFFFF',
-  background: '#F8F9FC',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  lightGray: '#F5F6FA',
-  border: '#EAEAEF',
-  shadow: 'rgba(0,0,0,0.06)',
-};
-
-const FALLBACK_IMAGE =
-  'https://via.placeholder.com/80x80/ff5a1f/ffffff?text=Cat';
+const MENU_PAGE_SIZE = 24;
 
 const buildImageUrl = imagePath => {
-  if (!imagePath) return FALLBACK_IMAGE;
+  if (!imagePath) return null;
   if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
     return imagePath;
   }
-  const baseUrl = 'https://food-delivery-platform-ypx6.onrender.com';
+  const baseUrl = SOCKET_BASE || 'http://192.168.2.137:9000';
   const path = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
   return `${baseUrl}${path}`;
 };
 
 export default function VendorMenuScreen({ navigation, route }) {
-  const { vendorId, vendorName } = route.params || {};
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
+  const { vendorId, vendorName, vendorType = 'vendor' } = route.params || {};
   const { addToCart, decreaseCartItem, removeFromCart, cartItems } = useAppUI();
 
   const [vendor, setVendor] = useState(null);
@@ -510,125 +46,387 @@ export default function VendorMenuScreen({ navigation, route }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const { vegFilterEnabled, toggleVegFilter } = useVegFilter();
+  const vegOnly = vegFilterEnabled;
+  const vegFilterEnabledRef = useRef(vegFilterEnabled);
+  vegFilterEnabledRef.current = vegFilterEnabled;
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [loadingMoreItems, setLoadingMoreItems] = useState(false);
+  const [menuPage, setMenuPage] = useState(1);
+  const [hasMoreItems, setHasMoreItems] = useState(false);
+  const [menuError, setMenuError] = useState('');
+  const [failedImageKeys, setFailedImageKeys] = useState({});
+  const menuRequestId = useRef(0);
+  const menuRequestController = useRef(null);
+  const vendorRequestId = useRef(0);
+  const vendorRequestController = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const searchQueryRef = useRef(searchQuery);
+  const lastSearchQuery = useRef(searchQuery);
+  const lastVegFilterEnabled = useRef(vegFilterEnabled);
+  searchQueryRef.current = searchQuery;
 
-  // ─── Fetch vendor data ────────────────────────────────────
-  const fetchVendor = async (showLoading = true) => {
-    if (!vendorId) {
-      setLoading(false);
-      return;
-    }
-    try {
-      if (showLoading) setLoading(true);
-      else setRefreshing(true);
+  const fetchCategoryItems = useCallback(
+    async (categoryId, requestedPage = 1, query = '') => {
+      if (!vendorId || vendorType === 'tiffinHouse' || !categoryId) return;
+      if (requestedPage > 1 && loadingMoreRef.current) return;
 
-      const response = await getVendorById(vendorId);
-      const vendorData = response?.data?.vendor || response?.vendor || {};
-      setVendor(vendorData);
-
-      const cats = vendorData.categories || [];
-      setCategories(cats);
-
-      if (cats.length > 0) {
-        const firstCategory = cats[0];
-        const firstId = firstCategory.id || firstCategory._id;
-        setSelectedCategoryId(firstId);
-        setItems(firstCategory.items || []);
+      if (requestedPage === 1) {
+        menuRequestController.current?.abort();
+        menuRequestController.current = new AbortController();
+        menuRequestId.current += 1;
+        loadingMoreRef.current = false;
+        setItemsLoading(true);
+        setLoadingMoreItems(false);
+        setMenuError('');
+        setHasMoreItems(true);
       } else {
-        setSelectedCategoryId(null);
-        setItems([]);
+        loadingMoreRef.current = true;
+        setLoadingMoreItems(true);
       }
-    } catch (error) {
-      console.error('Failed to fetch vendor:', error);
-      Alert.alert('Error', 'Unable to load menu.');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+
+      const requestId = menuRequestId.current;
+      const controller = menuRequestController.current;
+      try {
+        const response = await getVendorItems(
+          vendorId,
+          {
+            categoryId,
+            page: requestedPage,
+            limit: MENU_PAGE_SIZE,
+            search: query.trim() || undefined,
+            isVeg: vegFilterEnabledRef.current ? 'true' : undefined,
+          },
+          { signal: controller.signal },
+        );
+        if (
+          controller.signal.aborted ||
+          requestId !== menuRequestId.current
+        ) {
+          return;
+        }
+
+        const incoming = Array.isArray(response?.data?.items)
+          ? response.data.items
+          : [];
+        setItems(current =>
+          requestedPage === 1
+            ? incoming
+            : [
+                ...current,
+                ...incoming.filter(
+                  item =>
+                    !current.some(
+                      existing =>
+                        (existing._id || existing.id) ===
+                        (item._id || item.id),
+                    ),
+                ),
+              ],
+        );
+        setMenuPage(requestedPage);
+        const hasMore =
+          requestedPage < (response?.data?.pagination?.pages || 0);
+        setHasMoreItems(hasMore);
+      } catch (error) {
+        if (
+          !controller.signal.aborted &&
+          requestId === menuRequestId.current
+        ) {
+          console.error('Failed to fetch vendor menu items:', error);
+          setMenuError('Could not load more dishes. Tap to retry.');
+          if (requestedPage === 1) setHasMoreItems(false);
+        }
+      } finally {
+        if (
+          !controller.signal.aborted &&
+          requestId === menuRequestId.current
+        ) {
+          if (requestedPage === 1) setItemsLoading(false);
+          else {
+            loadingMoreRef.current = false;
+            setLoadingMoreItems(false);
+          }
+        }
+      }
+    },
+    [vendorId, vendorType],
+  );
+
+  useEffect(() => {
+    if (lastVegFilterEnabled.current === vegFilterEnabled) return;
+    lastVegFilterEnabled.current = vegFilterEnabled;
+    if (vendorType === 'tiffinHouse' || !selectedCategoryId) return;
+    fetchCategoryItems(selectedCategoryId, 1, searchQueryRef.current);
+  }, [fetchCategoryItems, selectedCategoryId, vendorType, vegFilterEnabled]);
+
+  const fetchVendor = useCallback(
+    async (showLoading = true) => {
+      vendorRequestController.current?.abort();
+      const controller = new AbortController();
+      vendorRequestController.current = controller;
+      const requestId = ++vendorRequestId.current;
+      if (!vendorId) {
+        setLoading(false);
+        return;
+      }
+      try {
+        if (showLoading) setLoading(true);
+        else setRefreshing(true);
+
+        let vendorData;
+        if (vendorType === 'tiffinHouse') {
+          const response = await getPublicTiffinHouseById(vendorId);
+          if (requestId !== vendorRequestId.current) return;
+          const house = response?.data?.house;
+          if (!house) throw new Error('Tiffin House details are unavailable.');
+          const meals = (response.data.meals || []).map(meal => ({
+            ...meal,
+            id: meal._id,
+            vendorId,
+            vendorType,
+            vendorName: house.businessName,
+          }));
+          vendorData = {
+            ...house,
+            availableMeals: meals.length,
+            categories: meals.length
+              ? [{ _id: 'all-meals', name: 'Available Meals', items: meals }]
+              : [],
+          };
+        } else {
+          const response = await getVendorById(vendorId, {
+            params: { includeMenuItems: 'false' },
+            signal: controller.signal,
+          });
+          if (
+            controller.signal.aborted ||
+            requestId !== vendorRequestId.current
+          ) {
+            return;
+          }
+          vendorData = response?.data?.vendor || response?.vendor || {};
+        }
+        if (requestId !== vendorRequestId.current) return;
+        setVendor(vendorData);
+
+        const cats = vendorData.categories || [];
+        setCategories(cats);
+
+        if (cats.length > 0) {
+          const firstCategory = cats[0];
+          const firstId = firstCategory.id || firstCategory._id;
+          setSelectedCategoryId(firstId);
+          if (vendorType === 'tiffinHouse') {
+            setItems(firstCategory.items || []);
+            setHasMoreItems(false);
+          } else {
+            setItems([]);
+            await fetchCategoryItems(firstId, 1, searchQueryRef.current);
+          }
+        } else {
+          setSelectedCategoryId(null);
+          setItems([]);
+          setHasMoreItems(false);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error('Failed to fetch vendor menu:', error);
+          Alert.alert('Error', 'Unable to load this kitchen menu.');
+        }
+      } finally {
+        if (requestId === vendorRequestId.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [fetchCategoryItems, vendorId, vendorType],
+  );
 
   useEffect(() => {
     fetchVendor(true);
-  }, [vendorId]);
+    return () => {
+      vendorRequestId.current += 1;
+      vendorRequestController.current?.abort();
+      menuRequestId.current += 1;
+      menuRequestController.current?.abort();
+    };
+  }, [fetchVendor]);
 
-  // ─── Cart helpers ──────────────────────────────────────────
+  useEffect(() => {
+    if (lastSearchQuery.current === searchQuery) return undefined;
+    lastSearchQuery.current = searchQuery;
+    if (!selectedCategoryId || vendorType === 'tiffinHouse') return undefined;
+    const timeout = setTimeout(
+      () => fetchCategoryItems(selectedCategoryId, 1, searchQuery),
+      300,
+    );
+    return () => clearTimeout(timeout);
+  }, [fetchCategoryItems, searchQuery, selectedCategoryId, vendorType]);
+
   const getQuantity = itemId => {
-    const cartItem = cartItems.find(item => item.id === itemId);
+    const identity = getCartItemIdentity({
+      id: itemId,
+      vendorId,
+      vendorType,
+    });
+    const cartItem = cartItems.find(
+      item => getCartItemIdentity(item) === identity,
+    );
     return cartItem?.quantity || 0;
   };
 
-  // ─── Category selection ──────────────────────────────────
   const handleCategorySelect = categoryId => {
     setSelectedCategoryId(categoryId);
     const category = categories.find(c => (c.id || c._id) === categoryId);
-    setItems(category?.items || []);
+    if (vendorType === 'tiffinHouse') setItems(category?.items || []);
+    else {
+      setItems([]);
+      fetchCategoryItems(categoryId, 1, searchQuery);
+    }
   };
 
-  // ─── Item press ──────────────────────────────────────────
+  const loadMoreItems = useCallback(() => {
+    if (!hasMoreItems || itemsLoading || loadingMoreItems || menuError) return;
+    fetchCategoryItems(selectedCategoryId, menuPage + 1, searchQuery);
+  }, [
+    fetchCategoryItems,
+    hasMoreItems,
+    itemsLoading,
+    loadingMoreItems,
+    menuError,
+    menuPage,
+    searchQuery,
+    selectedCategoryId,
+  ]);
+
+  const retryMenuLoad = useCallback(() => {
+    const requestedPage = items.length > 0 ? menuPage + 1 : 1;
+    fetchCategoryItems(selectedCategoryId, requestedPage, searchQuery);
+  }, [fetchCategoryItems, items.length, menuPage, searchQuery, selectedCategoryId]);
+
   const handleItemPress = item => {
-    navigation.navigate('ItemDetail', { item });
+    navigation.navigate('ItemDetail', {
+      item: {
+        ...item,
+        vendorId,
+        vendorType,
+        vendorName: vendorName || vendor?.businessName,
+      },
+      vendorId,
+      vendorType,
+    });
   };
 
-  // ─── Category icon helper ──────────────────────────────
   const getCategoryIconUrl = category => {
     if (!category) return null;
-    if (category.icon && typeof category.icon === 'string') {
-      return buildImageUrl(category.icon);
-    }
-    if (category.icon?.image) {
-      return buildImageUrl(category.icon.image);
-    }
-    if (category.image) {
-      return buildImageUrl(category.image);
-    }
-    return null;
+    const iconPath =
+      category.icon?.image ||
+      category.image ||
+      (typeof category.icon === 'string' &&
+      /^(https?:\/\/|\/|uploads\/|images\/)/i.test(category.icon)
+        ? category.icon
+        : null);
+    return buildImageUrl(iconPath);
   };
 
-  // ─── Render category (circular) ─────────────────────────
+  // Filter items by search query and veg-only toggle
+  const filteredItems = useMemo(() => {
+    return items.filter(item => {
+      if (vegOnly && getFoodIsVegetarian(item) !== true) {
+        return false;
+      }
+      if (searchQuery.trim().length > 0) {
+        const query = searchQuery.toLowerCase().trim();
+        const matchesName = item.name?.toLowerCase().includes(query);
+        const matchesDesc = item.description?.toLowerCase().includes(query);
+        return matchesName || matchesDesc;
+      }
+      return true;
+    });
+  }, [items, vegOnly, searchQuery]);
+
+  const activeCategory = useMemo(() => {
+    return categories.find(c => (c.id || c._id) === selectedCategoryId);
+  }, [categories, selectedCategoryId]);
+
   const renderCategory = ({ item }) => {
     const catId = item.id || item._id;
     const isActive = catId === selectedCategoryId;
     const categoryName = item.name || 'Category';
-    const categoryImage = getCategoryIconUrl(item) || FALLBACK_IMAGE;
+    const categoryImage = getCategoryIconUrl(item);
+    const categoryImageKey = `category:${catId}:${categoryImage}`;
+    const showCategoryImage =
+      categoryImage && !failedImageKeys[categoryImageKey];
 
     return (
       <Pressable
         style={({ pressed }) => [
           styles.categoryItem,
+          isActive && styles.categoryItemActive,
           pressed && styles.categoryItemPressed,
         ]}
         onPress={() => handleCategorySelect(catId)}
       >
+        {isActive && <View style={styles.activeBar} />}
         <View
           style={[styles.circleWrapper, isActive && styles.circleWrapperActive]}
         >
-          <Image source={{ uri: categoryImage }} style={styles.circleImage} />
-          {isActive && <View style={styles.activeDot} />}
+          {showCategoryImage ? (
+            <Image
+              source={{ uri: categoryImage }}
+              style={styles.circleImage}
+              onError={() =>
+                setFailedImageKeys(previous => ({
+                  ...previous,
+                  [categoryImageKey]: true,
+                }))
+              }
+            />
+          ) : (
+            <Ionicons
+              name="restaurant-outline"
+              size={20}
+              color={COLORS.primary}
+            />
+          )}
         </View>
-        <Text
+        <AppText
           style={[styles.categoryLabel, isActive && styles.categoryLabelActive]}
-          numberOfLines={1}
+          numberOfLines={2}
         >
           {categoryName}
-        </Text>
+        </AppText>
       </Pressable>
     );
   };
 
-  // ─── Render menu item ────────────────────────────────────
   const renderMenuItem = ({ item }) => {
     const id = item.id || item._id;
     const quantity = getQuantity(id);
-    const imageUrl = buildImageUrl(item.image);
+    const imageUrl = getFoodItemImageUri(item);
+    const imageKey = `item:${id}:${imageUrl}`;
+    const showImage = imageUrl && !failedImageKeys[imageKey];
+    const isVeg = getFoodIsVegetarian(item);
 
     const handleAdd = () => {
-      addToCart({ ...item, id });
+      addToCart({
+        ...item,
+        id,
+        vendorId,
+        vendorType,
+        vendorName: vendorName || vendor?.businessName,
+      });
     };
 
     const handleDecrease = () => {
       if (quantity <= 1) {
-        removeFromCart(id);
+        removeFromCart(item);
       } else {
-        decreaseCartItem(id);
+        decreaseCartItem(item);
       }
     };
 
@@ -641,57 +439,86 @@ export default function VendorMenuScreen({ navigation, route }) {
         onPress={() => handleItemPress(item)}
       >
         <View style={styles.dishImageWrapper}>
-          <Image source={{ uri: imageUrl }} style={styles.dishImage} />
-          <View style={styles.dishBadge}>
-            <Text style={styles.dishBadgeText}>⭐</Text>
-          </View>
-        </View>
-        <View style={styles.dishInfo}>
-          <Text style={styles.dishName} numberOfLines={1}>
-            {item.name}
-          </Text>
-          <View style={styles.dishMeta}>
-            <Text style={styles.dishPrice}>₹{item.price}</Text>
-            <View style={styles.rating}>
-              <Ionicons name="star" size={12} color="#FFB800" />
-              <Text style={styles.ratingText}>4.5</Text>
-            </View>
-          </View>
-          {quantity === 0 ? (
-            <Pressable onPress={handleAdd} style={styles.addBtn}>
-              <Ionicons name="add" size={16} color={COLORS.white} />
-            </Pressable>
+          {showImage ? (
+            <Image
+              source={{ uri: imageUrl }}
+              style={styles.dishImage}
+              onError={() =>
+                setFailedImageKeys(previous => ({
+                  ...previous,
+                  [imageKey]: true,
+                }))
+              }
+            />
           ) : (
-            <View style={styles.quantityContainer}>
-              <Pressable onPress={handleDecrease} style={styles.quantityBtn}>
-                <Ionicons name="remove" size={14} color={COLORS.primary} />
-              </Pressable>
-              <Text style={styles.quantityText}>{quantity}</Text>
-              <Pressable onPress={handleAdd} style={styles.quantityBtn}>
-                <Ionicons name="add" size={14} color={COLORS.primary} />
-              </Pressable>
+            <View style={[styles.dishImage, styles.dishImagePlaceholder]}>
+              <Ionicons
+                name="restaurant-outline"
+                size={24}
+                color={COLORS.primary}
+              />
             </View>
           )}
+          {isVeg !== null && (
+            <View style={styles.dishBadgeOverlay}>
+              <DietaryBadge isVeg={isVeg} size={14} />
+            </View>
+          )}
+        </View>
+
+        <View style={styles.dishInfo}>
+          <AppText style={styles.dishName} numberOfLines={2}>
+            {item.name}
+          </AppText>
+
+          <View style={styles.dishMetaRow}>
+            <AppText style={styles.dishPrice}>₹{item.price}</AppText>
+            {item.rating ? (
+              <View style={styles.ratingChip}>
+                <Ionicons name="star" size={10} color="#FF9800" />
+                <AppText style={styles.ratingText}>
+                  {Number(item.rating).toFixed(1)}
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.stepperWrap}>
+            <QuantityStepper
+              quantity={quantity}
+              onAdd={handleAdd}
+              onIncrease={handleAdd}
+              onDecrease={handleDecrease}
+              size="sm"
+            />
+          </View>
         </View>
       </Pressable>
     );
   };
 
-  // ─── Loading / Error states ─────────────────────────────
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
+        <StatusBar
+          barStyle={isDark ? 'light-content' : 'dark-content'}
+          backgroundColor={COLORS.background}
+        />
         <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle} numberOfLines={1}>
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            style={styles.backBtn}
+          >
+            <Ionicons name="arrow-back" size={22} color={COLORS.title} />
+          </TouchableOpacity>
+          <AppText style={styles.headerTitle} numberOfLines={1}>
             {vendorName || 'Menu'}
-          </Text>
-          <View style={{ width: 24 }} />
+          </AppText>
+          <View style={{ width: 36 }} />
         </View>
         <View style={styles.loaderContainer}>
           <ActivityIndicator size="large" color={COLORS.primary} />
+          <AppText style={styles.loadingText}>Loading menu...</AppText>
         </View>
       </SafeAreaView>
     );
@@ -700,40 +527,115 @@ export default function VendorMenuScreen({ navigation, route }) {
   if (!vendor) {
     return (
       <SafeAreaView style={styles.safeArea}>
+        <StatusBar
+          barStyle={isDark ? 'light-content' : 'dark-content'}
+          backgroundColor={COLORS.background}
+        />
         <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Menu</Text>
-          <View style={{ width: 24 }} />
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            style={styles.backBtn}
+          >
+            <Ionicons name="arrow-back" size={22} color={COLORS.title} />
+          </TouchableOpacity>
+          <AppText style={styles.headerTitle}>Menu</AppText>
+          <View style={{ width: 36 }} />
         </View>
-        <View style={styles.emptyContainer}>
-          <Ionicons name="restaurant-outline" size={48} color={COLORS.muted} />
-          <Text style={styles.emptyText}>Vendor not found</Text>
-        </View>
+        <EmptyState
+          icon="restaurant-outline"
+          title="Restaurant not found"
+          subtitle="Unable to locate menu for this restaurant."
+          actionLabel="Go Back"
+          onAction={() => navigation.goBack()}
+        />
       </SafeAreaView>
     );
   }
 
-  // ─── Main render ──────────────────────────────────────────
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.surface}
+      />
 
+      {/* Top Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={styles.backBtn}
+        >
           <Ionicons name="arrow-back" size={22} color={COLORS.title} />
-        </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {vendor.businessName || 'Menu'}
-        </Text>
-        <TouchableOpacity style={{ padding: 4 }}>
-          <Ionicons name="search-outline" size={22} color={COLORS.title} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTitleWrap}>
+          <AppText style={styles.headerTitle} numberOfLines={1}>
+            {vendor.businessName || vendorName || 'Menu'}
+          </AppText>
+          <AppText style={styles.headerSubtitle}>
+            {categories.length} Categories • {items.length} Dishes
+          </AppText>
+        </View>
+
+        <TouchableOpacity
+          style={styles.searchToggleBtn}
+          onPress={() => setIsSearchOpen(!isSearchOpen)}
+        >
+          <Ionicons
+            name={isSearchOpen ? 'close' : 'search-outline'}
+            size={22}
+            color={COLORS.title}
+          />
         </TouchableOpacity>
       </View>
 
+      {/* Expandable Search & Veg Filter Bar */}
+      <View style={styles.filterBar}>
+        {isSearchOpen ? (
+          <View style={styles.searchBox}>
+            <Ionicons name="search" size={16} color={COLORS.muted} />
+            <AppTextInput
+              style={styles.searchInput}
+              placeholder="Search dishes in menu..."
+              placeholderTextColor={COLORS.muted}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              autoFocus
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Ionicons name="close-circle" size={16} color={COLORS.muted} />
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : null}
+
+        <View style={styles.vegFilterRow}>
+          <TouchableOpacity
+            style={[styles.vegChip, vegOnly && styles.vegChipActive]}
+            onPress={toggleVegFilter}
+            activeOpacity={0.7}
+          >
+            <DietaryBadge isVeg size={12} />
+            <AppText
+              style={[
+                styles.vegChipText,
+                vegOnly && styles.vegChipTextActive,
+              ]}
+            >
+              Veg Only
+            </AppText>
+          </TouchableOpacity>
+
+          <AppText style={styles.categoryHeading}>
+            {activeCategory?.name || 'All Items'} ({filteredItems.length})
+          </AppText>
+        </View>
+      </View>
+
+      {/* Main Split Layout: Left Categories + Right Dishes */}
       <View style={styles.mainContainer}>
-        {/* Left: Categories */}
+        {/* Left Side: Categories */}
         <View style={styles.leftPanel}>
           <FlatList
             data={categories}
@@ -745,283 +647,376 @@ export default function VendorMenuScreen({ navigation, route }) {
               <RefreshControl
                 refreshing={refreshing}
                 onRefresh={() => fetchVendor(false)}
+                colors={[COLORS.primary]}
               />
             }
           />
         </View>
 
-        {/* Right: Items Grid */}
+        {/* Right Side: Dishes Grid */}
         <View style={styles.rightPanel}>
-          <View style={styles.dishesHeader}>
-            <Text style={styles.dishesTitle}>
-              {categories.find(c => (c.id || c._id) === selectedCategoryId)
-                ?.name || 'All'}
-            </Text>
-            <Text style={styles.dishesCount}>{items.length} items</Text>
-          </View>
           <FlatList
-            data={items}
+            data={filteredItems}
             keyExtractor={item => (item.id || item._id).toString()}
             renderItem={renderMenuItem}
             numColumns={2}
             columnWrapperStyle={styles.columnWrapper}
+            contentContainerStyle={[
+              styles.itemsListContainer,
+              { paddingBottom: 100 },
+            ]}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              <View style={styles.emptyItems}>
-                <Ionicons
-                  name="fast-food-outline"
-                  size={48}
-                  color={COLORS.muted}
+              itemsLoading ? (
+                <ActivityIndicator
+                  style={styles.menuLoading}
+                  color={COLORS.primary}
                 />
-                <Text style={styles.emptyText}>No items in this category</Text>
-              </View>
+              ) : menuError ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={retryMenuLoad}
+                  style={styles.emptyItems}
+                >
+                  <AppText style={styles.emptyTitle}>Menu unavailable</AppText>
+                  <AppText style={styles.emptySubtitle}>{menuError}</AppText>
+                </Pressable>
+              ) : (
+                <View style={styles.emptyItems}>
+                  <Ionicons
+                    name="fast-food-outline"
+                    size={42}
+                    color={COLORS.muted}
+                  />
+                  <AppText style={styles.emptyTitle}>No dishes found</AppText>
+                  <AppText style={styles.emptySubtitle}>
+                    {vegOnly
+                      ? 'No vegetarian dishes in this category'
+                      : 'Check back later or try another category'}
+                  </AppText>
+                </View>
+              )
             }
+            ListFooterComponent={
+              loadingMoreItems ? (
+                <ActivityIndicator
+                  style={styles.menuLoading}
+                  color={COLORS.primary}
+                />
+              ) : menuError && items.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={retryMenuLoad}
+                  style={styles.menuRetry}
+                >
+                  <AppText style={styles.menuRetryText}>Retry loading dishes</AppText>
+                </Pressable>
+              ) : null
+            }
+            onEndReached={loadMoreItems}
+            onEndReachedThreshold={0.4}
           />
         </View>
       </View>
+
+      <FloatingCartBar />
     </SafeAreaView>
   );
 }
 
-// ─── Styles (exactly the same as your original) ────────────
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.white,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.title,
-    textAlign: 'center',
-    marginHorizontal: 8,
-  },
-  loaderContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  emptyText: {
-    marginTop: 12,
-    fontSize: 16,
-    fontWeight: '600',
-    color: COLORS.muted,
-  },
-  mainContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    backgroundColor: COLORS.lightGray,
-  },
-  leftPanel: {
-    width: '30%',
-    backgroundColor: COLORS.white,
-    borderRightWidth: 1,
-    borderRightColor: COLORS.border,
-    paddingVertical: 8,
-  },
-  categoryList: {
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    gap: 8,
-  },
-  categoryItem: {
-    alignItems: 'center',
-    width: '100%',
-    paddingVertical: 4,
-  },
-  categoryItemPressed: { opacity: 0.7 },
-  circleWrapper: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: COLORS.lightGray,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
-    marginBottom: 4,
-    position: 'relative',
-  },
-  circleWrapperActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: '#FFF0EA',
-  },
-  circleImage: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
-  activeDot: {
-    position: 'absolute',
-    bottom: -2,
-    right: -2,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: COLORS.primary,
-    borderWidth: 2,
-    borderColor: COLORS.white,
-  },
-  categoryLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: COLORS.text,
-    textAlign: 'center',
-    width: '100%',
-  },
-  categoryLabelActive: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  rightPanel: {
-    flex: 1,
-    padding: 12,
-  },
-  dishesHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  dishesTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  dishesCount: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: COLORS.muted,
-  },
-  columnWrapper: {
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  dishCard: {
-    width: (width * 0.7 - 36) / 2,
-    backgroundColor: COLORS.white,
-    borderRadius: 14,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  dishCardPressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.97 }],
-  },
-  dishImageWrapper: {
-    width: '100%',
-    height: 90,
-    backgroundColor: COLORS.lightGray,
-    position: 'relative',
-  },
-  dishImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  dishBadge: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    backgroundColor: 'rgba(255,90,31,0.85)',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  dishBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.white,
-  },
-  dishInfo: {
-    padding: 10,
-    position: 'relative',
-  },
-  dishName: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.title,
-    marginBottom: 4,
-  },
-  dishMeta: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  dishPrice: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  rating: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  ratingText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  addBtn: {
-    position: 'absolute',
-    bottom: 10,
-    right: 10,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  quantityContainer: {
-    position: 'absolute',
-    bottom: 10,
-    right: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF7F2',
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#FFD3BF',
-    height: 26,
-  },
-  quantityBtn: {
-    width: 26,
-    height: 26,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quantityText: {
-    minWidth: 20,
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  emptyItems: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 60,
-  },
-});
+const createStyles = (COLORS, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: COLORS.background,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      paddingTop: 12,
+      paddingBottom: 10,
+      backgroundColor: COLORS.background,
+    },
+    backBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    headerTitleWrap: {
+      flex: 1,
+      alignItems: 'center',
+      marginHorizontal: 12,
+    },
+    headerTitle: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: COLORS.title,
+    },
+    headerSubtitle: {
+      fontSize: 11,
+      color: COLORS.muted,
+      marginTop: 2,
+      fontWeight: '500',
+    },
+    searchToggleBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    filterBar: {
+      backgroundColor: COLORS.background,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      gap: 8,
+    },
+    searchBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: COLORS.surface,
+      borderRadius: 15,
+      paddingHorizontal: 12,
+      height: 44,
+      gap: 8,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 13,
+      color: COLORS.title,
+      padding: 0,
+    },
+    vegFilterRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    vegChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: COLORS.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+    },
+    vegChipActive: {
+      backgroundColor: isDark ? 'rgba(39, 182, 122, 0.2)' : '#E8F8F0',
+      borderColor: '#27B67A',
+    },
+    vegChipText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: COLORS.muted,
+    },
+    vegChipTextActive: {
+      color: '#27B67A',
+      fontWeight: '700',
+    },
+    categoryHeading: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: COLORS.title,
+    },
+    loaderContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      gap: 12,
+    },
+    loadingText: {
+      fontSize: 14,
+      color: COLORS.muted,
+      fontWeight: '500',
+    },
+    mainContainer: {
+      flex: 1,
+      flexDirection: 'row',
+      backgroundColor: COLORS.background,
+    },
+    leftPanel: {
+      width: 88,
+      backgroundColor: COLORS.background,
+    },
+    categoryList: {
+      paddingVertical: 10,
+      gap: 12,
+      alignItems: 'center',
+    },
+    categoryItem: {
+      alignItems: 'center',
+      width: '100%',
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      position: 'relative',
+    },
+    categoryItemActive: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFF6EF',
+    },
+    categoryItemPressed: {
+      opacity: 0.7,
+    },
+    activeBar: {
+      position: 'absolute',
+      left: 0,
+      top: 10,
+      bottom: 10,
+      width: 3,
+      backgroundColor: COLORS.primary,
+      borderTopRightRadius: 3,
+      borderBottomRightRadius: 3,
+    },
+    circleWrapper: {
+      width: 58,
+      height: 58,
+      borderRadius: 18,
+      borderWidth: 0,
+      borderColor: 'transparent',
+      overflow: 'hidden',
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    circleWrapperActive: {
+      borderWidth: 2,
+      borderColor: COLORS.primary,
+      transform: [{ scale: 1.03 }],
+    },
+    circleImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
+    },
+    categoryLabel: {
+      fontSize: 10,
+      color: COLORS.muted,
+      textAlign: 'center',
+      marginTop: 4,
+      fontWeight: '600',
+    },
+    categoryLabelActive: {
+      color: COLORS.primary,
+      fontWeight: '800',
+    },
+    rightPanel: {
+      flex: 1,
+      backgroundColor: COLORS.background,
+    },
+    itemsListContainer: {
+      padding: 12,
+    },
+    columnWrapper: {
+      gap: 10,
+      marginBottom: 10,
+    },
+    dishCard: {
+      flex: 1,
+      backgroundColor: COLORS.surface,
+      borderRadius: 18,
+      overflow: 'hidden',
+      shadowColor: COLORS.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.2 : 0.05,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    dishCardPressed: {
+      opacity: 0.9,
+    },
+    dishImageWrapper: {
+      width: '100%',
+      height: 122,
+      position: 'relative',
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    dishImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
+    },
+    dishImagePlaceholder: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.primaryLight,
+    },
+    dishBadgeOverlay: {
+      position: 'absolute',
+      top: 6,
+      left: 6,
+      backgroundColor: COLORS.elevatedSurface,
+      borderRadius: 4,
+      padding: 2,
+    },
+    dishInfo: {
+      padding: 10,
+      gap: 6,
+    },
+    dishName: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: COLORS.title,
+      minHeight: 32,
+    },
+    dishMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    dishPrice: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: COLORS.primary,
+    },
+    ratingChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      backgroundColor: isDark ? 'rgba(255, 152, 0, 0.15)' : '#FFF8E1',
+      paddingHorizontal: 4,
+      paddingVertical: 1,
+      borderRadius: 4,
+    },
+    ratingText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: '#FF9800',
+    },
+    stepperWrap: {
+      marginTop: 4,
+      alignItems: 'center',
+    },
+    emptyItems: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 60,
+      gap: 8,
+    },
+    emptyTitle: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: COLORS.title,
+    },
+    emptySubtitle: {
+      fontSize: 12,
+      color: COLORS.muted,
+      textAlign: 'center',
+      paddingHorizontal: 20,
+    },
+    menuLoading: {
+      paddingVertical: 18,
+    },
+    menuRetry: {
+      alignItems: 'center',
+      paddingVertical: 16,
+    },
+    menuRetryText: {
+      color: COLORS.primary,
+      fontWeight: '700',
+    },
+  });

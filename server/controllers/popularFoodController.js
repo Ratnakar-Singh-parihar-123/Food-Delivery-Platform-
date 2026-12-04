@@ -4,7 +4,6 @@ import Vendor from "../models/vendor.js";
 import MenuItem from "../models/MenuItem.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import { calculateDistance } from "../utils/geoUtils.js";
 
 // ─── Vendor: Add a popular food ──────────────────────────
 export const addPopularFood = asyncHandler(async (req, res) => {
@@ -94,31 +93,49 @@ export const getNearbyPopularFoods = asyncHandler(async (req, res) => {
 
   const userLat = parseFloat(lat);
   const userLng = parseFloat(lng);
-  if (isNaN(userLat) || isNaN(userLng)) {
+  if (
+    !Number.isFinite(userLat) ||
+    !Number.isFinite(userLng) ||
+    userLat < -90 ||
+    userLat > 90 ||
+    userLng < -180 ||
+    userLng > 180
+  ) {
     throw new ApiError(400, "Invalid coordinates");
   }
+  const radiusKm = Number.parseFloat(radius);
+  const resultLimit = Number.parseInt(limit, 10);
+  if (!Number.isFinite(radiusKm) || radiusKm <= 0) {
+    throw new ApiError(400, "Invalid search radius");
+  }
+  if (!Number.isSafeInteger(resultLimit) || resultLimit < 1) {
+    throw new ApiError(400, "Invalid result limit");
+  }
 
-  // 1. Find vendors within radius (using geo query)
-  const vendors = await Vendor.find({
-    approvalStatus: "approved",
-    isActive: true,
-    isBlocked: false,
-    "address.location": { $exists: true, $ne: null },
-    "address.location.coordinates": { $exists: true },
-  }).lean();
-
-  // 2. Calculate distance and filter
-  const nearbyVendorIds = [];
-  const vendorDistances = {};
-  vendors.forEach((v) => {
-    if (!v.address?.location?.coordinates) return;
-    const [vendorLng, vendorLat] = v.address.location.coordinates;
-    const distance = calculateDistance(userLat, userLng, vendorLat, vendorLng);
-    if (distance <= radius) {
-      nearbyVendorIds.push(v._id);
-      vendorDistances[v._id.toString()] = distance;
-    }
-  });
+  const nearbyVendors = await Vendor.aggregate([
+    {
+      $geoNear: {
+        near: { type: "Point", coordinates: [userLng, userLat] },
+        distanceField: "distanceMeters",
+        maxDistance: Math.min(radiusKm, 50) * 1000,
+        spherical: true,
+        key: "address.location",
+        query: {
+          approvalStatus: "approved",
+          isActive: true,
+          isBlocked: false,
+        },
+      },
+    },
+    { $project: { _id: 1, distanceMeters: 1 } },
+  ]);
+  const vendorDistances = new Map(
+    nearbyVendors.map((vendor) => [
+      vendor._id.toString(),
+      vendor.distanceMeters / 1000,
+    ]),
+  );
+  const nearbyVendorIds = nearbyVendors.map((vendor) => vendor._id);
 
   if (nearbyVendorIds.length === 0) {
     return res.json({
@@ -127,7 +144,7 @@ export const getNearbyPopularFoods = asyncHandler(async (req, res) => {
     });
   }
 
-  // 3. Find popular foods from these vendors, active & not expired
+  // Find active, unexpired popular foods only for nearby vendors.
   const now = new Date();
   const popularFoods = await PopularFood.find({
     vendor: { $in: nearbyVendorIds },
@@ -144,12 +161,12 @@ export const getNearbyPopularFoods = asyncHandler(async (req, res) => {
     })
     .populate("vendor", "businessName profileImage rating address")
     .sort({ priority: -1, createdAt: -1 })
-    .limit(parseInt(limit));
+    .limit(Math.min(resultLimit, 50));
 
-  // 4. Attach distance to each item
+  // Attach distance without returning the full vendor records from the geo query.
   const itemsWithDistance = popularFoods.map((pf) => {
     const vendorId = pf.vendor._id.toString();
-    const distance = vendorDistances[vendorId] || null;
+    const distance = vendorDistances.get(vendorId) ?? null;
     return {
       ...pf.toObject(),
       distance: distance !== null ? Math.round(distance * 100) / 100 : null,

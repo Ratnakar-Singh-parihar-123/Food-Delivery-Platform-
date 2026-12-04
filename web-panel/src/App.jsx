@@ -1,4 +1,6 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { MotionConfig } from "framer-motion";
+import { useEffect, useLayoutEffect } from "react";
 
 import AnnouncementBar from "./components/layout/AnnouncementBar";
 import Navbar from "./components/layout/Navbar";
@@ -19,13 +21,13 @@ import Testimonials from "./pages/home/Testimonials";
 import ServiceAreas from "./pages/home/ServiceAreas";
 import FAQ from "./pages/home/FAQ";
 import FinalCTA from "./pages/home/FinalCTA";
-
+import "./pages/home/landing.css";
+import VendorForgotPassword from "../vendorPanel/pages/VendorForgotPassword";
 import AdminLogin from "./pages/auth/AdminLogin";
 import VendorLogin from "./pages/auth/VendorLogin";
 import VendorRegister from "./pages/auth/VendorRegister";
 import AdminLayout from "./layouts/AdminLayout";
 import Dashboard from "../adminPanel/components/Dashboard";
-import Orders from "../adminPanel/components/Orders";
 import AdminProfile from "../adminPanel/pages/AdminProfile";
 import AdminSettings from "../adminPanel/pages/AdminSettings";
 import AdminNotifications from "../adminPanel/pages/AdminNotifications";
@@ -34,18 +36,24 @@ import AdminCoupons from "../adminPanel/pages/AdminCoupons";
 import AdminAuditLogs from "../adminPanel/pages/AdminAuditLogs";
 import AdminApprovals from "../adminPanel/pages/AdminApprovals";
 import AdminVendors from "../adminPanel/pages/AdminVendors";
+import AdminTableBookings from "../adminPanel/pages/AdminTableBookings";
+import AdminEventBookings from "../adminPanel/pages/AdminEventBookings";
+import AdminFeatureSubscriptions from "../adminPanel/pages/AdminFeatureSubscriptions";
 import AdminRiders from "../adminPanel/pages/AdminRiders";
 import AdminCustomers from "../adminPanel/pages/AdminCustomers";
 import Placeholder from "../adminPanel/components/Placeholder";
 import AdminCategories from "../adminPanel/pages/AdminCategories";
 import VendorLayout from "./layouts/VendorLayout";
 import VendorDashboard from "../vendorPanel/pages/VendorDashboard";
+import VendorTableBookings from "../vendorPanel/pages/VendorTableBookings";
+import VendorEventBookings from "../vendorPanel/pages/VendorEventBookings";
+import VendorFeatureSubscriptions from "../vendorPanel/pages/VendorFeatureSubscriptions";
 import VendorNewOrders from "../vendorPanel/pages/VendorNewOrders";
 import VendorVerifyEmail from "../vendorPanel/pages/VendorVerifyEmail";
 import VendorPending from "../vendorPanel/pages/VendorPending";
-import ReviewsPage from "../vendorPanel/pages/ReviewsPage";
 import CompletedPickupOrders from "../vendorPanel/pages/CompletedPickupOrders";
 import AllOrders from "../vendorPanel/pages/AllOrders";
+import VendorOrderDetails from "../vendorPanel/pages/VendorOrderDetails";
 import VendorMenu from "../vendorPanel/pages/VendorMenu";
 import VendorNotifications from "../vendorPanel/pages/VendorNotifications";
 import VendorProfile from "../vendorPanel/pages/VendorProfile";
@@ -53,8 +61,6 @@ import VendorSettings from "../vendorPanel/pages/VendorSettings";
 import VendorEarnings from "../vendorPanel/pages/VendorEarnings";
 import PreparingOrders from "../vendorPanel/pages/PreparingOrders";
 import OrderHistory from "../vendorPanel/pages/OrderHistory";
-import VendorSupport from "../vendorPanel/pages/VendorSupport";
-import Icons from "../adminPanel/pages/Icons";
 import AddCategory from "../vendorPanel/pages/AddCategory";
 import AdminOrders from "../adminPanel/pages/AdminOrders";
 import AdminAllOrders from "../adminPanel/pages/AdminAllOrders";
@@ -64,10 +70,12 @@ import AdminPopularFoods from "../adminPanel/pages/AdminPopularFoods";
 import VendorPopularFoods from "../vendorPanel/pages/VendorPopularFoods";
 import AdminExplore from "../adminPanel/pages/AdminExplore";
 import VendorBankDetails from "../vendorPanel/pages/VendorBankDetails";
+import VendorCustomers from "../vendorPanel/pages/VendorCustomers";
+import ReviewsPage from "../vendorPanel/pages/ReviewsPage";
+import VendorSupport from "../vendorPanel/pages/VendorSupport";
 import AdminTiffinApprovals from "../adminPanel/pages/tiffin/TiffinApprovals";
 import TiffinEarnings from "../adminPanel/pages/tiffin/TiffinEarnings";
 import TiffinSubscriptions from "../adminPanel/pages/tiffin/TiffinSubscriptions";
-import TiffinReviews from "../adminPanel/pages/tiffin/TiffinReviews";
 import RestaurantsList from "../adminPanel/pages/RestaurantsList";
 import DhabasList from "../adminPanel/pages/DhabasList";
 import BakeriesList from "../adminPanel/pages/BakeriesList";
@@ -77,38 +85,62 @@ import AdminAnalytics from "../adminPanel/pages/AdminAnalytics";
 import AdminSalesAnalytics from "../adminPanel/pages/AdminSalesAnalytics";
 import AdminOrderAnalytics from "../adminPanel/pages/AdminOrderAnalytics";
 import AdminPayments from "../adminPanel/pages/Payments/AdminPayments";
+import AdminEventSettlements from "../adminPanel/pages/Payments/AdminEventSettlements";
 import AdminVendorSettlements from "../adminPanel/pages/Payments/AdminVendorSettlements";
 import AdminRiderPayouts from "../adminPanel/pages/Payments/AdminRiderPayouts";
+import AdminFinancialSettings from "../adminPanel/pages/Payments/AdminFinancialSettings";
+import AdminGalleryReview from "../adminPanel/pages/AdminGalleryReview";
+import AdminVendorAccounts from "../adminPanel/pages/Payments/AdminVendorAccounts";
+import AdminSupportTickets from "../adminPanel/pages/AdminSupportTickets";
+import AllTiffinHouses from "../adminPanel/pages/tiffin/AllTiffinHouses";
+import AdminNotificationCenter from "../adminPanel/pages/AdminNotificationCenter";
+import AdminForgotPassword from "../adminPanel/pages/AdminForgotPassword";
 
 /* ================================
    LANDING PAGE
 ================================ */
 
 function LandingPage() {
+  useEffect(() => {
+    document.body.classList.add("fm-public-home");
+    return () => document.body.classList.remove("fm-public-home");
+  }, []);
+
   return (
-    <>
-      <AnnouncementBar />
-      <Navbar />
-      <main>
-        <Hero />
-        <CategoryMarquee />
-        <FoodDiscovery />
-        <HowItWorks />
-        <RestaurantShowcase />
-        <AppExperience />
-        <DeliveryJourney />
-        <LiveTracking />
-        <WhyChooseUs />
-        <Offers />
-        <Riders />
-        <Testimonials />
-        <ServiceAreas />
-        <FAQ />
-        <FinalCTA />
-      </main>
-      <Footer />
-    </>
+    <MotionConfig reducedMotion="user">
+      <div className="fm-landing">
+        <AnnouncementBar />
+        <Navbar />
+        <main>
+          <Hero />
+          <CategoryMarquee />
+          <FoodDiscovery />
+          <HowItWorks />
+          <RestaurantShowcase />
+          <AppExperience />
+          <DeliveryJourney />
+          <LiveTracking />
+          <WhyChooseUs />
+          <Offers />
+          <Riders />
+          <Testimonials />
+          <ServiceAreas />
+          <FAQ />
+          <FinalCTA />
+        </main>
+        <Footer />
+      </div>
+    </MotionConfig>
   );
+}
+
+function LoginPageBoundary({ children }) {
+  useLayoutEffect(() => {
+    document.body.classList.add("fm-login-page");
+    return () => document.body.classList.remove("fm-login-page");
+  }, []);
+
+  return children;
 }
 
 /* ================================
@@ -123,12 +155,35 @@ function App() {
         <Route path="/" element={<LandingPage />} />
 
         {/* Admin Login */}
-        <Route path="/admin/login" element={<AdminLogin />} />
+        <Route
+          path="/admin/login"
+          element={
+            <LoginPageBoundary>
+              <AdminLogin />
+            </LoginPageBoundary>
+          }
+        />
 
+        <Route
+          path="/admin/forgot-password"
+          element={<AdminForgotPassword />}
+        />
         {/* Vendor Auth (outside layout) */}
-        <Route path="/vendor/login" element={<VendorLogin />} />
+        <Route
+          path="/vendor/login"
+          element={
+            <LoginPageBoundary>
+              <VendorLogin />
+            </LoginPageBoundary>
+          }
+        />
+        <Route
+          path="/vendor/forgot-password"
+          element={<VendorForgotPassword />}
+        />
         <Route path="/vendor/register" element={<VendorRegister />} />
         <Route path="/vendor/verify/email" element={<VendorVerifyEmail />} />
+        <Route path="/vendor/pending" element={<VendorPending />} />
         <Route path="/vendor/pending/approved" element={<VendorPending />} />
 
         {/* Admin Panel (with AdminLayout) */}
@@ -137,15 +192,20 @@ function App() {
           <Route path="profile" element={<AdminProfile />} />
           <Route path="settings" element={<AdminSettings />} />
           <Route path="push/notifications" element={<AdminNotifications />} />
+          <Route path="notifications" element={<AdminNotificationCenter />} />
           <Route path="banners" element={<AdminBanners />} />
           <Route path="coupons" element={<AdminCoupons />} />
           <Route path="audit/logs" element={<AdminAuditLogs />} />
           <Route path="vendors" element={<AdminVendors />} />
+          <Route path="table-bookings" element={<AdminTableBookings />} />
+          <Route path="event-bookings" element={<AdminEventBookings />} />
+          <Route path="feature-subscriptions" element={<AdminFeatureSubscriptions />} />
           <Route path="approvals" element={<AdminApprovals />} />
           <Route path="customers" element={<AdminCustomers />} />
           <Route path="riders" element={<AdminRiders />} />
           {/* <Route path="all/orders" element={<Orders />} /> */}
           <Route path="food/categories" element={<AdminCategories />} />
+          <Route path="global-categories" element={<AdminCategories />} />
           {/* Placeholder routes – you can replace later */}
           <Route path="explore" element={<AdminExplore />} />
           <Route path="live/orders" element={<AdminOrders />} />
@@ -153,15 +213,33 @@ function App() {
           <Route path="live/delivery/map" element={<AdminLiveMap />} />
           <Route path="popular/foods" element={<AdminPopularFoods />} />
           <Route path="tiffin/approvals" element={<AdminTiffinApprovals />} />
+          <Route path="tiffin/houses" element={<AllTiffinHouses />} />
           <Route path="tiffin/earnings" element={<TiffinEarnings />} />
           <Route path="top/rated/vendors" element={<TopVendors />} />
           <Route
             path="tiffin/subscriptions"
             element={<TiffinSubscriptions />}
           />
-          <Route path="tiffin/reviews" element={<TiffinReviews />} />
-          <Route path="icons" element={<Icons />} />
+          <Route
+            path="tiffin/reviews"
+            element={
+              <Placeholder
+                title="Tiffin House Reviews"
+                description="The backend does not expose an Admin review moderation API."
+              />
+            }
+          />
+          <Route
+            path="icons"
+            element={
+              <Placeholder
+                title="Icon Management"
+                description="Icon management is currently vendor-authenticated in the backend; an Admin API is not available."
+              />
+            }
+          />
           <Route path="restaurants" element={<RestaurantsList />} />
+          <Route path="gallery/review" element={<AdminGalleryReview />} />
           <Route path="service/areas" element={<AdminServiceAreas />} />
           <Route path="dhabas" element={<DhabasList />} />
           <Route path="bakeries" element={<BakeriesList />} />
@@ -174,85 +252,73 @@ function App() {
             path="vendor/settlements"
             element={<AdminVendorSettlements />}
           />
+          <Route
+            path="event-settlements"
+            element={<AdminEventSettlements />}
+          />
           <Route path="rider/payouts" element={<AdminRiderPayouts />} />
           <Route
-            path="tiffin-centers"
-            element={<Placeholder title="Tiffin Centers" />}
+            path="financial-settings"
+            element={<AdminFinancialSettings />}
           />
+          <Route
+            path="vendor-payout-accounts"
+            element={<AdminVendorAccounts />}
+          />
+          <Route path="support-tickets" element={<AdminSupportTickets />} />
+          <Route path="tiffin-centers" element={<AdminTiffinApprovals />} />
           <Route
             path="add-vendor"
             element={<Placeholder title="Add Vendor" />}
           />
-          <Route
-            path="pending-kyc"
-            element={<Placeholder title="Pending KYC" />}
-          />
+          <Route path="pending-kyc" element={<AdminApprovals />} />
           <Route
             path="online-riders"
-            element={<Placeholder title="Online Riders" />}
+            element={<AdminRiders initialWorkStatus="online" />}
           />
           <Route
             path="offline-riders"
-            element={<Placeholder title="Offline Riders" />}
+            element={<AdminRiders initialWorkStatus="offline" />}
           />
           <Route
             path="blocked-riders"
-            element={<Placeholder title="Blocked Riders" />}
+            element={<AdminRiders initialWorkStatus="blocked" />}
           />
-          <Route
-            path="rider-payouts"
-            element={<Placeholder title="Rider Payouts" />}
-          />
+          <Route path="rider-payouts" element={<AdminRiderPayouts />} />
           <Route
             path="business-types"
             element={<Placeholder title="Business Types" />}
           />
-          <Route
-            path="categories"
-            element={<Placeholder title="Categories" />}
-          />
-          <Route path="cuisines" element={<Placeholder title="Cuisines" />} />
-          <Route path="products" element={<Placeholder title="Products" />} />
-          <Route
-            path="service-areas"
-            element={<Placeholder title="Service Areas" />}
-          />
-          <Route
-            path="delivery-charges"
-            element={<Placeholder title="Delivery Charges" />}
-          />
+          <Route path="categories" element={<AdminCategories />} />
+          <Route path="cuisines" element={<AdminCategories />} />
+          <Route path="products" element={<AdminPopularFoods />} />
+          <Route path="service-areas" element={<AdminServiceAreas />} />
+          <Route path="delivery-charges" element={<AdminFinancialSettings />} />
           <Route
             path="delivery-settings"
-            element={<Placeholder title="Delivery Settings" />}
+            element={<AdminFinancialSettings />}
           />
-          <Route path="payments" element={<Placeholder title="Payments" />} />
           <Route
             path="vendor-settlements"
-            element={<Placeholder title="Vendor Settlements" />}
-          />
-          <Route path="refunds" element={<Placeholder title="Refunds" />} />
-          <Route
-            path="support-tickets"
-            element={<Placeholder title="Support Tickets" />}
-          />
-          <Route path="reviews" element={<Placeholder title="Reviews" />} />
-          <Route
-            path="cancellations"
-            element={<Placeholder title="Cancellations" />}
+            element={<AdminVendorSettlements />}
           />
           <Route
-            path="analytics-overview"
-            element={<Placeholder title="Analytics Overview" />}
+            path="refunds"
+            element={<AdminPayments initialTab="refunds" />}
           />
           <Route
-            path="sales-analytics"
-            element={<Placeholder title="Sales Analytics" />}
+            path="reviews"
+            element={
+              <Placeholder
+                title="Reviews"
+                description="The backend does not expose an Admin review moderation API."
+              />
+            }
           />
-          <Route
-            path="order-analytics"
-            element={<Placeholder title="Order Analytics" />}
-          />
-          <Route path="reports" element={<Placeholder title="Reports" />} />
+          <Route path="analytics-overview" element={<AdminAnalytics />} />
+          <Route path="sales-analytics" element={<AdminSalesAnalytics />} />
+          <Route path="order-analytics" element={<AdminOrderAnalytics />} />
+          <Route path="reports" element={<AdminAnalytics />} />
           <Route
             path="admin-staff"
             element={<Placeholder title="Admin Staff" />}
@@ -261,23 +327,28 @@ function App() {
             path="roles-permissions"
             element={<Placeholder title="Roles & Permissions" />}
           />
+          <Route path="audit-logs" element={<AdminAuditLogs />} />
           <Route
-            path="audit-logs"
-            element={<Placeholder title="Audit Logs" />}
+            path="cancellations"
+            element={<AdminAllOrders initialStatus="cancelled" />}
           />
-          <Route path="settings" element={<Placeholder title="Settings" />} />
         </Route>
 
         {/* Vendor Panel (with VendorLayout) */}
         <Route path="/vendor" element={<VendorLayout />}>
           <Route path="dashboard" element={<VendorDashboard />} />
+          <Route path="table-bookings" element={<VendorTableBookings />} />
+          <Route path="event-bookings" element={<VendorEventBookings />} />
+          <Route path="feature-subscriptions" element={<VendorFeatureSubscriptions />} />
           <Route path="new/orders" element={<VendorNewOrders />} />
           <Route path="all/orders" element={<AllOrders />} />
+          <Route path="orders/:id" element={<VendorOrderDetails />} />
           <Route path="preparing" element={<PreparingOrders />} />
           <Route path="ready/and/pickup" element={<CompletedPickupOrders />} />
           <Route path="order/history" element={<OrderHistory />} />{" "}
           {/* ✅ fixed */}
           <Route path="bank/details" element={<VendorBankDetails />} />
+          <Route path="customers" element={<VendorCustomers />} />
           <Route path="menu" element={<VendorMenu />} />
           <Route path="notifications" element={<VendorNotifications />} />
           <Route path="reviews" element={<ReviewsPage />} />
@@ -286,6 +357,8 @@ function App() {
           <Route path="earnings" element={<VendorEarnings />} />
           <Route path="support" element={<VendorSupport />} />
           <Route path="add/categories" element={<AddCategory />} />
+          <Route path="categories" element={<AddCategory />} />
+          <Route path="my-categories" element={<AddCategory />} />
           <Route path="popular/foods" element={<VendorPopularFoods />} />
         </Route>
 
@@ -293,18 +366,24 @@ function App() {
         <Route
           path="*"
           element={
-            <div className="flex items-center justify-center min-h-screen px-4 bg-brand-light">
-              <div className="text-center">
-                <h1 className="font-bold text-7xl text-brand-primary">404</h1>
-                <h2 className="mt-4 text-2xl font-bold text-brand-dark">
-                  Page not found
-                </h2>
-                <p className="mt-2 text-gray-500">
-                  The page you're looking for doesn't exist.
+            <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#17191d] px-5 text-white">
+              <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-[#e85d3a]/15 blur-[120px]" />
+              <div className="relative w-full max-w-lg text-center">
+                <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.06] text-[#f6a47d]">
+                  <span className="text-2xl font-black">404</span>
+                </div>
+                <p className="mt-7 text-[11px] font-bold uppercase tracking-[0.22em] text-[#f6a47d]">
+                  FoodMitra
+                </p>
+                <h1 className="mt-3 text-4xl font-bold tracking-tight sm:text-5xl">
+                  This page is not available
+                </h1>
+                <p className="mx-auto mt-4 max-w-md text-sm leading-6 text-white/55">
+                  The address may have changed or the page may no longer be part of this workspace.
                 </p>
                 <a
                   href="/"
-                  className="inline-flex px-6 py-3 mt-6 font-semibold text-white transition rounded-xl bg-brand-primary hover:bg-brand-hover"
+                  className="mt-7 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#e85d3a] px-5 text-sm font-bold text-white shadow-[0_12px_32px_rgba(232,93,58,0.22)] transition hover:bg-[#d44d2b] active:scale-[0.985]"
                 >
                   Back to Home
                 </a>

@@ -1,5 +1,6 @@
 import MenuItem from "../models/MenuItem.js";
 import Category from "../models/VendorCategory.js";
+import FoodCategory from "../models/FoodCategory.js";
 
 // ─── Get menu items (public) ──────────────────────────────
 export const getMenuItems = async (req, res) => {
@@ -23,7 +24,9 @@ export const getMenuItems = async (req, res) => {
       .sort(sort)
       .limit(parseInt(limit))
       .skip(skip)
-      .populate("categoryId", "name description");
+      .populate("categoryId", "name description icon isActive")
+      .populate("category", "name description icon isActive")
+      .populate("foodCategory", "name icon image type status isActive");
 
     const total = await MenuItem.countDocuments(filter);
 
@@ -77,10 +80,11 @@ export const addMenuItem = async (req, res) => {
       isAvailable,
       preparationTime,
       sortOrder,
+      foodCategory,
     } = req.body;
 
     // ─── Validation ──────────────────────────────────────
-    if (!categoryId) {
+    if (!categoryId && !foodCategory) {
       return res
         .status(400)
         .json({ success: false, message: "Category ID is required" });
@@ -96,8 +100,55 @@ export const addMenuItem = async (req, res) => {
         .json({ success: false, message: "Valid price is required" });
     }
 
-    // ─── Verify category belongs to vendor ─────────────
-    const category = await Category.findOne({ _id: categoryId, vendorId });
+    // ─── Verify category belongs to vendor (or auto-assign active global category) ─────
+    let category = null;
+    if (categoryId) {
+      category = await Category.findOne({ _id: categoryId, vendorId });
+      if (!category) {
+        category = await Category.findOne({
+          vendorId,
+          $or: [
+            { globalCategoryId: categoryId },
+            { globalCategory: categoryId },
+          ],
+        });
+      }
+    }
+
+    const targetGlobalId = foodCategory || categoryId;
+    if (!category && targetGlobalId) {
+      const globalCat = await FoodCategory.findOne({
+        _id: targetGlobalId,
+        $and: [
+          { $or: [{ status: "Active" }, { isActive: true }] },
+          { status: { $ne: "Inactive" } },
+          { isActive: { $ne: false } },
+        ],
+      });
+      if (globalCat) {
+        category = await Category.findOne({
+          vendorId,
+          $or: [
+            { globalCategoryId: globalCat._id },
+            { globalCategory: globalCat._id },
+          ],
+        });
+        if (!category) {
+          category = new Category({
+            vendorId,
+            globalCategoryId: globalCat._id,
+            globalCategory: globalCat._id,
+            name: globalCat.name,
+            description: globalCat.description || "",
+            icon: globalCat.image || globalCat.icon || null,
+            isActive: true,
+            sortOrder: globalCat.displayOrder || 0,
+          });
+          await category.save();
+        }
+      }
+    }
+
     if (!category) {
       return res.status(404).json({
         success: false,
@@ -105,10 +156,15 @@ export const addMenuItem = async (req, res) => {
       });
     }
 
+    const resolvedGlobalCatId =
+      category.globalCategoryId || category.globalCategory || foodCategory || null;
+
     // ─── Prepare item data ─────────────────────────────
     const itemData = {
       vendorId,
-      categoryId,
+      categoryId: category._id,
+      category: category._id,
+      foodCategory: resolvedGlobalCatId,
       name: name.trim(),
       description: description?.trim() || "",
       price: parseFloat(price),
@@ -159,6 +215,56 @@ export const updateMenuItem = async (req, res) => {
     // Remove fields that shouldn't be updated
     delete updates._id;
     delete updates.vendorId;
+
+    if (updates.categoryId || updates.foodCategory) {
+      const targetId = updates.categoryId;
+      let category = null;
+      if (targetId) {
+        category = await Category.findOne({ _id: targetId, vendorId });
+        if (!category) {
+          category = await Category.findOne({
+            vendorId,
+            $or: [{ globalCategoryId: targetId }, { globalCategory: targetId }],
+          });
+        }
+      }
+      const targetGlobalId = updates.foodCategory || targetId;
+      if (!category && targetGlobalId) {
+        const globalCat = await FoodCategory.findOne({
+          _id: targetGlobalId,
+          $and: [
+            { $or: [{ status: "Active" }, { isActive: true }] },
+            { status: { $ne: "Inactive" } },
+            { isActive: { $ne: false } },
+          ],
+        });
+        if (globalCat) {
+          category = await Category.findOne({
+            vendorId,
+            $or: [{ globalCategoryId: globalCat._id }, { globalCategory: globalCat._id }],
+          });
+          if (!category) {
+            category = new Category({
+              vendorId,
+              globalCategoryId: globalCat._id,
+              globalCategory: globalCat._id,
+              name: globalCat.name,
+              description: globalCat.description || "",
+              icon: globalCat.image || globalCat.icon || null,
+              isActive: true,
+              sortOrder: globalCat.displayOrder || 0,
+            });
+            await category.save();
+          }
+        }
+      }
+
+      if (category) {
+        updates.categoryId = category._id;
+        updates.category = category._id;
+        updates.foodCategory = category.globalCategoryId || category.globalCategory || updates.foodCategory;
+      }
+    }
 
     const updated = await MenuItem.findByIdAndUpdate(itemId, updates, {
       new: true,

@@ -1,56 +1,89 @@
-// models/FoodCategory.js
+// models/FoodCategory.js (Global Category)
 import mongoose from "mongoose";
 
 const foodCategorySchema = new mongoose.Schema(
   {
     name: {
       type: String,
-      required: true,
+      required: [true, "Category name is required"],
       trim: true,
       unique: true,
     },
+    slug: {
+      type: String,
+      lowercase: true,
+      trim: true,
+      index: true,
+    },
+    description: {
+      type: String,
+      default: "",
+      trim: true,
+    },
     icon: {
-      type: String, // emoji or image URL
+      type: String, // emoji or fallback icon
       default: "🍽️",
     },
     image: {
-      type: String, // optional banner/thumbnail
+      type: String, // banner or thumbnail URL
       default: "",
+    },
+    type: {
+      type: String,
+      enum: ["Food", "Beverage", "Dessert", "Other"],
+      default: "Food",
+      index: true,
+    },
+    status: {
+      type: String,
+      enum: ["Active", "Inactive"],
+      default: "Active",
+      index: true,
     },
     isActive: {
       type: Boolean,
       default: true,
+      index: true,
     },
     displayOrder: {
       type: Number,
       default: 0,
     },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Admin",
+      default: null,
+    },
   },
-  { timestamps: true },
-);
-// models/Category.js
-const categorySchema = new mongoose.Schema(
   {
-    vendorId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Vendor",
-      required: true,
-    },
-    name: { type: String, required: true, trim: true },
-    description: { type: String, default: "" },
-    icon: { type: String, default: null },
-    sortOrder: { type: Number, default: 0 },
-    isActive: { type: Boolean, default: true },
-    // ✅ NEW: reference to global FoodCategory
-    globalCategory: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "FoodCategory",
-      index: true,
-    },
+    timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   },
-  { timestamps: true, versionKey: false },
 );
 
-categorySchema.index({ vendorId: 1, name: 1 }, { unique: true });
+// Pre-save hook: generate slug and keep status / isActive in sync
 
-export default mongoose.model("FoodCategory", foodCategorySchema);
+foodCategorySchema.pre("save", function () {
+  // Generate slug
+  if (this.name && (this.isModified("name") || !this.slug)) {
+    this.slug = this.name
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)+/g, "");
+  }
+
+  // Keep status and isActive synchronized
+  if (this.isModified("status")) {
+    this.isActive = this.status === "Active";
+  } else if (this.isModified("isActive")) {
+    this.status = this.isActive ? "Active" : "Inactive";
+  }
+});
+
+const FoodCategory =
+  mongoose.models.FoodCategory ||
+  mongoose.model("FoodCategory", foodCategorySchema);
+
+export default FoodCategory;

@@ -4,9 +4,10 @@
     <!-- ─── Internet ──────────────────────────────────── -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- ─── Location Permissions ──────────────────────── -->
+    <!-- ─── Location & Audio Permissions ───────────── -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- (Optional) for background location -->
     <!-- <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" /> -->
 
@@ -17,7 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:theme="@style/AppTheme"
-        android:usesCleartextTraffic="${usesCleartextTraffic}"
+        android:usesCleartextTraffic="true"
         android:supportsRtl="true">
 
         <!-- Google Maps API key (optional) -->

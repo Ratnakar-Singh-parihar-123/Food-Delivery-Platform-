@@ -1,1079 +1,68 @@
-// // pages/VendorProfile.jsx
-// import { useState, useEffect, useRef } from "react";
-// import { motion, AnimatePresence } from "framer-motion";
-// import {
-//   User,
-//   Building2,
-//   MapPin,
-//   Phone,
-//   Mail,
-//   LoaderCircle,
-//   AlertCircle,
-//   Edit2,
-//   Save,
-//   X,
-//   Power,
-//   PowerOff,
-//   Navigation,
-//   Camera,
-//   Store,
-//   Briefcase,
-//   Tag,
-//   FileText,
-//   CheckCircle,
-//   Upload,
-//   Utensils,
-// } from "lucide-react";
-// import {
-//   getVendorProfileApi,
-//   updateVendorProfileApi,
-//   updateVendorBusinessApi,
-//   updateVendorOnlineStatusApi,
-//   reverseGeocodeVendorApi,
-//   updateVendorAddressApi,
-//   updateVendorProfileImage,
-// } from "../../src/api/vendorApi";
-
-// // ─── Helper: Build full image URL ──────────────────────────
-// const buildImageUrl = (imagePath) => {
-//   if (!imagePath) return null;
-//   if (imagePath.startsWith("http://") || imagePath.startsWith("https://"))
-//     return imagePath;
-//   const baseUrl = import.meta.env?.VITE_STATIC_BASE || "http://localhost:9000";
-//   const path = imagePath.startsWith("/") ? imagePath : `/${imagePath}`;
-//   return `${baseUrl}${path}`;
-// };
-
-// // ─── Helper: Convert address object to string without duplication ──
-// const formatAddressToString = (address) => {
-//   if (!address) return "";
-//   if (typeof address === "string") return address;
-
-//   const { addressLine, landmark, city, state, pincode } = address;
-
-//   // If addressLine already contains a 6‑digit pincode, it's likely complete
-//   if (addressLine && /\b\d{6}\b/.test(addressLine)) {
-//     return addressLine;
-//   }
-
-//   // Otherwise, build from parts
-//   const parts = [addressLine, landmark, city, state, pincode].filter(Boolean);
-//   return parts.join(", ");
-// };
-
-// // ─── Toast System ──────────────────────────────────────────
-// const ToastContainer = ({ toasts, removeToast }) => (
-//   <div className="fixed z-50 flex flex-col w-full max-w-sm gap-2 pointer-events-none top-4 right-4">
-//     <AnimatePresence>
-//       {toasts.map((toast) => (
-//         <motion.div
-//           key={toast.id}
-//           initial={{ opacity: 0, x: 50, scale: 0.9 }}
-//           animate={{ opacity: 1, x: 0, scale: 1 }}
-//           exit={{ opacity: 0, x: 50, scale: 0.9 }}
-//           transition={{ duration: 0.3 }}
-//           className={`pointer-events-auto rounded-xl p-4 shadow-lg border ${
-//             toast.type === "success"
-//               ? "bg-green-50 border-green-200 text-green-800"
-//               : "bg-red-50 border-red-200 text-red-800"
-//           }`}
-//         >
-//           <div className="flex items-start gap-3">
-//             {toast.type === "success" ? (
-//               <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0 mt-0.5" />
-//             ) : (
-//               <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-//             )}
-//             <span className="flex-1 text-sm font-medium">{toast.message}</span>
-//             <button
-//               onClick={() => removeToast(toast.id)}
-//               className="text-gray-400 hover:text-gray-600"
-//             >
-//               <X className="w-4 h-4" />
-//             </button>
-//           </div>
-//         </motion.div>
-//       ))}
-//     </AnimatePresence>
-//   </div>
-// );
-
-// // ─── Options ──────────────────────────────────────────────
-// const BUSINESS_TYPES = [
-//   { value: "restaurant", label: "Restaurant" },
-//   { value: "dhaba", label: "Dhaba" },
-//   { value: "bakery", label: "Bakery" },
-//   { value: "cafe", label: "Cafe" },
-//   { value: "tiffin_center", label: "Tiffin Center" },
-//   { value: "sweet_shop", label: "Sweet Shop" },
-//   { value: "cloud_kitchen", label: "Cloud Kitchen" },
-//   { value: "fast_food", label: "Fast Food" },
-//   { value: "juice_center", label: "Juice Center" },
-//   { value: "other", label: "Other" },
-// ];
-
-// const FOOD_TYPES = [
-//   { value: "pure_veg", label: "Pure Veg" },
-//   { value: "non_veg", label: "Non-Veg" },
-//   { value: "veg_non_veg", label: "Both" },
-// ];
-
-// // ─── Main Component ──────────────────────────────────────
-// export default function VendorProfile() {
-//   const [loading, setLoading] = useState(true);
-//   const [saving, setSaving] = useState(false);
-//   const [profile, setProfile] = useState(null);
-//   const [isEditing, setIsEditing] = useState(false);
-//   const [toasts, setToasts] = useState([]);
-//   const [formData, setFormData] = useState({
-//     ownerFirstName: "",
-//     ownerLastName: "",
-//     email: "",
-//     phone: "",
-//     businessName: "",
-//     businessType: "",
-//     foodType: "veg_non_veg",
-//     address: "",
-//     gstNumber: "",
-//     panNumber: "",
-//     description: "",
-//     isOnline: false,
-//     latitude: null,
-//     longitude: null,
-//     profileImage: null,
-//   });
-//   const [addressLoading, setAddressLoading] = useState(false);
-//   const [onlineToggling, setOnlineToggling] = useState(false);
-//   const [imageUploading, setImageUploading] = useState(false);
-//   const fileInputRef = useRef(null);
-//   const [isDragging, setIsDragging] = useState(false);
-
-//   useEffect(() => {
-//     fetchProfile();
-//   }, []);
-
-//   // ─── Toast helpers ──────────────────────────────────────
-//   const showToast = (message, type = "success") => {
-//     const id = Date.now() + Math.random();
-//     setToasts((prev) => [...prev, { id, message, type }]);
-//     setTimeout(
-//       () => setToasts((prev) => prev.filter((t) => t.id !== id)),
-//       4000,
-//     );
-//   };
-//   const removeToast = (id) =>
-//     setToasts((prev) => prev.filter((t) => t.id !== id));
-
-//   // ─── Fetch profile ──────────────────────────────────────
-//   const fetchProfile = async () => {
-//     try {
-//       setLoading(true);
-//       const res = await getVendorProfileApi();
-//       const vendor = res?.data?.vendor || res?.vendor || res?.data || res;
-//       if (!vendor || typeof vendor !== "object")
-//         throw new Error("Invalid profile data");
-//       setProfile(vendor);
-//       setFormData({
-//         ownerFirstName: vendor.ownerFirstName || "",
-//         ownerLastName: vendor.ownerLastName || "",
-//         email: vendor.email || "",
-//         phone: vendor.phone || "",
-//         businessName: vendor.businessName || "",
-//         businessType: vendor.businessType || "",
-//         foodType: vendor.foodType || "veg_non_veg",
-//         address: formatAddressToString(vendor.address) || "",
-//         gstNumber: vendor.gstNumber || "",
-//         panNumber: vendor.panNumber || "",
-//         description: vendor.description || "",
-//         isOnline: vendor.isOnline || false,
-//         latitude: vendor.address?.location?.coordinates?.[1] || null,
-//         longitude: vendor.address?.location?.coordinates?.[0] || null,
-//         profileImage: vendor.profileImage || null,
-//       });
-//     } catch (error) {
-//       console.error(error);
-//       showToast(
-//         error.response?.data?.message || "Failed to load profile",
-//         "error",
-//       );
-//     } finally {
-//       setLoading(false);
-//     }
-//   };
-
-//   const handleChange = (e) => {
-//     const { name, value } = e.target;
-//     setFormData((prev) => ({ ...prev, [name]: value }));
-//   };
-
-//   const handleSelectChange = (name, value) => {
-//     setFormData((prev) => ({ ...prev, [name]: value }));
-//   };
-
-//   const handleToggleOnline = async () => {
-//     try {
-//       setOnlineToggling(true);
-//       const newStatus = !formData.isOnline;
-//       await updateVendorOnlineStatusApi(newStatus);
-//       setFormData((prev) => ({ ...prev, isOnline: newStatus }));
-//       showToast(`You are now ${newStatus ? "online" : "offline"}`);
-//     } catch (error) {
-//       showToast("Failed to update online status", "error");
-//     } finally {
-//       setOnlineToggling(false);
-//     }
-//   };
-
-//   const handleSaveProfile = async () => {
-//     try {
-//       setSaving(true);
-//       await updateVendorProfileApi({
-//         ownerFirstName: formData.ownerFirstName,
-//         ownerLastName: formData.ownerLastName,
-//         phone: formData.phone,
-//       });
-//       await updateVendorBusinessApi({
-//         businessName: formData.businessName,
-//         businessType: formData.businessType,
-//         foodType: formData.foodType,
-//         description: formData.description,
-//         gstNumber: formData.gstNumber,
-//         panNumber: formData.panNumber,
-//       });
-//       await fetchProfile();
-//       setIsEditing(false);
-//       showToast("Profile updated successfully");
-//     } catch (error) {
-//       showToast(
-//         error.response?.data?.message || "Failed to update profile",
-//         "error",
-//       );
-//     } finally {
-//       setSaving(false);
-//     }
-//   };
-
-//   const handleImageUpload = async (file) => {
-//     if (!file) {
-//       showToast("No file selected", "error");
-//       return;
-//     }
-//     const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-//     if (!allowedTypes.includes(file.type)) {
-//       showToast("Only JPG, PNG, and WEBP images are allowed", "error");
-//       return;
-//     }
-//     if (file.size > 5 * 1024 * 1024) {
-//       showToast("Image size must be less than 5MB", "error");
-//       return;
-//     }
-
-//     try {
-//       setImageUploading(true);
-//       const reader = new FileReader();
-//       reader.onload = (e) => {
-//         setFormData((prev) => ({ ...prev, profileImage: e.target.result }));
-//       };
-//       reader.readAsDataURL(file);
-
-//       const formDataToSend = new FormData();
-//       formDataToSend.append("profileImage", file);
-//       const response = await updateVendorProfileImage(formDataToSend);
-//       if (response.success) {
-//         await fetchProfile();
-//         showToast("Profile image updated successfully");
-//       } else {
-//         throw new Error(response.message || "Upload failed");
-//       }
-//     } catch (error) {
-//       console.error(error);
-//       showToast(
-//         error.response?.data?.message ||
-//           error.message ||
-//           "Failed to upload image",
-//         "error",
-//       );
-//       if (profile?.profileImage) {
-//         setFormData((prev) => ({
-//           ...prev,
-//           profileImage: profile.profileImage,
-//         }));
-//       }
-//     } finally {
-//       setImageUploading(false);
-//       if (fileInputRef.current) fileInputRef.current.value = "";
-//     }
-//   };
-
-//   const handleFileInput = (e) => handleImageUpload(e.target.files[0]);
-//   const handleDrop = (e) => {
-//     e.preventDefault();
-//     setIsDragging(false);
-//     const file = e.dataTransfer.files[0];
-//     if (file && file.type.startsWith("image/")) {
-//       handleImageUpload(file);
-//     } else {
-//       showToast("Please drop an image file", "error");
-//     }
-//   };
-//   const handleDragOver = (e) => {
-//     e.preventDefault();
-//     setIsDragging(true);
-//   };
-//   const handleDragLeave = (e) => {
-//     e.preventDefault();
-//     setIsDragging(false);
-//   };
-
-//   // ─── Get Current Location ──────────────────────────────
-//   const handleGetCurrentLocation = () => {
-//     if (!navigator.geolocation) {
-//       showToast("Geolocation not supported", "error");
-//       return;
-//     }
-//     setAddressLoading(true);
-//     navigator.geolocation.getCurrentPosition(
-//       async (position) => {
-//         const { latitude, longitude } = position.coords;
-//         try {
-//           const res = await reverseGeocodeVendorApi(latitude, longitude);
-//           // res.data.address is the address object from backend
-//           const addressObj = res.data?.address || res.address || {};
-
-//           // Format display string (no duplication)
-//           const addressString = formatAddressToString(addressObj);
-
-//           // Update local form state
-//           setFormData((prev) => ({
-//             ...prev,
-//             address: addressString,
-//             latitude,
-//             longitude,
-//           }));
-
-//           // Update backend with full structured address
-//           await updateVendorAddressApi({
-//             addressLine: addressObj.addressLine || addressString,
-//             landmark: addressObj.landmark || "",
-//             city: addressObj.city || "",
-//             state: addressObj.state || "",
-//             pincode: addressObj.pincode || "",
-//             latitude,
-//             longitude,
-//           });
-
-//           showToast("Location updated successfully");
-//         } catch (error) {
-//           console.error(error);
-//           showToast("Failed to get address", "error");
-//         } finally {
-//           setAddressLoading(false);
-//         }
-//       },
-//       () => {
-//         showToast("Unable to get location. Please allow access.", "error");
-//         setAddressLoading(false);
-//       },
-//     );
-//   };
-
-//   const handleUpdateAddress = async () => {
-//     if (!formData.address?.trim()) {
-//       showToast("Address cannot be empty", "error");
-//       return;
-//     }
-//     try {
-//       setSaving(true);
-//       await updateVendorAddressApi({
-//         addressLine: formData.address.trim(),
-//         latitude: formData.latitude,
-//         longitude: formData.longitude,
-//       });
-//       showToast("Address updated");
-//       await fetchProfile(); // refresh to get updated coords
-//     } catch (error) {
-//       showToast(
-//         error.response?.data?.message || "Failed to update address",
-//         "error",
-//       );
-//     } finally {
-//       setSaving(false);
-//     }
-//   };
-
-//   const getImageUrl = () => {
-//     if (formData.profileImage) {
-//       if (formData.profileImage.startsWith("data:image"))
-//         return formData.profileImage;
-//       return buildImageUrl(formData.profileImage);
-//     }
-//     return null;
-//   };
-
-//   const imageUrl = getImageUrl();
-
-//   // ─── Loading Skeleton ──────────────────────────────────
-//   if (loading) {
-//     return (
-//       <div className="max-w-6xl px-4 py-8 mx-auto space-y-8">
-//         <div className="h-40 rounded-3xl bg-gradient-to-r from-gray-200 to-gray-100 animate-pulse" />
-//         <div className="p-8 space-y-8 bg-white border border-gray-200 rounded-2xl">
-//           <div className="flex flex-col items-center gap-6 sm:flex-row">
-//             <div className="bg-gray-200 rounded-full w-28 h-28 animate-pulse" />
-//             <div className="flex-1 space-y-3">
-//               <div className="w-48 h-6 bg-gray-200 rounded animate-pulse" />
-//               <div className="w-32 h-4 bg-gray-200 rounded animate-pulse" />
-//               <div className="w-24 h-4 bg-gray-200 rounded animate-pulse" />
-//             </div>
-//           </div>
-//           {[1, 2, 3].map((i) => (
-//             <div key={i} className="space-y-4">
-//               <div className="w-40 h-6 bg-gray-200 rounded animate-pulse" />
-//               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-//                 {[1, 2].map((j) => (
-//                   <div
-//                     key={j}
-//                     className="h-12 bg-gray-200 rounded-xl animate-pulse"
-//                   />
-//                 ))}
-//               </div>
-//             </div>
-//           ))}
-//         </div>
-//       </div>
-//     );
-//   }
-
-//   if (!profile) {
-//     return (
-//       <div className="flex flex-col items-center justify-center min-h-[60vh]">
-//         <AlertCircle className="w-16 h-16 text-gray-300" />
-//         <p className="mt-4 text-lg text-gray-500">No profile data available.</p>
-//         <button
-//           onClick={fetchProfile}
-//           className="px-6 py-2 mt-4 text-sm font-bold text-white transition-colors bg-orange-500 rounded-xl hover:bg-orange-600"
-//         >
-//           Retry
-//         </button>
-//       </div>
-//     );
-//   }
-
-//   return (
-//     <div className="max-w-6xl px-4 py-8 mx-auto space-y-8">
-//       <ToastContainer toasts={toasts} removeToast={removeToast} />
-
-//       {/* ─── Header ──────────────────────────────────────── */}
-//       <div className="relative overflow-hidden shadow-xl rounded-3xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-400">
-//         <div className="absolute inset-0 bg-black/10" />
-//         <div className="relative flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center sm:p-10">
-//           <div className="space-y-1">
-//             <motion.h1
-//               initial={{ opacity: 0, y: -10 }}
-//               animate={{ opacity: 1, y: 0 }}
-//               className="text-3xl font-black text-white sm:text-4xl"
-//             >
-//               Vendor Profile
-//             </motion.h1>
-//             <p className="text-sm text-white/80">
-//               Manage your account and business details
-//             </p>
-//           </div>
-//           <div className="flex items-center gap-3">
-//             <motion.button
-//               whileHover={{ scale: 1.05 }}
-//               whileTap={{ scale: 0.95 }}
-//               onClick={handleToggleOnline}
-//               disabled={onlineToggling}
-//               className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-bold transition-all rounded-xl shadow-lg ${
-//                 formData.isOnline
-//                   ? "bg-green-500 text-white hover:bg-green-600"
-//                   : "bg-white/20 text-white hover:bg-white/30 backdrop-blur-sm"
-//               } disabled:opacity-50`}
-//             >
-//               {onlineToggling ? (
-//                 <LoaderCircle className="w-4 h-4 animate-spin" />
-//               ) : formData.isOnline ? (
-//                 <>
-//                   <Power className="w-4 h-4" /> Online
-//                 </>
-//               ) : (
-//                 <>
-//                   <PowerOff className="w-4 h-4" /> Offline
-//                 </>
-//               )}
-//             </motion.button>
-//             {!isEditing ? (
-//               <motion.button
-//                 whileHover={{ scale: 1.05 }}
-//                 whileTap={{ scale: 0.95 }}
-//                 onClick={() => setIsEditing(true)}
-//                 className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-orange-600 transition-all bg-white shadow-lg rounded-xl hover:bg-orange-50 hover:shadow-xl"
-//               >
-//                 <Edit2 className="w-4 h-4" /> Edit Profile
-//               </motion.button>
-//             ) : (
-//               <div className="flex gap-2">
-//                 <button
-//                   onClick={() => {
-//                     setIsEditing(false);
-//                     if (profile) {
-//                       setFormData({
-//                         ownerFirstName: profile.ownerFirstName || "",
-//                         ownerLastName: profile.ownerLastName || "",
-//                         email: profile.email || "",
-//                         phone: profile.phone || "",
-//                         businessName: profile.businessName || "",
-//                         businessType: profile.businessType || "",
-//                         foodType: profile.foodType || "veg_non_veg",
-//                         address: formatAddressToString(profile.address) || "",
-//                         gstNumber: profile.gstNumber || "",
-//                         panNumber: profile.panNumber || "",
-//                         description: profile.description || "",
-//                         isOnline: profile.isOnline || false,
-//                         latitude:
-//                           profile.address?.location?.coordinates?.[1] || null,
-//                         longitude:
-//                           profile.address?.location?.coordinates?.[0] || null,
-//                         profileImage: profile.profileImage || null,
-//                       });
-//                     }
-//                   }}
-//                   className="px-4 py-2 text-sm font-bold text-gray-700 transition-colors bg-white border border-gray-300 rounded-xl hover:bg-gray-50"
-//                 >
-//                   Cancel
-//                 </button>
-//                 <motion.button
-//                   whileHover={{ scale: 1.05 }}
-//                   whileTap={{ scale: 0.95 }}
-//                   onClick={handleSaveProfile}
-//                   disabled={saving}
-//                   className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white transition-all bg-orange-500 shadow-lg rounded-xl hover:bg-orange-600 disabled:opacity-50"
-//                 >
-//                   {saving ? (
-//                     <LoaderCircle className="w-4 h-4 animate-spin" />
-//                   ) : (
-//                     <Save className="w-4 h-4" />
-//                   )}
-//                   Save
-//                 </motion.button>
-//               </div>
-//             )}
-//           </div>
-//         </div>
-//       </div>
-
-//       {/* ─── Main Card ────────────────────────────────────── */}
-//       <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-3xl">
-//         <div className="p-6 space-y-10 sm:p-10">
-//           {/* Profile Image & Basic Info */}
-//           <div className="flex flex-col items-center gap-8 sm:flex-row sm:items-start">
-//             <div
-//               className={`relative group ${isDragging ? "ring-4 ring-orange-400" : ""}`}
-//               onDrop={handleDrop}
-//               onDragOver={handleDragOver}
-//               onDragLeave={handleDragLeave}
-//             >
-//               <div className="w-32 h-32 overflow-hidden border-4 border-orange-100 rounded-full shadow-xl">
-//                 {imageUrl ? (
-//                   <img
-//                     src={imageUrl}
-//                     alt="Profile"
-//                     className="object-cover w-full h-full"
-//                   />
-//                 ) : (
-//                   <div className="flex items-center justify-center w-full h-full bg-gradient-to-br from-orange-200 to-orange-400">
-//                     <User className="text-white w-14 h-14" />
-//                   </div>
-//                 )}
-//               </div>
-//               {isEditing && (
-//                 <>
-//                   <button
-//                     onClick={() => fileInputRef.current?.click()}
-//                     disabled={imageUploading}
-//                     className="absolute bottom-0 right-0 p-2.5 text-white transition-all bg-orange-500 rounded-full shadow-lg hover:bg-orange-600 disabled:opacity-50"
-//                   >
-//                     {imageUploading ? (
-//                       <LoaderCircle className="w-4 h-4 animate-spin" />
-//                     ) : (
-//                       <Camera className="w-4 h-4" />
-//                     )}
-//                   </button>
-//                   <input
-//                     type="file"
-//                     ref={fileInputRef}
-//                     accept="image/*"
-//                     onChange={handleFileInput}
-//                     className="hidden"
-//                   />
-//                 </>
-//               )}
-//               {isDragging && (
-//                 <div className="absolute inset-0 flex items-center justify-center rounded-full bg-orange-500/70 backdrop-blur-sm">
-//                   <Upload className="w-8 h-8 text-white" />
-//                 </div>
-//               )}
-//             </div>
-//             <div className="flex-1 text-center sm:text-left">
-//               <h2 className="text-3xl font-bold text-gray-900">
-//                 {`${formData.ownerFirstName || ""} ${formData.ownerLastName || ""}`.trim() ||
-//                   "Vendor Name"}
-//               </h2>
-//               <p className="text-gray-500">{formData.email}</p>
-//               <div className="flex items-center justify-center gap-4 mt-2 sm:justify-start">
-//                 <span
-//                   className={`inline-flex items-center gap-1.5 text-sm font-medium ${formData.isOnline ? "text-green-600" : "text-gray-500"}`}
-//                 >
-//                   <span
-//                     className={`inline-block w-2 h-2 rounded-full ${formData.isOnline ? "bg-green-500" : "bg-gray-400"}`}
-//                   />
-//                   {formData.isOnline ? "Online" : "Offline"}
-//                 </span>
-//                 <span className="text-sm text-gray-400">•</span>
-//                 <span className="text-sm text-gray-500">
-//                   {formData.businessType || "Business"}
-//                 </span>
-//               </div>
-//             </div>
-//           </div>
-
-//           {/* ─── Personal Information ────────────────────── */}
-//           <Section icon={User} title="Personal Information">
-//             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-//               <Field
-//                 label="First Name"
-//                 name="ownerFirstName"
-//                 value={formData.ownerFirstName}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={User}
-//               />
-//               <Field
-//                 label="Last Name"
-//                 name="ownerLastName"
-//                 value={formData.ownerLastName}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={User}
-//               />
-//               <Field
-//                 label="Email"
-//                 name="email"
-//                 value={formData.email}
-//                 disabled
-//                 icon={Mail}
-//                 note="Contact admin to change email"
-//               />
-//               <Field
-//                 label="Phone"
-//                 name="phone"
-//                 value={formData.phone}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={Phone}
-//               />
-//             </div>
-//           </Section>
-
-//           {/* ─── Business Information ────────────────────── */}
-//           <Section icon={Building2} title="Business Information">
-//             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-//               <Field
-//                 label="Business Name"
-//                 name="businessName"
-//                 value={formData.businessName}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={Store}
-//               />
-//               <SelectField
-//                 label="Business Type"
-//                 name="businessType"
-//                 value={formData.businessType}
-//                 options={BUSINESS_TYPES}
-//                 onChange={handleSelectChange}
-//                 disabled={!isEditing}
-//                 icon={Briefcase}
-//               />
-//               <SelectField
-//                 label="Food Type"
-//                 name="foodType"
-//                 value={formData.foodType}
-//                 options={FOOD_TYPES}
-//                 onChange={handleSelectChange}
-//                 disabled={!isEditing}
-//                 icon={Utensils}
-//               />
-//               <Field
-//                 label="GST Number"
-//                 name="gstNumber"
-//                 value={formData.gstNumber}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={Tag}
-//               />
-//               <Field
-//                 label="PAN Number"
-//                 name="panNumber"
-//                 value={formData.panNumber}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 icon={FileText}
-//               />
-//             </div>
-//             <div className="mt-5">
-//               <Field
-//                 label="Description"
-//                 name="description"
-//                 value={formData.description}
-//                 onChange={handleChange}
-//                 disabled={!isEditing}
-//                 multiline
-//                 rows={3}
-//                 placeholder="Tell customers about your business..."
-//                 icon={FileText}
-//               />
-//             </div>
-//           </Section>
-
-//           {/* ─── Location & Address ───────────────────────── */}
-//           <Section icon={MapPin} title="Location & Address">
-//             <div className="space-y-4">
-//               <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-//                 <div className="flex-1">
-//                   <Field
-//                     label="Address"
-//                     name="address"
-//                     value={formData.address}
-//                     onChange={handleChange}
-//                     disabled={!isEditing}
-//                     multiline
-//                     rows={2}
-//                     placeholder="Street, city, state, pincode"
-//                     icon={MapPin}
-//                   />
-//                 </div>
-//                 <div className="flex gap-2">
-//                   <button
-//                     onClick={handleGetCurrentLocation}
-//                     disabled={addressLoading}
-//                     className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-blue-600 transition-colors bg-blue-50 rounded-xl hover:bg-blue-100 disabled:opacity-50"
-//                   >
-//                     {addressLoading ? (
-//                       <LoaderCircle className="w-4 h-4 animate-spin" />
-//                     ) : (
-//                       <Navigation className="w-4 h-4" />
-//                     )}
-//                     Get Location
-//                   </button>
-//                   {isEditing && (
-//                     <button
-//                       onClick={handleUpdateAddress}
-//                       disabled={saving || !formData.address?.trim()}
-//                       className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white transition-colors bg-orange-500 rounded-xl hover:bg-orange-600 disabled:opacity-50"
-//                     >
-//                       {saving ? (
-//                         <LoaderCircle className="w-4 h-4 animate-spin" />
-//                       ) : (
-//                         <Save className="w-4 h-4" />
-//                       )}
-//                       Update
-//                     </button>
-//                   )}
-//                 </div>
-//               </div>
-//               {formData.latitude && formData.longitude ? (
-//                 <div className="px-4 py-2 text-xs text-gray-500 bg-gray-50 rounded-xl">
-//                   📍 {formData.latitude.toFixed(6)},{" "}
-//                   {formData.longitude.toFixed(6)}
-//                 </div>
-//               ) : (
-//                 <div className="px-4 py-2 text-xs text-gray-400 bg-gray-50 rounded-xl">
-//                   📍 No coordinates available
-//                 </div>
-//               )}
-//             </div>
-//           </Section>
-
-//           {/* ─── Status & Stats ──────────────────────────── */}
-//           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-//             <div className="p-4 border border-green-100 rounded-xl bg-green-50">
-//               <p className="text-sm font-medium text-green-700">
-//                 Online Status
-//               </p>
-//               <p className="text-lg font-bold text-green-900">
-//                 {formData.isOnline ? "🟢 Online" : "🔴 Offline"}
-//               </p>
-//             </div>
-//             <div className="p-4 border border-blue-100 rounded-xl bg-blue-50">
-//               <p className="text-sm font-medium text-blue-700">Rating</p>
-//               <p className="text-lg font-bold text-blue-900">
-//                 ⭐ {profile.rating || 0} / 5
-//               </p>
-//             </div>
-//             <div className="p-4 border border-purple-100 rounded-xl bg-purple-50">
-//               <p className="text-sm font-medium text-purple-700">
-//                 Total Orders
-//               </p>
-//               <p className="text-lg font-bold text-purple-900">
-//                 {profile.totalOrders || 0}
-//               </p>
-//             </div>
-//           </div>
-//         </div>
-//       </div>
-//     </div>
-//   );
-// }
-
-// // ─── Section Component ────────────────────────────────────
-// function Section({ icon: Icon, title, children }) {
-//   return (
-//     <div className="space-y-4">
-//       <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
-//         <div className="p-1.5 rounded-lg bg-orange-50 text-orange-500">
-//           <Icon className="w-4 h-4" />
-//         </div>
-//         <h3 className="text-sm font-bold tracking-wider text-gray-500 uppercase">
-//           {title}
-//         </h3>
-//       </div>
-//       {children}
-//     </div>
-//   );
-// }
-
-// // ─── Select Field ──────────────────────────────────────────
-// function SelectField({
-//   label,
-//   name,
-//   value,
-//   options,
-//   onChange,
-//   disabled,
-//   icon: Icon,
-// }) {
-//   return (
-//     <div className="relative">
-//       {Icon && (
-//         <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none top-6">
-//           <Icon className="w-4 h-4 text-gray-400" />
-//         </div>
-//       )}
-//       <label
-//         htmlFor={name}
-//         className="block mb-1 text-xs font-bold tracking-wider text-gray-400 uppercase"
-//       >
-//         {label}
-//       </label>
-//       <div className={Icon ? "pl-9" : ""}>
-//         <select
-//           id={name}
-//           name={name}
-//           value={value || ""}
-//           onChange={(e) => onChange(name, e.target.value)}
-//           disabled={disabled}
-//           className={`w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm outline-none transition-all focus:border-orange-400 focus:ring-2 focus:ring-orange-100 appearance-none ${
-//             disabled
-//               ? "bg-gray-50 text-gray-500 cursor-not-allowed"
-//               : "bg-white"
-//           }`}
-//         >
-//           <option value="">Select {label}</option>
-//           {options.map((opt) => (
-//             <option key={opt.value} value={opt.value}>
-//               {opt.label}
-//             </option>
-//           ))}
-//         </select>
-//       </div>
-//     </div>
-//   );
-// }
-
-// // ─── Field Component ──────────────────────────────────────
-// function Field({
-//   label,
-//   name,
-//   value,
-//   onChange,
-//   disabled,
-//   placeholder,
-//   multiline = false,
-//   rows = 1,
-//   type = "text",
-//   icon: Icon,
-//   note,
-// }) {
-//   const commonProps = {
-//     id: name,
-//     name,
-//     value: value || "",
-//     onChange,
-//     disabled,
-//     placeholder,
-//     className: `w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm outline-none transition-all focus:border-orange-400 focus:ring-2 focus:ring-orange-100 ${
-//       disabled ? "bg-gray-50 text-gray-500 cursor-not-allowed" : "bg-white"
-//     }`,
-//   };
-//   return (
-//     <div className="relative">
-//       {Icon && (
-//         <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none top-6">
-//           <Icon className="w-4 h-4 text-gray-400" />
-//         </div>
-//       )}
-//       <label
-//         htmlFor={name}
-//         className="block mb-1 text-xs font-bold tracking-wider text-gray-400 uppercase"
-//       >
-//         {label}
-//       </label>
-//       <div className={Icon ? "pl-9" : ""}>
-//         {multiline ? (
-//           <textarea {...commonProps} rows={rows} />
-//         ) : (
-//           <input {...commonProps} type={type} />
-//         )}
-//       </div>
-//       {note && <p className="mt-1 text-[10px] text-gray-400">{note}</p>}
-//     </div>
-//   );
-// }
-// pages/VendorProfile.jsx
-import { useState, useEffect, useRef } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   User,
   Building2,
   MapPin,
-  Phone,
-  Mail,
   LoaderCircle,
-  AlertCircle,
   Edit2,
   Save,
-  X,
-  Power,
-  PowerOff,
-  Navigation,
   Camera,
   Store,
-  Briefcase,
-  Tag,
-  FileText,
-  CheckCircle,
-  Upload,
-  Utensils,
+  Navigation,
+  ShieldCheck,
 } from "lucide-react";
+import toast from "react-hot-toast";
+
 import {
   getVendorProfileApi,
   updateVendorProfileApi,
   updateVendorBusinessApi,
-  updateVendorOnlineStatusApi,
   reverseGeocodeVendorApi,
   updateVendorAddressApi,
   updateVendorProfileImage,
 } from "../../src/api/vendorApi";
+import { useVendor } from "../../src/context/VendorContext";
+import {
+  VendorPageHeader,
+  vendorPrimaryButton,
+  vendorSecondaryButton,
+} from "../components/VendorUI";
+import VendorGalleryEditor from "../components/VendorGalleryEditor";
 
-// ─── Helper: Build full image URL ──────────────────────────
+// Helper: Build full image URL
 const buildImageUrl = (imagePath) => {
   if (!imagePath) return null;
-  if (imagePath.startsWith("http://") || imagePath.startsWith("https://"))
+  if (imagePath.startsWith("http://") || imagePath.startsWith("https://")) {
     return imagePath;
-  const baseUrl =
-    import.meta.env?.VITE_STATIC_BASE ||
-    "https://food-delivery-platform-ypx6.onrender.com";
+  }
+  const baseUrl = import.meta.env.VITE_STATIC_BASE || "http://localhost:9000";
   const path = imagePath.startsWith("/") ? imagePath : `/${imagePath}`;
   return `${baseUrl}${path}`;
 };
 
-// ─── Helper: Convert address object to string (with fallbacks) ──
 const formatAddressToString = (address) => {
   if (!address) return "";
   if (typeof address === "string") return address;
-
-  // If the API returns a pre-formatted string, use it
-  if (address.formatted_address) return address.formatted_address;
-  if (address.display_name) return address.display_name;
-
-  const { addressLine, landmark, city, state, pincode } = address;
-
-  // If addressLine already contains a 6‑digit pincode, treat it as complete
-  if (addressLine && /\b\d{6}\b/.test(addressLine)) {
-    return addressLine;
-  }
-
-  // Otherwise, build from parts
-  const parts = [addressLine, landmark, city, state, pincode].filter(Boolean);
+  const parts = [
+    address.addressLine,
+    address.landmark,
+    address.city,
+    address.state,
+    address.pincode,
+  ].filter(Boolean);
   return parts.join(", ");
 };
 
-// ─── Toast System ──────────────────────────────────────────
-const ToastContainer = ({ toasts, removeToast }) => (
-  <div className="fixed z-50 flex flex-col w-full max-w-sm gap-2 pointer-events-none top-4 right-4">
-    <AnimatePresence>
-      {toasts.map((toast) => (
-        <motion.div
-          key={toast.id}
-          initial={{ opacity: 0, x: 50, scale: 0.9 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 50, scale: 0.9 }}
-          transition={{ duration: 0.3 }}
-          className={`pointer-events-auto rounded-xl p-4 shadow-lg border ${
-            toast.type === "success"
-              ? "bg-green-50 border-green-200 text-green-800"
-              : "bg-red-50 border-red-200 text-red-800"
-          }`}
-        >
-          <div className="flex items-start gap-3">
-            {toast.type === "success" ? (
-              <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            )}
-            <span className="flex-1 text-sm font-medium">{toast.message}</span>
-            <button
-              onClick={() => removeToast(toast.id)}
-              className="text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </motion.div>
-      ))}
-    </AnimatePresence>
-  </div>
-);
-
-// ─── Options ──────────────────────────────────────────────
-const BUSINESS_TYPES = [
-  { value: "restaurant", label: "Restaurant" },
-  { value: "dhaba", label: "Dhaba" },
-  { value: "bakery", label: "Bakery" },
-  { value: "cafe", label: "Cafe" },
-  { value: "tiffin_center", label: "Tiffin Center" },
-  { value: "sweet_shop", label: "Sweet Shop" },
-  { value: "cloud_kitchen", label: "Cloud Kitchen" },
-  { value: "fast_food", label: "Fast Food" },
-  { value: "juice_center", label: "Juice Center" },
-  { value: "other", label: "Other" },
-];
-
-const FOOD_TYPES = [
-  { value: "pure_veg", label: "Pure Veg" },
-  { value: "non_veg", label: "Non-Veg" },
-  { value: "veg_non_veg", label: "Both" },
-];
-
-// ─── Main Component ──────────────────────────────────────
 export default function VendorProfile() {
+  const { setVendor } = useVendor();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
-  const [toasts, setToasts] = useState([]);
+  const [addressLoading, setAddressLoading] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
+  const fileInputRef = useRef(null);
+
   const [formData, setFormData] = useState({
     ownerFirstName: "",
     ownerLastName: "",
@@ -1091,96 +80,129 @@ export default function VendorProfile() {
     longitude: null,
     profileImage: null,
   });
-  const [addressLoading, setAddressLoading] = useState(false);
-  const [onlineToggling, setOnlineToggling] = useState(false);
-  const [imageUploading, setImageUploading] = useState(false);
-  const fileInputRef = useRef(null);
-  const [isDragging, setIsDragging] = useState(false);
 
-  useEffect(() => {
-    fetchProfile();
-  }, []);
-
-  // ─── Toast helpers ──────────────────────────────────────
-  const showToast = (message, type = "success") => {
-    const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(
-      () => setToasts((prev) => prev.filter((t) => t.id !== id)),
-      4000,
-    );
-  };
-  const removeToast = (id) =>
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-
-  // ─── Fetch profile ──────────────────────────────────────
-  const fetchProfile = async () => {
+  const fetchProfile = useCallback(async () => {
     try {
       setLoading(true);
       const res = await getVendorProfileApi();
-      const vendor = res?.data?.vendor || res?.vendor || res?.data || res;
-      if (!vendor || typeof vendor !== "object")
-        throw new Error("Invalid profile data");
-      setProfile(vendor);
+      const vendorData = res?.data?.vendor || res?.vendor || res?.data;
+      if (!vendorData) throw new Error("Invalid profile payload");
+
+      setProfile(vendorData);
       setFormData({
-        ownerFirstName: vendor.ownerFirstName || "",
-        ownerLastName: vendor.ownerLastName || "",
-        email: vendor.email || "",
-        phone: vendor.phone || "",
-        businessName: vendor.businessName || "",
-        businessType: vendor.businessType || "",
-        foodType: vendor.foodType || "veg_non_veg",
-        address: formatAddressToString(vendor.address) || "",
-        gstNumber: vendor.gstNumber || "",
-        panNumber: vendor.panNumber || "",
-        description: vendor.description || "",
-        isOnline: vendor.isOnline || false,
-        latitude: vendor.address?.location?.coordinates?.[1] || null,
-        longitude: vendor.address?.location?.coordinates?.[0] || null,
-        profileImage: vendor.profileImage || null,
+        ownerFirstName: vendorData.ownerFirstName || "",
+        ownerLastName: vendorData.ownerLastName || "",
+        email: vendorData.email || "",
+        phone: vendorData.phone || "",
+        businessName: vendorData.businessName || "",
+        businessType: vendorData.businessType || "restaurant",
+        foodType: vendorData.foodType || "veg_non_veg",
+        address: formatAddressToString(vendorData.address),
+        gstNumber: vendorData.gstNumber || "",
+        panNumber: vendorData.panNumber || "",
+        description: vendorData.description || "",
+        isOnline: Boolean(vendorData.isOnline),
+        latitude: vendorData.address?.location?.coordinates?.[1] || null,
+        longitude: vendorData.address?.location?.coordinates?.[0] || null,
+        profileImage: vendorData.profileImage || null,
       });
-    } catch (error) {
-      console.error(error);
-      showToast(
-        error.response?.data?.message || "Failed to load profile",
-        "error",
-      );
+    } catch (err) {
+      console.error("Profile error:", err);
+      toast.error("Failed to load restaurant profile");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+    void Promise.resolve().then(() => {
+      if (!ignore) fetchProfile();
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [fetchProfile]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSelectChange = (name, value) => {
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
+  // Image upload
+  const handleImageUpload = async (file) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Logo image must be smaller than 5MB");
+      return;
+    }
 
-  const handleToggleOnline = async () => {
     try {
-      setOnlineToggling(true);
-      const newStatus = !formData.isOnline;
-      await updateVendorOnlineStatusApi(newStatus);
-      setFormData((prev) => ({ ...prev, isOnline: newStatus }));
-      showToast(`You are now ${newStatus ? "online" : "offline"}`);
-    } catch (error) {
-      showToast("Failed to update online status", "error");
+      setImageUploading(true);
+      const data = new FormData();
+      data.append("profileImage", file);
+      const res = await updateVendorProfileImage(data);
+      const newPath = res?.data?.profileImage || res?.profileImage;
+
+      setFormData((prev) => ({ ...prev, profileImage: newPath }));
+      setVendor((prev) => (prev ? { ...prev, profileImage: newPath } : prev));
+      toast.success("Restaurant logo updated!");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to upload logo.");
     } finally {
-      setOnlineToggling(false);
+      setImageUploading(false);
     }
   };
 
-  const handleSaveProfile = async () => {
+  // Detect location
+  const handleDetectLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error("Geolocation is not supported by your browser");
+      return;
+    }
+
+    setAddressLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          setFormData((prev) => ({ ...prev, latitude, longitude }));
+          const res = await reverseGeocodeVendorApi(latitude, longitude);
+          if (res?.data?.formattedAddress) {
+            setFormData((prev) => ({
+              ...prev,
+              address: res.data.formattedAddress,
+            }));
+            toast.success("Location pinpointed from GPS!");
+          }
+        } catch {
+          toast.error("Could not fetch address for GPS coordinates");
+        } finally {
+          setAddressLoading(false);
+        }
+      },
+      () => {
+        setAddressLoading(false);
+        toast.error("Location permission denied");
+      },
+      { timeout: 10000 },
+    );
+  };
+
+  // Save changes
+  const handleSubmit = async (e) => {
+    e.preventDefault();
     try {
       setSaving(true);
+
+      // 1. Update personal details
       await updateVendorProfileApi({
         ownerFirstName: formData.ownerFirstName,
         ownerLastName: formData.ownerLastName,
         phone: formData.phone,
       });
+
+      // 2. Update business details
       await updateVendorBusinessApi({
         businessName: formData.businessName,
         businessType: formData.businessType,
@@ -1189,709 +211,381 @@ export default function VendorProfile() {
         gstNumber: formData.gstNumber,
         panNumber: formData.panNumber,
       });
-      await fetchProfile();
+
+      // 3. Update address if changed
+      if (formData.address) {
+        await updateVendorAddressApi({
+          addressLine: formData.address,
+          latitude: formData.latitude,
+          longitude: formData.longitude,
+        });
+      }
+
+      setVendor((prev) =>
+        prev
+          ? {
+              ...prev,
+              businessName: formData.businessName,
+              ownerFirstName: formData.ownerFirstName,
+              ownerLastName: formData.ownerLastName,
+              phone: formData.phone,
+            }
+          : prev,
+      );
+
+      toast.success("Profile updated successfully!");
       setIsEditing(false);
-      showToast("Profile updated successfully");
-    } catch (error) {
-      showToast(
-        error.response?.data?.message || "Failed to update profile",
-        "error",
-      );
+      await fetchProfile();
+    } catch (err) {
+      console.error("Save profile error:", err);
+      toast.error(err?.response?.data?.message || "Failed to update profile");
     } finally {
       setSaving(false);
     }
   };
 
-  const handleImageUpload = async (file) => {
-    if (!file) {
-      showToast("No file selected", "error");
-      return;
-    }
-    const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    if (!allowedTypes.includes(file.type)) {
-      showToast("Only JPG, PNG, and WEBP images are allowed", "error");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("Image size must be less than 5MB", "error");
-      return;
-    }
+  const profileImageUrl = formData.profileImage
+    ? buildImageUrl(formData.profileImage)
+    : `https://ui-avatars.com/api/?name=${encodeURIComponent(
+        formData.businessName || "Vendor",
+      )}&background=f97316&color=fff&size=120&bold=true`;
 
-    try {
-      setImageUploading(true);
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        setFormData((prev) => ({ ...prev, profileImage: e.target.result }));
-      };
-      reader.readAsDataURL(file);
-
-      const formDataToSend = new FormData();
-      formDataToSend.append("profileImage", file);
-      const response = await updateVendorProfileImage(formDataToSend);
-      if (response.success) {
-        await fetchProfile();
-        showToast("Profile image updated successfully");
-      } else {
-        throw new Error(response.message || "Upload failed");
-      }
-    } catch (error) {
-      console.error(error);
-      showToast(
-        error.response?.data?.message ||
-          error.message ||
-          "Failed to upload image",
-        "error",
-      );
-      if (profile?.profileImage) {
-        setFormData((prev) => ({
-          ...prev,
-          profileImage: profile.profileImage,
-        }));
-      }
-    } finally {
-      setImageUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  const handleFileInput = (e) => handleImageUpload(e.target.files[0]);
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith("image/")) {
-      handleImageUpload(file);
-    } else {
-      showToast("Please drop an image file", "error");
-    }
-  };
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-  const handleDragLeave = (e) => {
-    e.preventDefault();
-    setIsDragging(false);
-  };
-
-  // ─── Get Current Location (UPDATED) ──────────────────────
-  const handleGetCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      showToast("Geolocation not supported", "error");
-      return;
-    }
-    setAddressLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        try {
-          const res = await reverseGeocodeVendorApi(latitude, longitude);
-          // Expecting either res.data.address or res.address to contain the address object
-          const addressObj = res.data?.address || res.address || {};
-
-          // Build a display string using the enhanced helper
-          let addressString = formatAddressToString(addressObj);
-
-          // If still empty, fallback to coordinates
-          if (!addressString) {
-            addressString = `📍 ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
-          }
-
-          // Update local form state with the fetched address
-          setFormData((prev) => ({
-            ...prev,
-            address: addressString,
-            latitude,
-            longitude,
-          }));
-
-          // Update backend with structured data (use fallback values if fields missing)
-          await updateVendorAddressApi({
-            addressLine: addressObj.addressLine || addressString,
-            landmark: addressObj.landmark || "",
-            city: addressObj.city || "",
-            state: addressObj.state || "",
-            pincode: addressObj.pincode || "",
-            latitude,
-            longitude,
-          });
-
-          showToast("Location updated successfully");
-        } catch (error) {
-          console.error(error);
-          showToast("Failed to get address", "error");
-        } finally {
-          setAddressLoading(false);
-        }
-      },
-      () => {
-        showToast("Unable to get location. Please allow access.", "error");
-        setAddressLoading(false);
-      },
-    );
-  };
-
-  const handleUpdateAddress = async () => {
-    if (!formData.address?.trim()) {
-      showToast("Address cannot be empty", "error");
-      return;
-    }
-    try {
-      setSaving(true);
-      await updateVendorAddressApi({
-        addressLine: formData.address.trim(),
-        latitude: formData.latitude,
-        longitude: formData.longitude,
-      });
-      showToast("Address updated");
-      await fetchProfile(); // refresh to get updated coords
-    } catch (error) {
-      showToast(
-        error.response?.data?.message || "Failed to update address",
-        "error",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const getImageUrl = () => {
-    if (formData.profileImage) {
-      if (formData.profileImage.startsWith("data:image"))
-        return formData.profileImage;
-      return buildImageUrl(formData.profileImage);
-    }
-    return null;
-  };
-
-  const imageUrl = getImageUrl();
-
-  // ─── Loading Skeleton ──────────────────────────────────
   if (loading) {
     return (
-      <div className="max-w-6xl px-4 py-8 mx-auto space-y-8">
-        <div className="h-40 rounded-3xl bg-gradient-to-r from-gray-200 to-gray-100 animate-pulse" />
-        <div className="p-8 space-y-8 bg-white border border-gray-200 rounded-2xl">
-          <div className="flex flex-col items-center gap-6 sm:flex-row">
-            <div className="bg-gray-200 rounded-full w-28 h-28 animate-pulse" />
-            <div className="flex-1 space-y-3">
-              <div className="w-48 h-6 bg-gray-200 rounded animate-pulse" />
-              <div className="w-32 h-4 bg-gray-200 rounded animate-pulse" />
-              <div className="w-24 h-4 bg-gray-200 rounded animate-pulse" />
-            </div>
-          </div>
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="space-y-4">
-              <div className="w-40 h-6 bg-gray-200 rounded animate-pulse" />
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {[1, 2].map((j) => (
-                  <div
-                    key={j}
-                    className="h-12 bg-gray-200 rounded-xl animate-pulse"
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+      <div className="flex min-h-[450px] items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <LoaderCircle className="w-8 h-8 text-orange-500 animate-spin" />
+          <p className="text-sm font-semibold text-slate-500">Loading store profile...</p>
         </div>
-      </div>
-    );
-  }
-
-  if (!profile) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh]">
-        <AlertCircle className="w-16 h-16 text-gray-300" />
-        <p className="mt-4 text-lg text-gray-500">No profile data available.</p>
-        <button
-          onClick={fetchProfile}
-          className="px-6 py-2 mt-4 text-sm font-bold text-white transition-colors bg-orange-500 rounded-xl hover:bg-orange-600"
-        >
-          Retry
-        </button>
       </div>
     );
   }
 
   return (
-    <div className="max-w-6xl px-4 py-8 mx-auto space-y-8">
-      <ToastContainer toasts={toasts} removeToast={removeToast} />
+    <div className="max-w-5xl space-y-6 pb-12 mx-auto">
+      {/* ─── Header ─── */}
+      <VendorPageHeader
+        eyebrow="Store identity"
+        icon={Store}
+        title="Restaurant Profile"
+        subtitle="Control your merchant identity, address, branding, and platform presence."
+        actions={
+          !isEditing ? (
+          <button
+            onClick={() => setIsEditing(true)}
+            className={vendorPrimaryButton}
+          >
+            <Edit2 className="w-4 h-4" /> Edit Profile
+          </button>
+        ) : (
+          <button
+            onClick={() => setIsEditing(false)}
+            className={vendorSecondaryButton}
+          >
+            Cancel
+          </button>
+        )}
+      />
 
-      {/* ─── Header ──────────────────────────────────────── */}
-      <div className="relative overflow-hidden shadow-xl rounded-3xl bg-gradient-to-r from-orange-500 via-amber-500 to-orange-400">
-        <div className="absolute inset-0 bg-black/10" />
-        <div className="relative flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center sm:p-10">
-          <div className="space-y-1">
-            <motion.h1
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="text-3xl font-black text-white sm:text-4xl"
-            >
-              Vendor Profile
-            </motion.h1>
-            <p className="text-sm text-white/80">
-              Manage your account and business details
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={handleToggleOnline}
-              disabled={onlineToggling}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-bold transition-all rounded-xl shadow-lg ${
-                formData.isOnline
-                  ? "bg-green-500 text-white hover:bg-green-600"
-                  : "bg-white/20 text-white hover:bg-white/30 backdrop-blur-sm"
-              } disabled:opacity-50`}
-            >
-              {onlineToggling ? (
-                <LoaderCircle className="w-4 h-4 animate-spin" />
-              ) : formData.isOnline ? (
-                <>
-                  <Power className="w-4 h-4" /> Online
-                </>
-              ) : (
-                <>
-                  <PowerOff className="w-4 h-4" /> Offline
-                </>
-              )}
-            </motion.button>
-            {!isEditing ? (
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                onClick={() => setIsEditing(true)}
-                className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-orange-600 transition-all bg-white shadow-lg rounded-xl hover:bg-orange-50 hover:shadow-xl"
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* ─── Logo & Restaurant Hero Card ─── */}
+        <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl">
+          <div className="flex flex-col sm:flex-row items-center gap-6">
+            <div className="relative group shrink-0">
+              <img
+                src={profileImageUrl}
+                alt={formData.businessName}
+                className="object-cover w-24 h-24 sm:w-28 sm:h-28 rounded-3xl border-2 border-orange-200 shadow-md"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={imageUploading}
+                className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 text-white rounded-3xl opacity-0 group-hover:opacity-100 transition backdrop-blur-xs"
               >
-                <Edit2 className="w-4 h-4" /> Edit Profile
-              </motion.button>
-            ) : (
-              <div className="flex gap-2">
-                <button
-                  onClick={() => {
-                    setIsEditing(false);
-                    if (profile) {
-                      setFormData({
-                        ownerFirstName: profile.ownerFirstName || "",
-                        ownerLastName: profile.ownerLastName || "",
-                        email: profile.email || "",
-                        phone: profile.phone || "",
-                        businessName: profile.businessName || "",
-                        businessType: profile.businessType || "",
-                        foodType: profile.foodType || "veg_non_veg",
-                        address: formatAddressToString(profile.address) || "",
-                        gstNumber: profile.gstNumber || "",
-                        panNumber: profile.panNumber || "",
-                        description: profile.description || "",
-                        isOnline: profile.isOnline || false,
-                        latitude:
-                          profile.address?.location?.coordinates?.[1] || null,
-                        longitude:
-                          profile.address?.location?.coordinates?.[0] || null,
-                        profileImage: profile.profileImage || null,
-                      });
-                    }
-                  }}
-                  className="px-4 py-2 text-sm font-bold text-gray-700 transition-colors bg-white border border-gray-300 rounded-xl hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={handleSaveProfile}
-                  disabled={saving}
-                  className="inline-flex items-center gap-2 px-5 py-2 text-sm font-bold text-white transition-all bg-orange-500 shadow-lg rounded-xl hover:bg-orange-600 disabled:opacity-50"
-                >
-                  {saving ? (
-                    <LoaderCircle className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  Save
-                </motion.button>
+                {imageUploading ? (
+                  <LoaderCircle className="w-6 h-6 animate-spin" />
+                ) : (
+                  <>
+                    <Camera className="w-5 h-5 mb-0.5" />
+                    <span className="text-[10px] font-bold">Change Logo</span>
+                  </>
+                )}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleImageUpload(e.target.files?.[0])}
+                className="hidden"
+              />
+            </div>
+
+            <div className="flex-1 text-center sm:text-left space-y-1">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <h3 className="text-xl font-black text-slate-900">
+                  {formData.businessName || "Your Restaurant"}
+                </h3>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 capitalize">
+                  <ShieldCheck className="w-3 h-3 text-emerald-600" />
+                  {profile?.approvalStatus || "Verified"} Merchant
+                </span>
               </div>
-            )}
+              <p className="text-xs text-slate-500">{formData.email}</p>
+              <p className="text-xs text-slate-400">
+                Operating as:{" "}
+                <strong className="text-slate-700 capitalize">{formData.businessType}</strong> (
+                {formData.foodType.replace(/_/g, " ")})
+              </p>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* ─── Main Card ────────────────────────────────────── */}
-      <div className="overflow-hidden bg-white border border-gray-200 shadow-sm rounded-3xl">
-        <div className="p-6 space-y-10 sm:p-10">
-          {/* Profile Image & Basic Info */}
-          <div className="flex flex-col items-center gap-8 sm:flex-row sm:items-start">
-            <div
-              className={`relative group ${isDragging ? "ring-4 ring-orange-400" : ""}`}
-              onDrop={handleDrop}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-            >
-              <div className="w-32 h-32 overflow-hidden border-4 border-orange-100 rounded-full shadow-xl">
-                {imageUrl ? (
-                  <img
-                    src={imageUrl}
-                    alt="Profile"
-                    className="object-cover w-full h-full"
-                  />
-                ) : (
-                  <div className="flex items-center justify-center w-full h-full bg-gradient-to-br from-orange-200 to-orange-400">
-                    <User className="text-white w-14 h-14" />
-                  </div>
-                )}
-              </div>
-              {isEditing && (
-                <>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={imageUploading}
-                    className="absolute bottom-0 right-0 p-2.5 text-white transition-all bg-orange-500 rounded-full shadow-lg hover:bg-orange-600 disabled:opacity-50"
-                  >
-                    {imageUploading ? (
-                      <LoaderCircle className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Camera className="w-4 h-4" />
-                    )}
-                  </button>
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    accept="image/*"
-                    onChange={handleFileInput}
-                    className="hidden"
-                  />
-                </>
-              )}
-              {isDragging && (
-                <div className="absolute inset-0 flex items-center justify-center rounded-full bg-orange-500/70 backdrop-blur-sm">
-                  <Upload className="w-8 h-8 text-white" />
-                </div>
-              )}
-            </div>
-            <div className="flex-1 text-center sm:text-left">
-              <h2 className="text-3xl font-bold text-gray-900">
-                {`${formData.ownerFirstName || ""} ${formData.ownerLastName || ""}`.trim() ||
-                  "Vendor Name"}
-              </h2>
-              <p className="text-gray-500">{formData.email}</p>
-              <div className="flex items-center justify-center gap-4 mt-2 sm:justify-start">
-                <span
-                  className={`inline-flex items-center gap-1.5 text-sm font-medium ${formData.isOnline ? "text-green-600" : "text-gray-500"}`}
-                >
-                  <span
-                    className={`inline-block w-2 h-2 rounded-full ${formData.isOnline ? "bg-green-500" : "bg-gray-400"}`}
-                  />
-                  {formData.isOnline ? "Online" : "Offline"}
-                </span>
-                <span className="text-sm text-gray-400">•</span>
-                <span className="text-sm text-gray-500">
-                  {formData.businessType || "Business"}
-                </span>
-              </div>
-            </div>
-          </div>
+        {/* ─── Business & Store Details Card ─── */}
+        <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl space-y-4">
+          <h3 className="text-base font-black text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-orange-500" /> Restaurant Information
+          </h3>
 
-          {/* ─── Personal Information ────────────────────── */}
-          <Section icon={User} title="Personal Information">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field
-                label="First Name"
-                name="ownerFirstName"
-                value={formData.ownerFirstName}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={User}
-              />
-              <Field
-                label="Last Name"
-                name="ownerLastName"
-                value={formData.ownerLastName}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={User}
-              />
-              <Field
-                label="Email"
-                name="email"
-                value={formData.email}
-                disabled
-                icon={Mail}
-                note="Contact admin to change email"
-              />
-              <Field
-                label="Phone"
-                name="phone"
-                value={formData.phone}
-                onChange={handleChange}
-                disabled={!isEditing}
-                icon={Phone}
-              />
-            </div>
-          </Section>
-
-          {/* ─── Business Information ────────────────────── */}
-          <Section icon={Building2} title="Business Information">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <Field
-                label="Business Name"
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Business / Restaurant Name *
+              </label>
+              <input
+                type="text"
                 name="businessName"
                 value={formData.businessName}
                 onChange={handleChange}
                 disabled={!isEditing}
-                icon={Store}
+                required
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition"
               />
-              <SelectField
-                label="Business Type"
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Store Type
+              </label>
+              <select
                 name="businessType"
                 value={formData.businessType}
-                options={BUSINESS_TYPES}
-                onChange={handleSelectChange}
+                onChange={handleChange}
                 disabled={!isEditing}
-                icon={Briefcase}
-              />
-              <SelectField
-                label="Food Type"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition capitalize"
+              >
+                <option value="restaurant">Restaurant</option>
+                <option value="dhaba">Dhaba</option>
+                <option value="bakery">Bakery</option>
+                <option value="cafe">Cafe</option>
+                <option value="cloud_kitchen">Cloud Kitchen</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Food Category Specialization
+              </label>
+              <select
                 name="foodType"
                 value={formData.foodType}
-                options={FOOD_TYPES}
-                onChange={handleSelectChange}
+                onChange={handleChange}
                 disabled={!isEditing}
-                icon={Utensils}
-              />
-              <Field
-                label="GST Number"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition"
+              >
+                <option value="veg">Pure Vegetarian</option>
+                <option value="non_veg">Non-Vegetarian</option>
+                <option value="veg_non_veg">Veg & Non-Veg Mixed</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                GST Number (Optional)
+              </label>
+              <input
+                type="text"
                 name="gstNumber"
                 value={formData.gstNumber}
                 onChange={handleChange}
                 disabled={!isEditing}
-                icon={Tag}
+                placeholder="22AAAAA0000A1Z5"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition uppercase font-mono"
               />
-              <Field
-                label="PAN Number"
-                name="panNumber"
-                value={formData.panNumber}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+              Store Description
+            </label>
+            <textarea
+              name="description"
+              value={formData.description}
+              onChange={handleChange}
+              disabled={!isEditing}
+              rows={3}
+              placeholder="Tell customers what makes your kitchen special..."
+              className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition resize-none text-xs"
+            />
+          </div>
+        </div>
+
+        {/* ─── Owner Contact Details Card ─── */}
+        <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl space-y-4">
+          <h3 className="text-base font-black text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
+            <User className="w-5 h-5 text-orange-500" /> Owner Details
+          </h3>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                First Name *
+              </label>
+              <input
+                type="text"
+                name="ownerFirstName"
+                value={formData.ownerFirstName}
                 onChange={handleChange}
                 disabled={!isEditing}
-                icon={FileText}
+                required
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition"
               />
             </div>
-            <div className="mt-5">
-              <Field
-                label="Description"
-                name="description"
-                value={formData.description}
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Last Name
+              </label>
+              <input
+                type="text"
+                name="ownerLastName"
+                value={formData.ownerLastName}
                 onChange={handleChange}
                 disabled={!isEditing}
-                multiline
-                rows={3}
-                placeholder="Tell customers about your business..."
-                icon={FileText}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition"
               />
             </div>
-          </Section>
 
-          {/* ─── Location & Address ───────────────────────── */}
-          <Section icon={MapPin} title="Location & Address">
-            <div className="space-y-4">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-                <div className="flex-1">
-                  <Field
-                    label="Address"
-                    name="address"
-                    value={formData.address}
-                    onChange={handleChange}
-                    disabled={!isEditing}
-                    multiline
-                    rows={2}
-                    placeholder="Street, city, state, pincode"
-                    icon={MapPin}
-                  />
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={handleGetCurrentLocation}
-                    disabled={addressLoading}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-blue-600 transition-colors bg-blue-50 rounded-xl hover:bg-blue-100 disabled:opacity-50"
-                  >
-                    {addressLoading ? (
-                      <LoaderCircle className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Navigation className="w-4 h-4" />
-                    )}
-                    Get Location
-                  </button>
-                  {isEditing && (
-                    <button
-                      onClick={handleUpdateAddress}
-                      disabled={saving || !formData.address?.trim()}
-                      className="inline-flex items-center gap-2 px-4 py-2 text-sm font-bold text-white transition-colors bg-orange-500 rounded-xl hover:bg-orange-600 disabled:opacity-50"
-                    >
-                      {saving ? (
-                        <LoaderCircle className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Save className="w-4 h-4" />
-                      )}
-                      Update
-                    </button>
-                  )}
-                </div>
-              </div>
-              {formData.latitude && formData.longitude ? (
-                <div className="px-4 py-2 text-xs text-gray-500 bg-gray-50 rounded-xl">
-                  📍 {formData.latitude.toFixed(6)},{" "}
-                  {formData.longitude.toFixed(6)}
-                </div>
-              ) : (
-                <div className="px-4 py-2 text-xs text-gray-400 bg-gray-50 rounded-xl">
-                  📍 No coordinates available
-                </div>
-              )}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Owner Phone *
+              </label>
+              <input
+                type="text"
+                name="phone"
+                value={formData.phone}
+                onChange={handleChange}
+                disabled={!isEditing}
+                required
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition"
+              />
             </div>
-          </Section>
 
-          {/* ─── Status & Stats ──────────────────────────── */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="p-4 border border-green-100 rounded-xl bg-green-50">
-              <p className="text-sm font-medium text-green-700">
-                Online Status
-              </p>
-              <p className="text-lg font-bold text-green-900">
-                {formData.isOnline ? "🟢 Online" : "🔴 Offline"}
-              </p>
-            </div>
-            <div className="p-4 border border-blue-100 rounded-xl bg-blue-50">
-              <p className="text-sm font-medium text-blue-700">Rating</p>
-              <p className="text-lg font-bold text-blue-900">
-                ⭐ {profile.rating || 0} / 5
-              </p>
-            </div>
-            <div className="p-4 border border-purple-100 rounded-xl bg-purple-50">
-              <p className="text-sm font-medium text-purple-700">
-                Total Orders
-              </p>
-              <p className="text-lg font-bold text-purple-900">
-                {profile.totalOrders || 0}
-              </p>
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Email Address (Login ID)
+              </label>
+              <input
+                type="email"
+                value={formData.email}
+                disabled
+                className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed"
+              />
             </div>
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
 
-// ─── Section Component ────────────────────────────────────
-function Section({ icon: Icon, title, children }) {
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 pb-2 border-b border-gray-100">
-        <div className="p-1.5 rounded-lg bg-orange-50 text-orange-500">
-          <Icon className="w-4 h-4" />
-        </div>
-        <h3 className="text-sm font-bold tracking-wider text-gray-500 uppercase">
-          {title}
-        </h3>
-      </div>
-      {children}
-    </div>
-  );
-}
+        {/* ─── Address & Geolocation Card ─── */}
+        <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl space-y-4">
+          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+            <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-orange-500" /> Kitchen Physical Address
+            </h3>
+            {isEditing && (
+              <button
+                type="button"
+                onClick={handleDetectLocation}
+                disabled={addressLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-orange-600 bg-orange-50 hover:bg-orange-100 rounded-xl transition"
+              >
+                {addressLoading ? (
+                  <LoaderCircle className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Navigation className="w-3.5 h-3.5" />
+                )}
+                Pin My GPS Location
+              </button>
+            )}
+          </div>
 
-// ─── Select Field ──────────────────────────────────────────
-function SelectField({
-  label,
-  name,
-  value,
-  options,
-  onChange,
-  disabled,
-  icon: Icon,
-}) {
-  return (
-    <div className="relative">
-      {Icon && (
-        <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none top-6">
-          <Icon className="w-4 h-4 text-gray-400" />
-        </div>
-      )}
-      <label
-        htmlFor={name}
-        className="block mb-1 text-xs font-bold tracking-wider text-gray-400 uppercase"
-      >
-        {label}
-      </label>
-      <div className={Icon ? "pl-9" : ""}>
-        <select
-          id={name}
-          name={name}
-          value={value || ""}
-          onChange={(e) => onChange(name, e.target.value)}
-          disabled={disabled}
-          className={`w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm outline-none transition-all focus:border-orange-400 focus:ring-2 focus:ring-orange-100 appearance-none ${
-            disabled
-              ? "bg-gray-50 text-gray-500 cursor-not-allowed"
-              : "bg-white"
-          }`}
-        >
-          <option value="">Select {label}</option>
-          {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </div>
-    </div>
-  );
-}
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                Complete Address *
+              </label>
+              <textarea
+                name="address"
+                value={formData.address}
+                onChange={handleChange}
+                disabled={!isEditing}
+                rows={2}
+                placeholder="Street address, landmark, city, state and pincode"
+                required
+                className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white disabled:bg-slate-100/60 disabled:text-slate-600 transition resize-none"
+              />
+            </div>
 
-// ─── Field Component ──────────────────────────────────────
-function Field({
-  label,
-  name,
-  value,
-  onChange,
-  disabled,
-  placeholder,
-  multiline = false,
-  rows = 1,
-  type = "text",
-  icon: Icon,
-  note,
-}) {
-  const commonProps = {
-    id: name,
-    name,
-    value: value || "",
-    onChange,
-    disabled,
-    placeholder,
-    className: `w-full rounded-xl border border-gray-200 py-2.5 px-4 text-sm outline-none transition-all focus:border-orange-400 focus:ring-2 focus:ring-orange-100 ${
-      disabled ? "bg-gray-50 text-gray-500 cursor-not-allowed" : "bg-white"
-    }`,
-  };
-  return (
-    <div className="relative">
-      {Icon && (
-        <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none top-6">
-          <Icon className="w-4 h-4 text-gray-400" />
+            {formData.latitude && formData.longitude && (
+              <p className="text-[11px] text-slate-400 font-mono">
+                GPS Coordinates: {Number(formData.latitude).toFixed(6)},{" "}
+                {Number(formData.longitude).toFixed(6)}
+              </p>
+            )}
+          </div>
         </div>
-      )}
-      <label
-        htmlFor={name}
-        className="block mb-1 text-xs font-bold tracking-wider text-gray-400 uppercase"
-      >
-        {label}
-      </label>
-      <div className={Icon ? "pl-9" : ""}>
-        {multiline ? (
-          <textarea {...commonProps} rows={rows} />
-        ) : (
-          <input {...commonProps} type={type} />
+
+        {/* ─── Submit Changes Bar ─── */}
+        {isEditing && (
+          <div className="flex items-center justify-end gap-3 p-4 bg-white border border-slate-100 shadow-sm rounded-2xl sticky bottom-4">
+            <button
+              type="button"
+              onClick={() => setIsEditing(false)}
+              className="px-5 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-6 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-orange-500 to-amber-500 rounded-xl shadow-md shadow-orange-500/20 hover:brightness-105 transition disabled:opacity-50"
+            >
+              {saving ? (
+                <LoaderCircle className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              Save Profile Changes
+            </button>
+          </div>
         )}
-      </div>
-      {note && <p className="mt-1 text-[10px] text-gray-400">{note}</p>}
+      </form>
+
+      <VendorGalleryEditor
+        vendor={profile}
+        onUpdated={(updatedVendor) => {
+          setProfile(updatedVendor);
+          setVendor((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  coverImage: updatedVendor.coverImage,
+                  gallery: updatedVendor.gallery,
+                }
+              : prev,
+          );
+        }}
+      />
     </div>
   );
 }

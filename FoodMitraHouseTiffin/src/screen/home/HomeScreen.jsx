@@ -1,5 +1,5 @@
 // screens/partner/HomeScreen.js
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,63 +14,50 @@ import {
   FlatList,
   Animated,
   Easing,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { getUserData } from '../../utils/storage';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const { width } = Dimensions.get('window');
 
-// ─── DUMMY DATA ────────────────────────────────────────────
-const DUMMY_BANNER = {
-  id: 'b1',
-  image:
-    'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=800&q=80',
-  title: 'Tiffin Special',
-  subtitle: 'Get 20% off on weekly subscriptions',
+const formatTimeAgo = createdAt => {
+  const diffInMinutes = Math.max(
+    1,
+    Math.round((Date.now() - new Date(createdAt).getTime()) / 60000),
+  );
+
+  if (diffInMinutes < 60) return `${diffInMinutes} min ago`;
+  const diffInHours = Math.round(diffInMinutes / 60);
+  if (diffInHours < 24) return `${diffInHours} hr ago`;
+  return `${Math.round(diffInHours / 24)} day ago`;
 };
 
-const DUMMY_NEW_ORDERS = [
-  {
-    id: '1',
-    customer: 'Rajesh Kumar',
-    items: '2 x Thali + 1 x Dal Rice',
-    time: '5 min ago',
+const mapOrder = order => {
+  const customerName =
+    order?.customer?.name ||
+    order?.customer?.phone ||
+    `Customer #${(order?.orderNumber || 'unknown').slice(-4)}`;
+  const items = Array.isArray(order?.items)
+    ? order.items
+        .map(item => `${item?.quantity || 1} x ${item?.name || 'Item'}`)
+        .join(' + ')
+    : 'Kitchen order';
+
+  return {
+    id: order?._id || order?.id,
+    customer: customerName,
+    items,
+    time: formatTimeAgo(order?.createdAt || new Date()),
     image:
+      order?.items?.[0]?.image ||
       'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=200&q=80',
-  },
-  {
-    id: '2',
-    customer: 'Priya Sharma',
-    items: '1 x Paneer Sabzi + 3 Chapati',
-    time: '12 min ago',
-    image:
-      'https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=200&q=80',
-  },
-  {
-    id: '3',
-    customer: 'Amit Singh',
-    items: '2 x Veg Biryani',
-    time: '25 min ago',
-    image:
-      'https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=200&q=80',
-  },
-];
-
-const DUMMY_MENU = [
-  { id: 'm1', name: 'Thali', icon: '🍛' },
-  { id: 'm2', name: 'Dal Rice', icon: '🍚' },
-  { id: 'm3', name: 'Paneer', icon: '🧀' },
-  { id: 'm4', name: 'Chapati', icon: '🫓' },
-  { id: 'm5', name: 'Biryani', icon: '🍗' },
-];
-
-const DUMMY_STATS = [
-  { label: 'Rating', value: '4.8 ⭐', icon: 'star' },
-  { label: 'Orders Today', value: '12', icon: 'receipt' },
-  { label: 'Completion', value: '98%', icon: 'checkmark-circle' },
-];
+  };
+};
 
 // ─── SKELETON COMPONENT WITH SHIMMER ──────────────────────
 const Shimmer = ({ style }) => {
@@ -93,7 +80,7 @@ const Shimmer = ({ style }) => {
         }),
       ]),
     ).start();
-  }, []);
+  }, [shimmerAnim]);
 
   const translateX = shimmerAnim.interpolate({
     inputRange: [0, 1],
@@ -116,26 +103,72 @@ const Shimmer = ({ style }) => {
 
 // ─── MAIN SCREEN ──────────────────────────────────────────
 const HomeScreen = ({ navigation }) => {
-  const [isOnline, setIsOnline] = useState(true);
+  const [isOnline, setIsOnline] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [banner] = useState(DUMMY_BANNER);
+  const [banner] = useState(null);
   const [newOrders, setNewOrders] = useState([]);
-  const [menuItems] = useState(DUMMY_MENU);
-  const [stats] = useState(DUMMY_STATS);
-  const [profileName] = useState('Tiffin House');
+  const [menuItems, setMenuItems] = useState([]);
+  const [stats, setStats] = useState([]);
+  const [profileName, setProfileName] = useState('Tiffin House');
+  const [todayEarnings, setTodayEarnings] = useState('₹0');
+  const [todayOrdersCount, setTodayOrdersCount] = useState(0);
 
   // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const scaleAnim = useRef(new Animated.Value(0.95)).current;
   const earningsAnim = useRef(new Animated.Value(0)).current;
 
-  // ─── SIMULATE API FETCH ──────────────────────────────────
-  const fetchData = () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
-    setTimeout(() => {
-      setNewOrders(DUMMY_NEW_ORDERS);
-      setLoading(false);
+    try {
+      const [userData, dashboardResponse] = await Promise.all([
+        getUserData(),
+        tiffinHouseApi.getDashboard().catch(() => ({ data: { data: {} } })),
+      ]);
+
+      const dashboard = dashboardResponse?.data?.data || {};
+      const statsData = dashboard.stats || {};
+      const user = userData || {};
+      const nextProfileName =
+        user.businessName ||
+        user.ownerName ||
+        user.name ||
+        user.email ||
+        'Tiffin House';
+
+      setProfileName(nextProfileName);
+      setIsOnline(Boolean(statsData.isOnline));
+      setTodayOrdersCount(Number(statsData.todayOrders || 0));
+      setTodayEarnings(
+        typeof statsData.totalEarnings === 'number'
+          ? `₹${statsData.totalEarnings}`
+          : `₹${Number(statsData.totalEarnings || 0).toFixed(2)}`,
+      );
+      setStats([
+        {
+          label: 'Rating',
+          value: `${Number(statsData.rating || 0).toFixed(1)} ⭐`,
+          icon: 'star',
+        },
+        {
+          label: 'Orders Today',
+          value: String(statsData.todayOrders || 0),
+          icon: 'receipt',
+        },
+        {
+          label: 'Completion',
+          value: `${Math.min(Number(statsData.pendingOrders || 0) ? 98 : 100, 100)}%`,
+          icon: 'checkmark-circle',
+        },
+      ]);
+      setMenuItems(
+        Array.isArray(dashboard.menuItems) && dashboard.menuItems.length > 0
+          ? dashboard.menuItems
+          : [],
+      );
+      setNewOrders((dashboard.recentOrders || []).map(mapOrder));
+
       Animated.parallel([
         Animated.timing(fadeAnim, {
           toValue: 1,
@@ -154,45 +187,42 @@ const HomeScreen = ({ navigation }) => {
           useNativeDriver: true,
         }),
       ]).start();
-    }, 1500);
-  };
+    } catch (error) {
+      Alert.alert('Dashboard unavailable', error.message || 'Unable to load data');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [fadeAnim, earningsAnim, scaleAnim]);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
     fadeAnim.setValue(0);
     scaleAnim.setValue(0.95);
-    setTimeout(() => {
-      setNewOrders(DUMMY_NEW_ORDERS);
-      setRefreshing(false);
-      Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 500,
-          useNativeDriver: true,
-        }),
-        Animated.spring(scaleAnim, {
-          toValue: 1,
-          tension: 40,
-          friction: 8,
-          useNativeDriver: true,
-        }),
-      ]).start();
-    }, 1500);
+    await fetchData();
   };
 
   // ─── HANDLERS ────────────────────────────────────────────
-  const handleAccept = id => {
-    alert(`Order ${id} accepted!`);
-    setNewOrders(prev => prev.filter(order => order.id !== id));
+  const handleAccept = async id => {
+    try {
+      await tiffinHouseApi.acceptOrder(id);
+      setNewOrders(prev => prev.filter(order => order.id !== id));
+    } catch (error) {
+      Alert.alert('Accept failed', error.message || 'Unable to accept order');
+    }
   };
 
-  const handleReject = id => {
-    alert(`Order ${id} rejected.`);
-    setNewOrders(prev => prev.filter(order => order.id !== id));
+  const handleReject = async id => {
+    try {
+      await tiffinHouseApi.rejectOrder(id, 'Rejected by kitchen');
+      setNewOrders(prev => prev.filter(order => order.id !== id));
+    } catch (error) {
+      Alert.alert('Reject failed', error.message || 'Unable to reject order');
+    }
   };
 
   // ─── RENDER FUNCTIONS ────────────────────────────────────
@@ -266,7 +296,15 @@ const HomeScreen = ({ navigation }) => {
             true: 'rgba(255,255,255,0.4)',
           }}
           thumbColor={isOnline ? COLORS.white : '#f4f3f4'}
-          onValueChange={() => setIsOnline(!isOnline)}
+          onValueChange={async value => {
+            setIsOnline(value);
+            try {
+              await tiffinHouseApi.updateOnlineStatus(value);
+            } catch (error) {
+              setIsOnline(!value);
+              Alert.alert('Status update failed', error.message || 'Unable to update status');
+            }
+          }}
           value={isOnline}
           style={{ marginLeft: 'auto' }}
         />
@@ -274,31 +312,35 @@ const HomeScreen = ({ navigation }) => {
     </LinearGradient>
   );
 
-  const renderBanner = () => (
-    <Pressable
-      style={({ pressed }) => [
-        styles.bannerCard,
-        pressed && styles.bannerPressed,
-      ]}
-      onPress={() => alert('Banner pressed!')}
-    >
-      <Image source={{ uri: banner.image }} style={styles.bannerImage} />
-      <LinearGradient
-        colors={['transparent', 'rgba(0,0,0,0.7)']}
-        style={styles.bannerGradient}
-      />
-      <View style={styles.bannerOverlay}>
-        <View style={styles.bannerTextContainer}>
-          <Text style={styles.bannerTitle}>{banner.title}</Text>
-          <Text style={styles.bannerSubtitle}>{banner.subtitle}</Text>
+  const renderBanner = () => {
+    if (!banner) return null;
+
+    return (
+      <Pressable
+        style={({ pressed }) => [
+          styles.bannerCard,
+          pressed && styles.bannerPressed,
+        ]}
+        onPress={() => Alert.alert('Offer', 'Banner action is coming soon.')}
+      >
+        <Image source={{ uri: banner.image }} style={styles.bannerImage} />
+        <LinearGradient
+          colors={['transparent', 'rgba(0,0,0,0.7)']}
+          style={styles.bannerGradient}
+        />
+        <View style={styles.bannerOverlay}>
+          <View style={styles.bannerTextContainer}>
+            <Text style={styles.bannerTitle}>{banner.title}</Text>
+            <Text style={styles.bannerSubtitle}>{banner.subtitle}</Text>
+          </View>
+          <View style={styles.bannerCta}>
+            <Text style={styles.bannerCtaText}>View Offer</Text>
+            <Ionicons name="arrow-forward" size={14} color={COLORS.white} />
+          </View>
         </View>
-        <View style={styles.bannerCta}>
-          <Text style={styles.bannerCtaText}>View Offer</Text>
-          <Ionicons name="arrow-forward" size={14} color={COLORS.white} />
-        </View>
-      </View>
-    </Pressable>
-  );
+      </Pressable>
+    );
+  };
 
   const renderEarnings = () => (
     <Animated.View
@@ -326,15 +368,15 @@ const HomeScreen = ({ navigation }) => {
         <View style={styles.earningsRow}>
           <View>
             <Text style={styles.earningsLabel}>Today's Earnings</Text>
-            <Text style={styles.earningsAmount}>₹1,245</Text>
+            <Text style={styles.earningsAmount}>{todayEarnings}</Text>
             <View style={styles.earningsGrowth}>
               <Ionicons name="trending-up" size={14} color={COLORS.white} />
-              <Text style={styles.earningsGrowthText}>+12% from yesterday</Text>
+              <Text style={styles.earningsGrowthText}>Live performance</Text>
             </View>
           </View>
           <View style={styles.orderCount}>
             <Ionicons name="receipt" size={18} color={COLORS.white} />
-            <Text style={styles.orderCountValue}>12</Text>
+            <Text style={styles.orderCountValue}>{todayOrdersCount}</Text>
             <Text style={styles.orderCountLabel}>Orders</Text>
           </View>
         </View>
@@ -504,14 +546,18 @@ const HomeScreen = ({ navigation }) => {
                   />
                 </Pressable>
               </View>
-              <FlatList
-                data={menuItems}
-                renderItem={renderMenuChip}
-                keyExtractor={item => item.id}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.menuList}
-              />
+              {menuItems.length > 0 ? (
+                <FlatList
+                  data={menuItems}
+                  renderItem={renderMenuChip}
+                  keyExtractor={item => item.id}
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.menuList}
+                />
+              ) : (
+                <Text style={styles.emptyText}>No menu items added yet.</Text>
+              )}
             </View>
           </Animated.View>
         )}

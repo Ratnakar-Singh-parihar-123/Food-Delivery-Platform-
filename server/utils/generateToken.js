@@ -34,6 +34,11 @@ export const generateToken = (id, type) => {
       audience: "rider-app",
       payload: { id, type: "rider" },
     },
+    houseTiffin: {
+      secret: process.env.JWT_HOUSE_TIFFIN_SECRET,
+      audience: "house-tiffin-app",
+      payload: { id, type: "houseTiffin", role: "tiffinHouse" },
+    },
   };
 
   const cfg = config[type];
@@ -98,5 +103,19 @@ export const generateRiderToken = (rider) => {
     secret: process.env.JWT_RIDER_SECRET,
     expiresIn: process.env.JWT_RIDER_EXPIRES_IN || "7d",
     audience: "rider-app",
+  });
+};
+
+// ─── House Tiffin ───────────────────────────────────────────
+export const generateHouseTiffinToken = (tiffinHouse) => {
+  return signToken({
+    payload: {
+      id: (tiffinHouse._id || tiffinHouse.id).toString(),
+      type: "houseTiffin",
+      role: "tiffinHouse",
+    },
+    secret: process.env.JWT_HOUSE_TIFFIN_SECRET,
+    expiresIn: process.env.JWT_HOUSE_TIFFIN_EXPIRES_IN || "30d",
+    audience: "house-tiffin-app",
   });
 };

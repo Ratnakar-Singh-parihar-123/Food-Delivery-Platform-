@@ -43,8 +43,10 @@ import express from "express";
 import { protectUser } from "../middleware/auth.js";
 import {
   placeOrder,
+  quoteOrder,
   getCustomerOrders,
   cancelOrder,
+  cancelParentSubOrder,
   reorderOrder,
   getOrderDetails,
 } from "../controllers/orderController.js";
@@ -55,9 +57,15 @@ const router = express.Router();
 router.use(protectUser);
 
 // ─── Customer order actions ────────────────────────
+router.post("/quote", quoteOrder); // Quote / Preview order calculation
 router.post("/", placeOrder); // Place order
 router.get("/customer", getCustomerOrders); // My orders history
 router.patch("/:orderId/cancel", cancelOrder); // Cancel order (PATCH recommended)
+router.put("/:orderId/cancel", cancelOrder); // Legacy React Native contract
+router.put(
+  "/:parentOrderId/sub-orders/:subOrderId/cancel",
+  cancelParentSubOrder,
+);
 router.post("/:orderId/reorder", reorderOrder); // Reorder
 
 // ─── Common: Get order details (for any authenticated user) ──

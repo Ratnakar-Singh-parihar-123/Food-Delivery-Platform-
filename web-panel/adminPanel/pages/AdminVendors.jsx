@@ -1,5 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  AdminPageHeader,
+  AdminStatCard,
+  AdminSurface,
+  AdminSearchInput,
+  AdminTableWrapper,
+  AdminBadge,
+  AdminLoadingState,
+  AdminEmptyState,
+  AdminErrorBanner,
+  AdminPagination,
+  AdminDrawer,
+  AdminConfirmDialog,
+  AdminModal,
+  fmBtnPrimary,
+  fmBtnSecondary,
+  fmBtnDanger,
+  fmInputClass,
+} from "../components/ui/AdminUI";
 
 import {
   BadgeCheck,
@@ -28,6 +47,7 @@ import {
   CreditCard,
   TrendingUp,
   TrendingDown,
+  RefreshCw,
 } from "lucide-react";
 
 import {
@@ -37,6 +57,7 @@ import {
   unblockVendorApi,
   updateVendorCommissionApi,
   updateVendorStatusApi,
+  verifyVendorBankDetailsApi,
 } from "../../src/api/adminApi";
 
 const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
@@ -63,6 +84,8 @@ export default function AdminVendors() {
   const [blockReason, setBlockReason] = useState("");
   const [commissionModal, setCommissionModal] = useState(null);
   const [commissionValue, setCommissionValue] = useState("");
+  const [bankVerificationModal, setBankVerificationModal] = useState(null);
+  const [bankRemarks, setBankRemarks] = useState("");
 
   /* =====================================================
      LOAD VENDORS
@@ -271,6 +294,51 @@ export default function AdminVendors() {
     }
   };
 
+  const openBankVerification = (vendor, status) => {
+    setBankVerificationModal({ vendor, status });
+    setBankRemarks("");
+  };
+
+  const saveBankVerification = async () => {
+    if (!bankVerificationModal) return;
+    const { vendor, status } = bankVerificationModal;
+    if (
+      ["rejected", "requires_correction"].includes(status) &&
+      bankRemarks.trim().length < 5
+    ) {
+      setError("A verification reason of at least 5 characters is required.");
+      return;
+    }
+    try {
+      setActionLoading(vendor._id);
+      await verifyVendorBankDetailsApi(vendor._id, status, bankRemarks.trim());
+      setSelectedVendor((previous) =>
+        previous
+          ? {
+              ...previous,
+              bankDetails: {
+                ...(previous.bankDetails || {}),
+                isVerified: status === "verified",
+                verificationStatus: status,
+                verificationRemarks: bankRemarks.trim(),
+                verifiedAt: status === "verified" ? new Date().toISOString() : null,
+              },
+            }
+          : previous,
+      );
+      setBankVerificationModal(null);
+      setBankRemarks("");
+      setSuccess(`Bank details marked ${status.replaceAll("_", " ")}.`);
+    } catch (error) {
+      setError(
+        error?.response?.data?.message ||
+          "Unable to update bank verification status.",
+      );
+    } finally {
+      setActionLoading("");
+    }
+  };
+
   /* =====================================================
      STATS
   ===================================================== */
@@ -286,112 +354,95 @@ export default function AdminVendors() {
   }, [vendors]);
 
   return (
-    <div className="p-4 mx-auto space-y-6 max-w-7xl sm:p-6">
-      {/* ─── HEADER ─────────────────────────────────────────── */}
-      <div>
-        <h1 className="text-2xl font-black tracking-tight text-black sm:text-3xl">
-          Vendor Management
-        </h1>
-        <p className="mt-1 text-sm text-geray-100">
-          Manage all vendors, their status, commissions, and more.
-        </p>
-      </div>
+    <div className="space-y-5">
+      <AdminPageHeader
+        badge="Vendor Management"
+        icon={Store}
+        title="All Vendors"
+        subtitle="Manage all vendors, their status, commissions, and approvals."
+        actions={
+          <>
+            <button
+              onClick={() => loadVendors(page)}
+              className={fmBtnSecondary}
+            >
+              <RefreshCw className="w-4 h-4" />
+              Refresh
+            </button>
+          </>
+        }
+      />
       {/* <div className="relative p-6 overflow-hidden shadow-xl rounded-2xl bg-gradient-to-br from-orange-500 to-amber-500 shadow-orange-500/20">
         <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmZmZmYiIGZpbGwtb3BhY2l0eT0iMC4wNSI+PHBhdGggZD0iTTM2IDM0djItSDI0di0yaDEyek0zNiAyNHYySDI0di0yaDEyeiIvPjwvZz48L2c+PC9zdmc+')] opacity-30" />
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"></div>
       </div> */}
 
-      {/* ─── STATS ───────────────────────────────────────────── */}
+      {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
+        <AdminStatCard
           label="Total Vendors"
           value={pagination.total}
           icon={Store}
-          color="gray"
-          change="+12%"
-          changeType="up"
+          tone="orange"
+          loading={loading}
         />
-        <StatCard
+        <AdminStatCard
           label="Approved"
           value={localStats.approved}
           icon={BadgeCheck}
-          color="emerald"
-          change="+8%"
-          changeType="up"
+          tone="emerald"
+          loading={loading}
         />
-        <StatCard
+        <AdminStatCard
           label="Online"
           value={localStats.online}
           icon={ToggleRight}
-          color="green"
-          change="+5%"
-          changeType="up"
+          tone="blue"
+          loading={loading}
         />
-        <StatCard
+        <AdminStatCard
           label="Blocked"
           value={localStats.blocked}
           icon={Ban}
-          color="red"
-          change="-2%"
-          changeType="down"
+          tone="rose"
+          loading={loading}
         />
       </div>
 
-      {/* ─── ALERTS ──────────────────────────────────────────── */}
-      <AnimatePresence>
-        {(success || error) && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className={`px-4 py-3 text-sm font-semibold rounded-2xl border ${
-              success
-                ? "border-green-200 bg-green-50 text-green-700"
-                : "border-red-200 bg-red-50 text-red-600"
-            }`}
-          >
-            {success || error}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <AdminErrorBanner message={error} onRetry={() => loadVendors(page)} />
 
-      {/* ─── FILTERS ────────────────────────────────────────── */}
-      <section className="p-4 border shadow-lg rounded-3xl border-gray-200/60 bg-white/80 backdrop-blur-sm shadow-gray-200/40">
+      {/* Filters */}
+      <AdminSurface>
         <div className="flex flex-col gap-3 xl:flex-row">
-          <div className="relative flex-1">
-            <Search className="absolute w-4 h-4 text-gray-400 -translate-y-1/2 left-4 top-1/2" />
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") handleSearch();
-              }}
-              placeholder="Search business, owner, email or phone..."
-              className="w-full pr-4 text-sm transition border border-gray-200 outline-none rounded-xl bg-gray-50/50 pl-11 focus:border-orange-400 focus:bg-white focus:ring-2 focus:ring-orange-100 h-11"
-            />
-          </div>
-
+          <AdminSearchInput
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onClear={() => {
+              setSearch("");
+              loadVendors(1);
+            }}
+            placeholder="Search business, owner, email or phone..."
+          />
           <select
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
+            onChange={(e) => {
+              setStatus(e.target.value);
               setPage(1);
             }}
-            className="px-4 text-sm bg-white border border-gray-200 outline-none h-11 rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+            className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm transition focus:border-[#e85d3a] focus:outline-none focus:ring-3 focus:ring-[#e85d3a]/15 cursor-pointer"
           >
             <option value="">All Approval Status</option>
             <option value="approved">Approved</option>
             <option value="pending">Pending</option>
             <option value="rejected">Rejected</option>
           </select>
-
           <select
             value={businessType}
-            onChange={(event) => {
-              setBusinessType(event.target.value);
+            onChange={(e) => {
+              setBusinessType(e.target.value);
               setPage(1);
             }}
-            className="px-4 text-sm bg-white border border-gray-200 outline-none h-11 rounded-xl focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+            className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm transition focus:border-[#e85d3a] focus:outline-none focus:ring-3 focus:ring-[#e85d3a]/15 cursor-pointer"
           >
             <option value="">All Businesses</option>
             <option value="restaurant">Restaurant</option>
@@ -403,99 +454,62 @@ export default function AdminVendors() {
             <option value="fast_food">Fast Food</option>
             <option value="cloud_kitchen">Cloud Kitchen</option>
           </select>
-
-          <button
-            onClick={handleSearch}
-            className="px-6 text-sm font-bold text-white transition shadow-sm h-11 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:shadow-md"
-          >
+          <button onClick={handleSearch} className={fmBtnPrimary}>
+            <Search className="w-4 h-4" />
             Search
           </button>
         </div>
-      </section>
+      </AdminSurface>
 
-      {/* ─── TABLE ──────────────────────────────────────────── */}
-      <section className="overflow-hidden border shadow-lg rounded-3xl border-gray-200/60 bg-white/80 backdrop-blur-sm shadow-gray-200/40">
-        {loading ? (
-          <div className="flex min-h-[430px] items-center justify-center">
-            <div className="relative">
-              <div className="w-16 h-16 border-4 border-orange-200 rounded-full animate-spin border-t-orange-500" />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <Store className="w-6 h-6 text-orange-500" />
-              </div>
-            </div>
-          </div>
-        ) : vendors.length === 0 ? (
-          <div className="py-20 text-center">
-            <Store className="w-12 h-12 mx-auto text-gray-300" />
-            <h3 className="mt-4 text-lg font-black text-gray-800">
-              No vendors found
-            </h3>
-            <p className="mt-2 text-sm text-gray-400">
-              Try changing your search or filters.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-[1100px] w-full">
-              <thead>
-                <tr className="border-b border-gray-100/80 bg-gray-50/50 text-left text-[10px] font-black uppercase tracking-[0.12em] text-gray-400">
-                  <th className="px-5 py-4">Vendor</th>
-                  <th className="px-5 py-4">Business</th>
-                  <th className="px-5 py-4">Location</th>
-                  <th className="px-5 py-4">Approval</th>
-                  <th className="px-5 py-4">Store</th>
-                  <th className="px-5 py-4">Commission</th>
-                  <th className="px-5 py-4">Joined</th>
-                  <th className="px-5 py-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100/60">
-                <AnimatePresence>
-                  {vendors.map((vendor) => (
-                    <VendorRow
-                      key={vendor._id}
-                      vendor={vendor}
-                      loading={actionLoading === vendor._id}
-                      onView={() => openVendorDetails(vendor._id)}
-                      onStatus={() => handleToggleStatus(vendor)}
-                      onBlock={() => setBlockModal(vendor)}
-                      onUnblock={() => handleUnblock(vendor)}
-                      onCommission={() => openCommissionModal(vendor)}
-                    />
-                  ))}
-                </AnimatePresence>
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {!loading && pagination.pages > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-t border-gray-100/80">
-            <p className="text-xs text-gray-400">
-              Page {pagination.page} of {pagination.pages} • {pagination.total}{" "}
-              vendors
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((prev) => prev - 1)}
-                className="flex items-center justify-center transition border border-gray-200 h-9 w-9 rounded-xl hover:bg-gray-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={page >= pagination.pages}
-                onClick={() => setPage((prev) => prev + 1)}
-                className="flex items-center justify-center transition border border-gray-200 h-9 w-9 rounded-xl hover:bg-gray-50 disabled:opacity-40"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      {loading ? (
+        <AdminLoadingState label="Loading vendors..." />
+      ) : vendors.length === 0 ? (
+        <AdminEmptyState
+          icon={Store}
+          title="No vendors found"
+          description="Try adjusting your search or filters."
+        />
+      ) : (
+        <AdminTableWrapper ariaLabel="Vendors table">
+          <table className="min-w-[1100px] w-full">
+            <thead>
+              <tr className="border-b border-slate-100 bg-slate-50/80 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="px-5 py-3.5">Vendor</th>
+                <th className="px-5 py-3.5">Business</th>
+                <th className="px-5 py-3.5">Location</th>
+                <th className="px-5 py-3.5">Approval</th>
+                <th className="px-5 py-3.5">Store</th>
+                <th className="px-5 py-3.5">Commission</th>
+                <th className="px-5 py-3.5">Joined</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              <AnimatePresence>
+                {vendors.map((vendor) => (
+                  <VendorRow
+                    key={vendor._id}
+                    vendor={vendor}
+                    loading={actionLoading === vendor._id}
+                    onView={() => openVendorDetails(vendor._id)}
+                    onStatus={() => handleToggleStatus(vendor)}
+                    onBlock={() => setBlockModal(vendor)}
+                    onUnblock={() => handleUnblock(vendor)}
+                    onCommission={() => openCommissionModal(vendor)}
+                  />
+                ))}
+              </AnimatePresence>
+            </tbody>
+          </table>
+          <AdminPagination
+            page={page}
+            totalPages={pagination.pages}
+            total={pagination.total}
+            onPageChange={(p) => setPage(p)}
+            itemLabel="vendors"
+          />
+        </AdminTableWrapper>
+      )}
 
       {/* ─── DETAILS DRAWER ─────────────────────────────────── */}
       <AnimatePresence>
@@ -504,44 +518,131 @@ export default function AdminVendors() {
             vendor={selectedVendor}
             loading={detailLoading}
             onClose={() => setSelectedVendor(null)}
+            onBankVerification={openBankVerification}
+            actionLoading={actionLoading}
           />
         )}
       </AnimatePresence>
 
       {/* ─── BLOCK MODAL ───────────────────────────────────── */}
-      <AnimatePresence>
-        {blockModal && (
-          <ActionModal
-            title="Block Vendor"
-            description={`Block ${blockModal.businessName}? Vendor will not be able to accept orders.`}
-            value={blockReason}
-            setValue={setBlockReason}
-            placeholder="Enter block reason..."
-            buttonLabel="Block Vendor"
-            danger
-            loading={actionLoading === blockModal._id}
-            onClose={() => {
-              setBlockModal(null);
-              setBlockReason("");
-            }}
-            onSubmit={handleBlock}
-          />
-        )}
-      </AnimatePresence>
+      {/* Block Vendor Dialog */}
+      <AdminConfirmDialog
+        open={!!blockModal}
+        onClose={() => {
+          setBlockModal(null);
+          setBlockReason("");
+        }}
+        onConfirm={(reason) => {
+          setBlockReason(reason);
+          handleBlock();
+        }}
+        title="Block Vendor"
+        message={`Block ${blockModal?.businessName}? The vendor will not be able to accept orders.`}
+        confirmLabel="Block Vendor"
+        requireInput
+        inputLabel="Block Reason"
+        inputPlaceholder="Enter block reason..."
+        tone="danger"
+        loading={actionLoading === blockModal?._id}
+      />
 
-      {/* ─── COMMISSION MODAL ───────────────────────────────── */}
-      <AnimatePresence>
-        {commissionModal && (
-          <CommissionModal
-            vendor={commissionModal}
+      {/* Commission Modal */}
+      <AdminModal
+        open={!!commissionModal}
+        onClose={() => setCommissionModal(null)}
+        title="Update Commission"
+        subtitle={commissionModal?.businessName}
+        icon={Percent}
+        size="sm"
+        footer={
+          <>
+            <button
+              onClick={() => setCommissionModal(null)}
+              className={fmBtnSecondary}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={saveCommission}
+              disabled={actionLoading === commissionModal?._id}
+              className={fmBtnPrimary}
+            >
+              {actionLoading === commissionModal?._id
+                ? "Saving..."
+                : "Save Commission"}
+            </button>
+          </>
+        }
+      >
+        <div className="relative">
+          <input
+            type="number"
+            min="0"
+            max="100"
             value={commissionValue}
-            setValue={setCommissionValue}
-            loading={actionLoading === commissionModal._id}
-            onClose={() => setCommissionModal(null)}
-            onSubmit={saveCommission}
+            onChange={(e) => setCommissionValue(e.target.value)}
+            className={`${fmInputClass} pr-10 text-lg font-bold`}
+            placeholder="Enter commission %"
+          />
+          <Percent className="absolute w-4 h-4 -translate-y-1/2 right-3 top-1/2 text-slate-400" />
+        </div>
+      </AdminModal>
+      <AdminModal
+        open={!!bankVerificationModal}
+        onClose={() => {
+          setBankVerificationModal(null);
+          setBankRemarks("");
+        }}
+        title={
+          bankVerificationModal?.status === "verified"
+            ? "Approve Bank Details"
+            : bankVerificationModal?.status === "rejected"
+              ? "Reject Bank Details"
+              : "Request Bank Correction"
+        }
+        subtitle={bankVerificationModal?.vendor?.businessName}
+        icon={ShieldCheck}
+        size="sm"
+        footer={
+          <>
+            <button
+              onClick={() => {
+                setBankVerificationModal(null);
+                setBankRemarks("");
+              }}
+              className={fmBtnSecondary}
+            >
+              Cancel
+            </button>
+            <button
+              onClick={saveBankVerification}
+              disabled={
+                actionLoading === bankVerificationModal?.vendor?._id
+              }
+              className={
+                bankVerificationModal?.status === "verified"
+                  ? fmBtnPrimary
+                  : fmBtnDanger
+              }
+            >
+              {actionLoading === bankVerificationModal?.vendor?._id
+                ? "Saving..."
+                : "Save Decision"}
+            </button>
+          </>
+        }
+      >
+        {bankVerificationModal?.status !== "verified" && (
+          <textarea
+            value={bankRemarks}
+            onChange={(event) => setBankRemarks(event.target.value)}
+            rows={4}
+            required
+            className={`${fmInputClass} resize-none`}
+            placeholder="Explain what the vendor must correct..."
           />
         )}
-      </AnimatePresence>
+      </AdminModal>
     </div>
   );
 }
@@ -793,7 +894,13 @@ function VendorRow({
 }
 
 /* ─── VENDOR DETAILS DRAWER ───────────────────────────────── */
-function VendorDetailsDrawer({ vendor, loading, onClose }) {
+function VendorDetailsDrawer({
+  vendor,
+  loading,
+  onClose,
+  onBankVerification,
+  actionLoading,
+}) {
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -928,6 +1035,87 @@ function VendorDetailsDrawer({ vendor, loading, onClose }) {
                 <DetailItem label="State" value={vendor.address?.state} />
                 <DetailItem label="Pincode" value={vendor.address?.pincode} />
               </div>
+            </DetailCard>
+
+            {/* Bank Details */}
+            <DetailCard title="Bank & Payout Verification" icon={CreditCard}>
+              {(() => {
+                const bank = vendor.bankDetails || {};
+                const accountNumber = String(bank.accountNumber || "");
+                const masked =
+                  accountNumber &&
+                  (accountNumber.includes("*")
+                    ? accountNumber
+                    : `•••• •••• ${accountNumber.slice(-4)}`);
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <DetailItem
+                        label="Account Holder"
+                        value={bank.accountHolderName}
+                      />
+                      <DetailItem label="Bank Name" value={bank.bankName} />
+                      <DetailItem
+                        label="Account Number"
+                        value={masked || "Not submitted"}
+                      />
+                      <DetailItem label="IFSC Code" value={bank.ifscCode} />
+                      <DetailItem label="Branch" value={bank.branchName} />
+                      <DetailItem label="UPI ID" value={bank.upiId} />
+                      <DetailItem
+                        label="Verification Status"
+                        value={bank.verificationStatus?.replaceAll("_", " ") || "not submitted"}
+                      />
+                      <DetailItem
+                        label="Submitted"
+                        value={
+                          bank.submittedAt
+                            ? new Date(bank.submittedAt).toLocaleString("en-IN")
+                            : "N/A"
+                        }
+                      />
+                    </div>
+                    {bank.verificationRemarks && (
+                      <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                        <strong>Verification remarks:</strong>{" "}
+                        {bank.verificationRemarks}
+                      </p>
+                    )}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <button
+                        type="button"
+                        disabled={actionLoading === vendor._id}
+                        onClick={() =>
+                          onBankVerification(vendor, "verified")
+                        }
+                        className="rounded-xl bg-emerald-600 px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLoading === vendor._id}
+                        onClick={() =>
+                          onBankVerification(vendor, "requires_correction")
+                        }
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-bold text-amber-800 disabled:opacity-50"
+                      >
+                        Request correction
+                      </button>
+                      <button
+                        type="button"
+                        disabled={actionLoading === vendor._id}
+                        onClick={() =>
+                          onBankVerification(vendor, "rejected")
+                        }
+                        className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </DetailCard>
 
             {/* Additional Info */}

@@ -1,4 +1,4 @@
-// models/Category.js (or VendorCategory.js)
+// models/VendorCategory.js
 import mongoose from "mongoose";
 
 const categorySchema = new mongoose.Schema(
@@ -9,6 +9,17 @@ const categorySchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    // Reference to Admin Global Category
+    globalCategoryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FoodCategory",
+      index: true,
+    },
+    globalCategory: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "FoodCategory",
+      index: true,
+    },
     name: {
       type: String,
       required: true,
@@ -17,6 +28,7 @@ const categorySchema = new mongoose.Schema(
     description: {
       type: String,
       default: "",
+      trim: true,
     },
     icon: {
       type: String,
@@ -29,23 +41,40 @@ const categorySchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
-    },
-    // ✅ NEW: Link to global FoodCategory
-    globalCategory: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "FoodCategory",
       index: true,
     },
   },
-  { timestamps: true, versionKey: false },
+  {
+    timestamps: true,
+    versionKey: false,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
+  },
 );
 
-// Compound unique index: vendorId + name
-categorySchema.index({ vendorId: 1, name: 1 }, { unique: true });
+// Pre-save hook to ensure globalCategory and globalCategoryId remain identical
+categorySchema.pre("save", function (next) {
+  if (this.globalCategoryId && !this.globalCategory) {
+    this.globalCategory = this.globalCategoryId;
+  } else if (this.globalCategory && !this.globalCategoryId) {
+    this.globalCategoryId = this.globalCategory;
+  }
+  next();
+});
 
-// Optional: index for globalCategory if you frequently query by it
-categorySchema.index({ globalCategory: 1 });
+// Compound unique indexes: prevent adding the same global category to a store multiple times
+categorySchema.index(
+  { vendorId: 1, globalCategoryId: 1 },
+  { unique: true, sparse: true },
+);
+categorySchema.index(
+  { vendorId: 1, globalCategory: 1 },
+  { unique: true, sparse: true },
+);
+categorySchema.index({ vendorId: 1, name: 1 });
+categorySchema.index({ vendorId: 1, isActive: 1 });
 
 const Category =
   mongoose.models.Category || mongoose.model("Category", categorySchema);
+
 export default Category;

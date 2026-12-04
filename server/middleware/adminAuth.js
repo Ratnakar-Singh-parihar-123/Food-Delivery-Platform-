@@ -3,10 +3,41 @@ import Admin from "../models/admin.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 
+const rolePermissions = {
+  super_admin: ["*"],
+  finance_admin: [
+    "financial:read",
+    "financial:write",
+    "payments:read",
+    "payments:manage",
+  ],
+  operations_admin: [
+    "orders:read",
+    "orders:manage",
+    "orders:exception_cancel",
+    "gallery:moderate",
+  ],
+  support_admin: ["orders:read", "refunds:read"],
+};
+
+export const adminHasPermission = (admin, permission) =>
+  Boolean(
+    admin &&
+    (rolePermissions[admin.role]?.includes("*") ||
+      rolePermissions[admin.role]?.includes(permission) ||
+      admin.permissions?.includes(permission)),
+  );
+
+export const requireAdminPermission = (permission) =>
+  asyncHandler(async (req, res, next) => {
+    if (!adminHasPermission(req.admin, permission)) {
+      throw new ApiError(403, "You do not have permission for this action");
+    }
+    next();
+  });
+
 export const protectAdmin = asyncHandler(async (req, res, next) => {
   let token;
-  console.log("Authorization:", req.headers.authorization);
-  console.log("Cookie:", req.cookies);
 
   /* Authorization header */
 
@@ -21,7 +52,6 @@ export const protectAdmin = asyncHandler(async (req, res, next) => {
   if (!token && req.cookies?.adminToken) {
     token = req.cookies.adminToken;
   }
-  console.log("TOKEN:", token);
 
   if (!token) {
     throw new ApiError(401, "Admin login required");

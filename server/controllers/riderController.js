@@ -2,6 +2,7 @@
 
 import Rider from "../models/rider.js";
 import RiderDocument from "../models/RiderDocument.js";
+import RiderPayout from "../models/RiderPayout.js";
 import Order from "../models/order.js";
 import Delivery from "../models/Delivery.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -12,7 +13,7 @@ import crypto from "crypto";
 
 // ─── Helper: Get Socket.IO instance ─────────────────────
 const getIO = (req) => {
-  return req.app?.get("io");
+  return typeof req.app?.get === "function" ? req.app.get("io") : null;
 };
 
 // ─── 1. SEND OTP ──────────────────────────────────────────
@@ -372,20 +373,47 @@ export const adminUpdateRiderStatus = asyncHandler(async (req, res) => {
 // ─── 7. RIDER LOGIN (with status check) ────────────────────
 export const riderLogin = asyncHandler(async (req, res) => {
   const { phone, password } = req.body;
+  if (!phone || !password) {
+    throw new ApiError(400, "Phone and password are required");
+  }
 
-  const rider = await Rider.findOne({ phone }).select("+password");
+  const rider = await Rider.findOne({ phone: phone.trim() }).select("+password");
   if (!rider) throw new ApiError(401, "Invalid credentials");
 
+  if (rider.isBlocked) {
+    throw new ApiError(403, rider.blockReason || "Rider account is blocked");
+  }
+
+  if (!rider.isActive) {
+    throw new ApiError(403, "Rider account is inactive");
+  }
+
   if (!rider.isPhoneVerified) throw new ApiError(403, "Phone not verified");
+
   if (rider.approvalStatus !== "approved") {
     throw new ApiError(403, `Your account is ${rider.approvalStatus}`);
   }
 
-  const isMatch = await rider.comparePassword(password);
-  if (!isMatch) throw new ApiError(401, "Invalid credentials");
+  if (rider.lockUntil && rider.lockUntil > Date.now()) {
+    throw new ApiError(423, "Account temporarily locked. Try again later.");
+  }
 
+  const isMatch = await rider.comparePassword(password);
+  if (!isMatch) {
+    rider.failedLoginAttempts = (rider.failedLoginAttempts || 0) + 1;
+    if (rider.failedLoginAttempts >= 5) {
+      rider.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      rider.failedLoginAttempts = 0;
+    }
+    await rider.save({ validateBeforeSave: false });
+    throw new ApiError(401, "Invalid credentials");
+  }
+
+  rider.failedLoginAttempts = 0;
+  rider.lockUntil = null;
   rider.lastLoginAt = new Date();
-  await rider.save();
+  rider.lastLoginIp = req.ip || req.headers["x-forwarded-for"] || "";
+  await rider.save({ validateBeforeSave: false });
 
   const token = generateToken(rider._id, "rider");
 
@@ -435,7 +463,7 @@ export const updateRiderLocation = asyncHandler(async (req, res) => {
     if (io) {
       const orderId = activeDelivery.orderId?._id || activeDelivery.orderId;
       if (orderId) {
-        io.to(orderId.toString()).emit("rider:location", {
+        io.to(`order:${orderId}`).emit("rider:location", {
           latitude,
           longitude,
           riderId: rider._id,
@@ -667,5 +695,148 @@ export const updateRiderProfile = asyncHandler(async (req, res) => {
     success: true,
     message: "Profile updated successfully",
     data: { rider: rider.toSafeObject() },
+  });
+});
+
+// ─── 17. CHANGE RIDER PASSWORD ──────────────────────────────
+export const changeRiderPassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+  const riderId = req.user.id || req.user._id;
+
+  if (!currentPassword || !newPassword) {
+    throw new ApiError(400, "Current and new password are required");
+  }
+  if (newPassword.length < 8) {
+    throw new ApiError(400, "New password must be at least 8 characters");
+  }
+
+  const rider = await Rider.findById(riderId).select("+password");
+  if (!rider) throw new ApiError(404, "Rider not found");
+
+  const isMatch = await rider.comparePassword(currentPassword);
+  if (!isMatch) throw new ApiError(401, "Current password is incorrect");
+
+  rider.password = newPassword;
+  rider.passwordChangedAt = new Date();
+  await rider.save();
+
+  res.status(200).json({
+    success: true,
+    message: "Password changed successfully",
+  });
+});
+
+// ─── 18. GET BANK DETAILS ───────────────────────────────────
+export const getBankDetails = asyncHandler(async (req, res) => {
+  const riderId = req.user.id || req.user._id;
+  const rider = await Rider.findById(riderId).select("+bankDetails.accountNumber");
+  if (!rider) throw new ApiError(404, "Rider not found");
+
+  res.status(200).json({
+    success: true,
+    data: { bankDetails: rider.bankDetails || {} },
+  });
+});
+
+// ─── 19. ADD / UPDATE BANK DETAILS ──────────────────────────
+export const addBankDetails = asyncHandler(async (req, res) => {
+  const riderId = req.user.id || req.user._id;
+  const { accountHolderName, accountNumber, ifscCode, bankName, upiId } = req.body;
+
+  const rider = await Rider.findById(riderId);
+  if (!rider) throw new ApiError(404, "Rider not found");
+
+  rider.bankDetails = {
+    accountHolderName: accountHolderName ? accountHolderName.trim() : rider.bankDetails?.accountHolderName || "",
+    accountNumber: accountNumber ? accountNumber.trim() : rider.bankDetails?.accountNumber || "",
+    ifscCode: ifscCode ? ifscCode.trim().toUpperCase() : rider.bankDetails?.ifscCode || "",
+    bankName: bankName ? bankName.trim() : rider.bankDetails?.bankName || "",
+    upiId: upiId ? upiId.trim().toLowerCase() : rider.bankDetails?.upiId || "",
+    isVerified: false,
+  };
+
+  await rider.save();
+
+  res.status(200).json({
+    success: true,
+    message: "Bank details saved successfully",
+    data: { bankDetails: rider.bankDetails },
+  });
+});
+
+// ─── 20. RIDER REJECT ORDER ─────────────────────────────────
+export const riderRejectOrder = asyncHandler(async (req, res) => {
+  const riderId = req.user.id || req.user._id;
+  const { orderId, reason } = req.body;
+
+  if (!orderId) {
+    throw new ApiError(400, "Order ID is required");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) throw new ApiError(404, "Order not found");
+
+  if (order.rider && order.rider.toString() === riderId.toString()) {
+    if (["picked_up", "on_the_way", "delivered"].includes(order.status)) {
+      throw new ApiError(
+        400,
+        "Cannot reject order that has already been picked up. Please contact support.",
+      );
+    }
+    order.rider = null;
+    order.status = "ready_for_pickup";
+    if (order.timeline) order.timeline.riderAssignedAt = null;
+    await order.save();
+
+    await Delivery.findOneAndDelete({ orderId: order._id, riderId });
+  }
+
+  await Rider.findByIdAndUpdate(riderId, {
+    isAvailable: true,
+    currentOrder: null,
+  });
+
+  const io = getIO(req);
+  if (io) {
+    io.to(`order:${order._id}`).emit("order:updated", order);
+    io.to("role:rider").emit("order:available", { orderId: order._id });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Order rejected and unassigned",
+  });
+});
+
+// ─── 21. REQUEST WITHDRAWAL ─────────────────────────────────
+export const requestWithdrawal = asyncHandler(async (req, res) => {
+  const riderId = req.user.id || req.user._id;
+  const amount = Number(req.body.amount || req.body.amountPaise / 100);
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new ApiError(400, "Valid withdrawal amount is required");
+  }
+
+  const rider = await Rider.findById(riderId);
+  if (!rider) throw new ApiError(404, "Rider not found");
+
+  const now = new Date();
+  const periodStart = new Date(now);
+  periodStart.setUTCHours(0, 0, 0, 0);
+  const periodEnd = new Date(now);
+
+  const payout = await RiderPayout.create({
+    riderId,
+    periodStart,
+    periodEnd,
+    grossEarnings: amount,
+    netPayable: amount,
+    status: "pending",
+  });
+
+  res.status(200).json({
+    success: true,
+    message: "Withdrawal request submitted successfully",
+    data: { payout },
   });
 });

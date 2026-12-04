@@ -16,6 +16,8 @@ const transactionSchema = new mongoose.Schema({
     type: Number,
     required: true,
   },
+  amountPaise: { type: Number, min: 0 },
+  financialSnapshot: { type: mongoose.Schema.Types.Mixed },
 
   type: {
     type: String,
@@ -36,6 +38,7 @@ const transactionSchema = new mongoose.Schema({
   reference: {
     type: String,
   },
+  idempotencyKey: { type: String, unique: true, sparse: true, index: true },
 
   createdAt: {
     type: Date,

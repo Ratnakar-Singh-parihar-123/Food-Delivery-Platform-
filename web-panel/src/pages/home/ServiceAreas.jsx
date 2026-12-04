@@ -1,41 +1,57 @@
 import { motion } from "framer-motion";
-import SectionHeading from "../../components/common/SectionHeading";
-import Button from "../../components/common/Button";
-import { MapPin } from "lucide-react";
-
-const areas = [
-  "Main Market",
-  "College Area",
-  "Hospital Area",
-  "Bus Stand",
-  "Shanti Nagar",
-];
+import { ArrowRight, MapPin, Navigation, Smartphone } from "lucide-react";
 
 export default function ServiceAreas() {
+  const openAppDownload = () =>
+    document
+      .getElementById("download-app")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   return (
-    <section className="py-20 bg-white">
-      <div className="px-4 mx-auto max-w-7xl sm:px-6 lg:px-8">
-        <SectionHeading
-          title="Delivering around your neighbourhood."
-          subtitle="We're expanding – check if we serve your area."
-        />
-        <div className="flex flex-wrap justify-center gap-4 mt-12">
-          {areas.map((area, idx) => (
-            <motion.div
-              key={idx}
-              whileHover={{ scale: 1.05 }}
-              className="flex items-center gap-2 px-6 py-3 bg-gray-100 border border-gray-200 rounded-full shadow-sm"
-            >
-              <MapPin className="w-5 h-5 text-brand-primary" />
-              <span className="font-medium">{area}</span>
-            </motion.div>
-          ))}
-        </div>
-        <div className="mt-10 text-center">
-          <Button variant="secondary" className="text-lg">
-            Check Your Area
-          </Button>
-        </div>
+    <section id="service-areas" className="fm-area-section">
+      <div className="fm-area-section__inner">
+        <motion.div
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          className="fm-area-section__copy"
+        >
+          <span className="fm-section-eyebrow">
+            <MapPin size={15} /> Around your neighbourhood
+          </span>
+          <h2>Good things start close to home.</h2>
+          <p>
+            Service availability can vary by location. Choose your delivery
+            address in the FoodMitra app to see what is available near you.
+          </p>
+          <button type="button" onClick={openAppDownload}>
+            Get the FoodMitra app <ArrowRight size={17} />
+          </button>
+        </motion.div>
+
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          whileInView={{ opacity: 1, scale: 1 }}
+          viewport={{ once: true }}
+          className="fm-area-section__visual"
+          aria-label="Illustration of choosing a delivery location"
+        >
+          <div className="fm-area-section__map">
+            <span className="fm-area-section__road fm-area-section__road--one" />
+            <span className="fm-area-section__road fm-area-section__road--two" />
+            <span className="fm-area-section__road fm-area-section__road--three" />
+            <span className="fm-area-section__block fm-area-section__block--one" />
+            <span className="fm-area-section__block fm-area-section__block--two" />
+            <span className="fm-area-section__block fm-area-section__block--three" />
+            <span className="fm-area-section__pin"><MapPin size={24} /></span>
+            <span className="fm-area-section__location">
+              <Navigation size={15} /> Set your delivery location
+            </span>
+            <span className="fm-area-section__hint">
+              <Smartphone size={17} /> Availability shown in the app
+            </span>
+          </div>
+        </motion.div>
       </div>
     </section>
   );

@@ -15,7 +15,7 @@ const notificationReadSchema = new mongoose.Schema(
 
     userType: {
       type: String,
-      enum: ["customer", "rider", "vendor", "admin"],
+      enum: ["customer", "rider", "vendor", "admin", "houseTiffin"],
       required: true,
     },
 

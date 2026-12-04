@@ -1,5 +1,5 @@
 // screens/partner/OrderDetailScreen.js
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,43 +10,46 @@ import {
   StatusBar,
   Animated,
   Dimensions,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import { formatMoney, normalizeTiffinOrder } from '../../utils/tiffinOrder';
 
-const { width, height } = Dimensions.get('window');
-
-// ─── FALLBACK DATA ──────────────────────────────────────────
-const FALLBACK_ORDER = {
-  id: 'ORD-001',
-  customer: 'Rajesh Kumar',
-  avatar: 'https://ui-avatars.com/api/?name=Rajesh+Kumar&background=random',
-  items: '2 x Thali + 1 x Chai',
-  time: '10:30 AM',
-  status: 'preparing',
-  total: '₹240',
-  address: '123, MG Road, Indore',
-  phone: '+91 98765 43210',
-  instructions: 'Extra spicy please',
-  itemsList: [
-    { name: 'Thali', qty: 2, price: 120 },
-    { name: 'Chai', qty: 1, price: 20 },
-  ],
-  coverImage:
-    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=800&q=80',
-};
+const { height } = Dimensions.get('window');
 
 // ─── MAIN COMPONENT ────────────────────────────────────────
 const OrderDetailScreen = ({ navigation, route }) => {
-  // Merge passed order with fallback – ensures every property exists
-  const passedOrder = route.params?.order || {};
-  const orderData = { ...FALLBACK_ORDER, ...passedOrder };
+  const [orderData, setOrderData] = useState(
+    route.params?.order ? normalizeTiffinOrder(route.params.order) : null,
+  );
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
 
   // ─── ANIMATIONS ────────────────────────────────────────────
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
+
+  useEffect(() => {
+    const loadOrder = async () => {
+      try {
+        const orderId =
+          route.params?.order?._id || route.params?.order?.id;
+        if (!orderId) throw new Error('Order ID is missing');
+        const response = await tiffinHouseApi.getOrder(orderId);
+        setOrderData(normalizeTiffinOrder(response.data?.data));
+      } catch (error) {
+        Alert.alert('Order unavailable', error.message || 'Unable to load order');
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadOrder();
+  }, [route.params?.order]);
 
   useEffect(() => {
     Animated.parallel([
@@ -61,24 +64,58 @@ const OrderDetailScreen = ({ navigation, route }) => {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideAnim]);
+
+  const handleAction = async action => {
+    if (!orderData || busy) return;
+    setBusy(true);
+    try {
+      let response;
+      if (action === 'accept') {
+        response = await tiffinHouseApi.acceptOrder(orderData.id);
+      } else if (action === 'reject') {
+        response = await tiffinHouseApi.rejectOrder(
+          orderData.id,
+          'Rejected by kitchen',
+        );
+      } else if (action === 'cancel') {
+        response = await tiffinHouseApi.cancelOrder(
+          orderData.id,
+          'Cancelled by kitchen',
+        );
+      } else {
+        response = await tiffinHouseApi.updateOrderStatus(orderData.id, action);
+      }
+      setOrderData(normalizeTiffinOrder(response.data?.data));
+    } catch (error) {
+      Alert.alert('Order update failed', error.message || 'Refresh and retry');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // ─── STATUS HELPERS ──────────────────────────────────────
-  const statusColor =
+  const statusColor = !orderData
+    ? COLORS.muted
+    :
     orderData.status === 'preparing'
       ? '#f59e0b'
-      : orderData.status === 'ready'
+      : orderData.status === 'ready_for_pickup'
       ? '#3b82f6'
       : orderData.status === 'delivered'
       ? '#22c55e'
-      : orderData.status === 'cancelled'
+      : ['cancelled', 'rejected'].includes(orderData.status)
       ? '#ef4444'
-      : '#8b5cf6';
+      : orderData.status === 'placed'
+      ? '#8b5cf6'
+      : '#3b82f6';
 
-  const statusIcon =
+  const statusIcon = !orderData
+    ? 'help-circle'
+    :
     orderData.status === 'preparing'
       ? 'time'
-      : orderData.status === 'ready'
+      : orderData.status === 'ready_for_pickup'
       ? 'checkmark-circle'
       : orderData.status === 'delivered'
       ? 'checkmark-done'
@@ -86,21 +123,64 @@ const OrderDetailScreen = ({ navigation, route }) => {
       ? 'close-circle'
       : 'help-circle';
 
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+      </SafeAreaView>
+    );
+  }
+  if (!orderData) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.backBtnEmpty}>
+          <Ionicons name="arrow-back" size={24} color={COLORS.title} />
+        </Pressable>
+        <Text style={styles.emptyText}>Order details are unavailable.</Text>
+      </SafeAreaView>
+    );
+  }
+
   const statusSteps = [
-    { label: 'Order Placed', time: '10:30 AM', completed: true },
+    {
+      label: 'Order Placed',
+      time: orderData.createdAt
+        ? new Date(orderData.createdAt).toLocaleString()
+        : '',
+      completed: true,
+    },
     {
       label: 'Preparing',
-      time: '10:45 AM',
-      completed: orderData.status !== 'upcoming',
+      time: orderData.timeline?.preparationStartedAt
+        ? new Date(orderData.timeline.preparationStartedAt).toLocaleString()
+        : '',
+      completed: [
+        'preparing',
+        'ready_for_pickup',
+        'rider_assigned',
+        'picked_up',
+        'on_the_way',
+        'delivered',
+      ].includes(orderData.status),
     },
     {
       label: 'Ready',
-      time: '11:00 AM',
-      completed: ['ready', 'delivered'].includes(orderData.status),
+      time: orderData.timeline?.readyAt
+        ? new Date(orderData.timeline.readyAt).toLocaleString()
+        : '',
+      completed: [
+        'ready_for_pickup',
+        'rider_assigned',
+        'picked_up',
+        'on_the_way',
+        'delivered',
+      ].includes(orderData.status),
     },
     {
       label: 'Delivered',
-      time: '11:30 AM',
+      time: orderData.timeline?.deliveredAt
+        ? new Date(orderData.timeline.deliveredAt).toLocaleString()
+        : '',
       completed: orderData.status === 'delivered',
     },
   ];
@@ -121,7 +201,11 @@ const OrderDetailScreen = ({ navigation, route }) => {
         {/* ─── COVER IMAGE HEADER ──────────────────────────── */}
         <View style={styles.coverContainer}>
           <Image
-            source={{ uri: orderData.coverImage }}
+            source={
+              orderData.items?.[0]?.image
+                ? { uri: orderData.items[0].image }
+                : require('../../assets/logo.png')
+            }
             style={styles.coverImage}
             onError={() => console.warn('Cover image failed to load')}
           />
@@ -135,7 +219,7 @@ const OrderDetailScreen = ({ navigation, route }) => {
           </Pressable>
           {/* Order ID & Status */}
           <View style={styles.coverFooter}>
-            <Text style={styles.coverOrderId}>#{orderData.id}</Text>
+            <Text style={styles.coverOrderId}>#{orderData.displayId}</Text>
             <View
               style={[
                 styles.coverStatusBadge,
@@ -160,13 +244,13 @@ const OrderDetailScreen = ({ navigation, route }) => {
           <View style={styles.card}>
             <View style={styles.customerRow}>
               <Image
-                source={{ uri: orderData.avatar }}
+                source={require('../../assets/logo.png')}
                 style={styles.avatar}
                 onError={() => console.warn('Avatar failed to load')}
               />
               <View style={styles.customerInfo}>
-                <Text style={styles.customerName}>{orderData.customer}</Text>
-                <Text style={styles.customerPhone}>{orderData.phone}</Text>
+                <Text style={styles.customerName}>{orderData.customerName}</Text>
+                <Text style={styles.customerPhone}>{orderData.customerPhone}</Text>
               </View>
               <View style={styles.timeBadge}>
                 <Ionicons name="time-outline" size={12} color={COLORS.muted} />
@@ -179,7 +263,9 @@ const OrderDetailScreen = ({ navigation, route }) => {
                 size={18}
                 color={COLORS.primary}
               />
-              <Text style={styles.addressText}>{orderData.address}</Text>
+              <Text style={styles.addressText}>
+                {orderData.addressText || 'Address unavailable'}
+              </Text>
             </View>
           </View>
 
@@ -232,27 +318,29 @@ const OrderDetailScreen = ({ navigation, route }) => {
           {/* Items */}
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Order Items</Text>
-            {orderData.itemsList ? (
-              orderData.itemsList.map((item, idx) => (
+            {orderData.items?.length ? (
+              orderData.items.map((item, idx) => (
                 <View key={idx} style={styles.itemRow}>
                   <View style={styles.itemLeft}>
-                    <Text style={styles.itemQty}>{item.qty}x</Text>
+                    <Text style={styles.itemQty}>{item.quantity}x</Text>
                     <Text style={styles.itemName}>{item.name}</Text>
                   </View>
-                  <Text style={styles.itemPrice}>₹{item.price * item.qty}</Text>
+                  <Text style={styles.itemPrice}>
+                    {formatMoney(item.totalPrice)}
+                  </Text>
                 </View>
               ))
             ) : (
-              <Text style={styles.itemName}>{orderData.items}</Text>
+              <Text style={styles.itemName}>No item details</Text>
             )}
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>Total</Text>
-              <Text style={styles.totalAmount}>{orderData.total}</Text>
+              <Text style={styles.totalAmount}>{orderData.totalText}</Text>
             </View>
           </View>
 
           {/* Instructions */}
-          {orderData.instructions && (
+          {orderData.customerNote && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Special Instructions</Text>
               <View style={styles.instructionBox}>
@@ -262,7 +350,7 @@ const OrderDetailScreen = ({ navigation, route }) => {
                   color={COLORS.primary}
                 />
                 <Text style={styles.instructionsText}>
-                  {orderData.instructions}
+                  {orderData.customerNote}
                 </Text>
               </View>
             </View>
@@ -270,58 +358,41 @@ const OrderDetailScreen = ({ navigation, route }) => {
 
           {/* Action Buttons */}
           <View style={styles.actionContainer}>
-            {orderData.status === 'preparing' && (
+            {orderData.status === 'placed' && (
               <>
                 <Pressable
-                  style={({ pressed }) => [
-                    styles.actionBtn,
-                    { backgroundColor: COLORS.success },
-                    pressed && styles.actionPressed,
-                  ]}
-                  onPress={() => alert('Mark as ready')}
+                  style={[styles.actionBtn, { backgroundColor: COLORS.success }]}
+                  disabled={busy}
+                  onPress={() => handleAction('accept')}
                 >
                   <LinearGradient
                     colors={[COLORS.success, '#16a34a']}
                     style={styles.actionGradient}
                   >
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={20}
-                      color={COLORS.white}
-                    />
-                    <Text style={styles.actionText}>Mark Ready</Text>
+                    <Ionicons name="checkmark-circle" size={20} color={COLORS.white} />
+                    <Text style={styles.actionText}>Accept Order</Text>
                   </LinearGradient>
                 </Pressable>
                 <Pressable
-                  style={({ pressed }) => [
-                    styles.actionBtn,
-                    { backgroundColor: '#ef4444' },
-                    pressed && styles.actionPressed,
-                  ]}
-                  onPress={() => alert('Cancel order')}
+                  style={[styles.actionBtn, { backgroundColor: '#ef4444' }]}
+                  disabled={busy}
+                  onPress={() => handleAction('reject')}
                 >
                   <LinearGradient
                     colors={['#ef4444', '#dc2626']}
                     style={styles.actionGradient}
                   >
-                    <Ionicons
-                      name="close-circle"
-                      size={20}
-                      color={COLORS.white}
-                    />
-                    <Text style={styles.actionText}>Cancel</Text>
+                    <Ionicons name="close-circle" size={20} color={COLORS.white} />
+                    <Text style={styles.actionText}>Reject Order</Text>
                   </LinearGradient>
                 </Pressable>
               </>
             )}
-            {orderData.status === 'upcoming' && (
+            {orderData.status === 'confirmed' && (
               <Pressable
-                style={({ pressed }) => [
-                  styles.actionBtn,
-                  { backgroundColor: COLORS.primary },
-                  pressed && styles.actionPressed,
-                ]}
-                onPress={() => alert('Start preparing')}
+                style={[styles.actionBtn, { backgroundColor: COLORS.primary }]}
+                disabled={busy}
+                onPress={() => handleAction('preparing')}
               >
                 <LinearGradient
                   colors={[COLORS.primary, COLORS.primaryDark]}
@@ -331,6 +402,34 @@ const OrderDetailScreen = ({ navigation, route }) => {
                   <Text style={styles.actionText}>Start Preparing</Text>
                 </LinearGradient>
               </Pressable>
+            )}
+            {orderData.status === 'preparing' && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.actionBtn,
+                  { backgroundColor: COLORS.success },
+                  pressed && styles.actionPressed,
+                ]}
+                disabled={busy}
+                onPress={() => handleAction('ready_for_pickup')}
+              >
+                <LinearGradient
+                  colors={[COLORS.success, '#16a34a']}
+                  style={styles.actionGradient}
+                >
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={20}
+                    color={COLORS.white}
+                  />
+                  <Text style={styles.actionText}>Ready for Pickup</Text>
+                </LinearGradient>
+              </Pressable>
+            )}
+            {orderData.status === 'ready_for_pickup' && (
+              <Text style={styles.waitingText}>
+                Waiting for rider pickup. Delivery completion is confirmed by the rider.
+              </Text>
             )}
           </View>
         </Animated.View>
@@ -342,6 +441,9 @@ const OrderDetailScreen = ({ navigation, route }) => {
 // ─── STYLES ──────────────────────────────────────────────
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
+  loader: { flex: 1, marginTop: 40 },
+  emptyText: { marginTop: 24, textAlign: 'center', color: COLORS.muted },
+  backBtnEmpty: { padding: 16 },
   container: { flex: 1 },
 
   // ─── COVER ──────────────────────────────────────────────

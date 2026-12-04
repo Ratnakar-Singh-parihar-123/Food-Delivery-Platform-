@@ -1,5 +1,5 @@
 // screens/partner/ProfileScreen.js
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -10,24 +10,18 @@ import {
   Alert,
   Image,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
 import { clearAll } from '../../utils/storage';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import { disconnectTiffinHouseSocket } from '../../api/tiffinHouseSocket';
 
 const COVER_IMAGE =
   'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=800&q=80';
-const AVATAR_URL =
-  'https://ui-avatars.com/api/?name=Tiffin+House&background=ff5a1f&color=fff&size=200';
-
-const STATS = [
-  { label: 'Rating', value: '4.8 ⭐', icon: 'star' },
-  { label: 'Orders', value: '1,234', icon: 'receipt' },
-  { label: 'Earnings', value: '₹45.2K', icon: 'cash' },
-];
-
 const MENU_SECTIONS = [
   {
     title: 'Account',
@@ -38,7 +32,6 @@ const MENU_SECTIONS = [
         screen: 'KitchenProfile',
       },
       { icon: 'time', label: 'Working Hours', screen: 'WorkingHours' },
-      { icon: 'location', label: 'Service Area', screen: 'ServiceArea' },
       { icon: 'cash', label: 'Total Earnings', screen: 'Earnings' }, // ✅ NEW
     ],
   },
@@ -46,7 +39,6 @@ const MENU_SECTIONS = [
     title: 'Settings',
     items: [
       { icon: 'card', label: 'Bank / UPI', screen: 'BankDetails' },
-      { icon: 'document-text', label: 'Documents', screen: 'Documents' },
       {
         icon: 'notifications',
         label: 'Notifications',
@@ -65,6 +57,31 @@ const MENU_SECTIONS = [
 
 const ProfileScreen = ({ navigation }) => {
   const [refreshing, setRefreshing] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [earnings, setEarnings] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const [profileResponse, earningsResponses] = await Promise.all([
+        tiffinHouseApi.getProfile(),
+        tiffinHouseApi.getEarnings(),
+      ]);
+      setProfile(profileResponse.data?.data || {});
+      setEarnings(
+        Number(earningsResponses?.[3]?.data?.data?.totalEarnings || 0),
+      );
+    } catch (error) {
+      Alert.alert('Profile unavailable', error.message || 'Unable to load account');
+    } finally {
+      setRefreshing(false);
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    loadProfile();
+  }, [loadProfile]);
 
   const handleLogout = async () => {
     Alert.alert('Logout', 'Are you sure you want to logout?', [
@@ -73,6 +90,7 @@ const ProfileScreen = ({ navigation }) => {
         text: 'Logout',
         style: 'destructive',
         onPress: async () => {
+          disconnectTiffinHouseSocket();
           await clearAll();
           // ✅ Reset navigation stack to Auth
           navigation.reset({
@@ -84,9 +102,9 @@ const ProfileScreen = ({ navigation }) => {
     ]);
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     setRefreshing(true);
-    setTimeout(() => setRefreshing(false), 1200);
+    await loadProfile();
   };
 
   return (
@@ -117,10 +135,18 @@ const ProfileScreen = ({ navigation }) => {
             style={styles.coverGradient}
           />
           <View style={styles.avatarWrapper}>
-            <Image source={{ uri: AVATAR_URL }} style={styles.avatar} />
+            {profile?.profileImage ? (
+              <Image source={{ uri: profile.profileImage }} style={styles.avatar} />
+            ) : (
+              <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                <Ionicons name="storefront-outline" size={38} color={COLORS.primary} />
+              </View>
+            )}
             <Pressable
               style={styles.editAvatarBtn}
-              onPress={() => alert('Change photo')}
+              onPress={() =>
+                navigation.navigate('KitchenProfile')
+              }
             >
               <Ionicons name="camera" size={14} color={COLORS.white} />
             </Pressable>
@@ -129,16 +155,35 @@ const ProfileScreen = ({ navigation }) => {
 
         {/* Profile Info */}
         <View style={styles.profileInfo}>
-          <Text style={styles.profileName}>Tiffin House</Text>
-          <Text style={styles.profileSub}>⭐ 4.8 · 120 ratings</Text>
-          <View style={styles.statsRow}>
-            {STATS.map((stat, idx) => (
-              <View key={idx} style={styles.statItem}>
-                <Text style={styles.statValue}>{stat.value}</Text>
-                <Text style={styles.statLabel}>{stat.label}</Text>
+          {loading && !profile ? (
+            <ActivityIndicator color={COLORS.primary} />
+          ) : (
+            <>
+              <Text style={styles.profileName}>
+                {profile?.businessName || 'Complete your business profile'}
+              </Text>
+              <Text style={styles.profileSub}>
+                {profile?.kyc?.status
+                  ? `KYC ${profile.kyc.status}`
+                  : 'Business profile setup required'}
+              </Text>
+              <View style={styles.statsRow}>
+                {[
+                  {
+                    label: 'Rating',
+                    value: Number(profile?.rating || 0).toFixed(1),
+                  },
+                  { label: 'Orders', value: String(profile?.totalOrders || 0) },
+                  { label: 'Earnings', value: `₹${earnings.toFixed(2)}` },
+                ].map((stat, idx) => (
+                  <View key={idx} style={styles.statItem}>
+                    <Text style={styles.statValue}>{stat.value}</Text>
+                    <Text style={styles.statLabel}>{stat.label}</Text>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
+            </>
+          )}
         </View>
 
         {/* Menu Sections */}
@@ -219,6 +264,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.15,
     shadowRadius: 8,
     elevation: 6,
+  },
+  avatarPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.soft,
   },
   editAvatarBtn: {
     position: 'absolute',

@@ -9,22 +9,67 @@ import {
   Pressable,
   StatusBar,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const BankDetailsScreen = ({ navigation }) => {
   const [bank, setBank] = useState({
-    accountHolder: 'Rajesh Kumar',
-    bankName: 'State Bank of India',
-    accountNumber: '1234567890',
-    ifsc: 'SBIN0001234',
-    upi: 'rajesh@upi',
+    accountHolderName: '',
+    bankName: '',
+    accountNumber: '',
+    ifscCode: '',
+    upiId: '',
   });
+  const [hasBankDetails, setHasBankDetails] = useState(false);
+  const [isVerified, setIsVerified] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
-    Alert.alert('Success', 'Bank details updated!');
+  const loadBankDetails = async () => {
+    setLoading(true);
+    try {
+      const response = await tiffinHouseApi.getBankDetails();
+      const data = response.data?.data || {};
+      setBank({
+        accountHolderName: data.accountHolderName || '',
+        bankName: data.bankName || '',
+        accountNumber: data.accountNumber || '',
+        ifscCode: data.ifscCode || '',
+        upiId: data.upiId || '',
+      });
+      setHasBankDetails(Boolean(data.accountNumber || data.upiId));
+      setIsVerified(Boolean(data.isVerified));
+    } catch (error) {
+      Alert.alert('Bank details unavailable', error.message || 'Unable to load details');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  React.useEffect(() => {
+    loadBankDetails();
+  }, []);
+
+  const handleSave = async () => {
+    if (!bank.accountHolderName.trim() || !bank.accountNumber.trim() || !bank.ifscCode.trim()) {
+      Alert.alert('Missing details', 'Account holder, account number and IFSC are required.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const response = await tiffinHouseApi.saveBankDetails(bank, hasBankDetails);
+      setHasBankDetails(true);
+      setIsVerified(Boolean(response.data?.data?.isVerified));
+      Alert.alert('Saved', 'Bank details saved. Provider verification has not been confirmed.');
+    } catch (error) {
+      Alert.alert('Save failed', error.message || 'Unable to save bank details');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -38,14 +83,17 @@ const BankDetailsScreen = ({ navigation }) => {
         <View style={{ width: 40 }} />
       </View>
 
+      {loading ? (
+        <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+      ) : (
       <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <View style={styles.field}>
             <Text style={styles.label}>Account Holder Name</Text>
             <TextInput
               style={styles.input}
-              value={bank.accountHolder}
-              onChangeText={text => setBank({ ...bank, accountHolder: text })}
+              value={bank.accountHolderName}
+              onChangeText={text => setBank({ ...bank, accountHolderName: text })}
             />
           </View>
 
@@ -72,8 +120,8 @@ const BankDetailsScreen = ({ navigation }) => {
             <Text style={styles.label}>IFSC Code</Text>
             <TextInput
               style={styles.input}
-              value={bank.ifsc}
-              onChangeText={text => setBank({ ...bank, ifsc: text })}
+              value={bank.ifscCode}
+              onChangeText={text => setBank({ ...bank, ifscCode: text })}
               autoCapitalize="characters"
             />
           </View>
@@ -88,17 +136,28 @@ const BankDetailsScreen = ({ navigation }) => {
             <Text style={styles.label}>UPI ID</Text>
             <TextInput
               style={styles.input}
-              value={bank.upi}
-              onChangeText={text => setBank({ ...bank, upi: text })}
+              value={bank.upiId}
+              onChangeText={text => setBank({ ...bank, upiId: text })}
               placeholder="e.g. name@upi"
             />
           </View>
 
-          <Pressable style={styles.saveBtn} onPress={handleSave}>
-            <Text style={styles.saveText}>Save Details</Text>
+          <Text style={styles.verificationStatus}>
+            Provider verification: {isVerified ? 'Verified' : 'Not verified'}
+          </Text>
+
+          <Pressable
+            style={styles.saveBtn}
+            onPress={handleSave}
+            disabled={saving}
+          >
+            <Text style={styles.saveText}>
+              {saving ? 'Saving...' : 'Save Details'}
+            </Text>
           </Pressable>
         </View>
       </ScrollView>
+      )}
     </SafeAreaView>
   );
 };
@@ -155,6 +214,8 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   saveText: { color: COLORS.white, fontSize: 16, fontWeight: '700' },
+  verificationStatus: { color: COLORS.muted, fontSize: 13, marginTop: 4 },
+  loader: { flex: 1, marginTop: 40 },
 });
 
 export default BankDetailsScreen;

@@ -9,16 +9,12 @@ import SearchScreen from '../screens/SearchScreen';
 import OrdersScreen from '../screens/OrdersScreen';
 import ProfileScreen from '../screens/profile/ProfileScreen';
 import FloatingCartBar from '../screens/FloatingCartBar';
+import AllCategoriesScreen from '../screens/Category/AllCategoriesScreen';
 
 import BottomTabBar from '../components/BottomTabBar';
 
 const Tab = createBottomTabNavigator();
-const TAB_ICONS = {
-  Home: ['home', 'home-outline'],
-  Search: ['search', 'search-outline'],
-  Orders: ['receipt', 'receipt-outline'],
-  Profile: ['person', 'person-outline'],
-};
+const renderTabBar = props => <BottomTabBar {...props} />;
 
 export default function MainTabs() {
   return (
@@ -29,12 +25,13 @@ export default function MainTabs() {
           headerShown: false,
           lazy: true,
         }}
-        tabBar={props => <BottomTabBar {...props} />}
+        tabBar={renderTabBar}
       >
         <Tab.Screen name="Home" component={CustomerHomeScreen} />
         <Tab.Screen name="Search" component={SearchScreen} />
         <Tab.Screen name="Orders" component={OrdersScreen} />
         <Tab.Screen name="Profile" component={ProfileScreen} />
+        <Tab.Screen name="Categories" component={AllCategoriesScreen} />
       </Tab.Navigator>
       <FloatingCartBar />
     </View>
@@ -44,17 +41,5 @@ export default function MainTabs() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  tabBar: {
-    height: 70,
-    paddingTop: 7,
-    paddingBottom: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#eee5df',
-    backgroundColor: '#ffffff',
-  },
-  tabLabel: {
-    fontSize: 9,
-    fontWeight: '800',
   },
 });

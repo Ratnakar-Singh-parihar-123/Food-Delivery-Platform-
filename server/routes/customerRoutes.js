@@ -85,7 +85,7 @@ router.patch(
 );
 router.patch("/profile/skip", skipCustomerProfile);
 router.delete("/profile/image", deleteCustomerProfileImage);
-router.get("/popular/foods/nearby", protectCustomer, getNearbyPopularFoods);
+router.get("/popular/foods/nearby", getNearbyPopularFoods);
 
 // ─── Address routes ──────────────────────────────────────
 router.get("/addresses", getAddresses);

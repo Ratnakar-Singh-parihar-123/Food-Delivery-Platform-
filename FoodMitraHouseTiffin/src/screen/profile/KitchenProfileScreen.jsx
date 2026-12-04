@@ -10,26 +10,166 @@ import {
   StatusBar,
   Image,
   Alert,
+  ActivityIndicator,
+  Platform,
+  PermissionsAndroid,
 } from 'react-native';
+import Geolocation from '@react-native-community/geolocation';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const KitchenProfileScreen = ({ navigation }) => {
-  const [profile, setProfile] = useState({
-    kitchenName: 'Tiffin House',
-    ownerName: 'Rajesh Kumar',
-    email: 'rajesh@tiffin.com',
-    phone: '+91 98765 43210',
-    address: '123, MG Road, Indore',
-    city: 'Indore',
-    pincode: '452001',
-    description: 'We serve authentic homely meals with love.',
-  });
+  const [profile, setProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [locationLoading, setLocationLoading] = useState(false);
+  const [location, setLocation] = useState(null);
 
-  const handleSave = () => {
-    Alert.alert('Success', 'Profile updated successfully!');
+  const loadProfile = async () => {
+    setLoading(true);
+    try {
+      const response = await tiffinHouseApi.getProfile();
+      const data = response.data?.data || {};
+      setProfile({
+        ...data,
+        email: data.email || '',
+        kitchenName: data.businessName || '',
+        ownerName: `${data.ownerFirstName || ''} ${
+          data.ownerLastName || ''
+        }`.trim(),
+        addressLine:
+          typeof data.address === 'string'
+            ? data.address
+            : data.address?.addressLine || '',
+        houseNumber: data.address?.houseNumber || '',
+        street: data.address?.street || '',
+        area: data.address?.area || '',
+        locality: data.address?.locality || '',
+        fullAddress: data.address?.fullAddress || '',
+        city: data.address?.city || '',
+        state: data.address?.state || '',
+        pincode: data.address?.pincode || '',
+      });
+      const coordinates = data.location?.coordinates;
+      if (
+        Array.isArray(coordinates) &&
+        coordinates.length === 2 &&
+        Number.isFinite(Number(coordinates[1])) &&
+        Number.isFinite(Number(coordinates[0]))
+      ) {
+        setLocation({
+          lat: Number(coordinates[1]),
+          lng: Number(coordinates[0]),
+        });
+      } else if (
+        Number.isFinite(Number(data.latitude)) &&
+        Number.isFinite(Number(data.longitude))
+      ) {
+        setLocation({
+          lat: Number(data.latitude),
+          lng: Number(data.longitude),
+        });
+      }
+    } catch (error) {
+      Alert.alert(
+        'Profile unavailable',
+        error.message || 'Unable to load profile',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  React.useEffect(() => {
+    loadProfile();
+  }, []);
+
+  const captureCurrentLocation = async () => {
+    setLocationLoading(true);
+    try {
+      if (Platform.OS === 'android') {
+        const permission = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        );
+        if (permission !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert(
+            'Location permission denied',
+            'You can still save a manual address.',
+          );
+          return;
+        }
+      }
+      const position = await new Promise((resolve, reject) => {
+        Geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 60000,
+        });
+      });
+      setLocation({
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      });
+    } catch (error) {
+      Alert.alert(
+        'GPS unavailable',
+        error.message || 'Check device location settings and try again.',
+      );
+    } finally {
+      setLocationLoading(false);
+    }
+  };
+
+  const handleSave = async () => {
+    const [ownerFirstName, ...ownerLastName] = profile.ownerName
+      .trim()
+      .split(/\s+/);
+    setSaving(true);
+    try {
+      const response = await tiffinHouseApi.updateProfile({
+        businessName: profile.kitchenName.trim(),
+        ownerFirstName,
+        ownerLastName: ownerLastName.join(' '),
+        email: profile.email?.trim() || undefined,
+        description: profile.description || '',
+        address: {
+          addressLine: profile.addressLine.trim(),
+          landmark: profile.address?.landmark || '',
+          city: profile.city || '',
+          state: profile.state || '',
+          pincode: profile.pincode || '',
+        },
+      });
+      if (location) {
+        await tiffinHouseApi.updateLocation({
+          lat: location.lat,
+          lng: location.lng,
+        });
+      }
+      await tiffinHouseApi.updateAddress({
+        addressLine: profile.addressLine.trim(),
+        houseNumber: profile.houseNumber || '',
+        street: profile.street || '',
+        area: profile.area || '',
+        locality: profile.locality || '',
+        fullAddress: profile.fullAddress || profile.addressLine.trim(),
+        landmark: profile.address?.landmark || '',
+        city: profile.city || '',
+        state: profile.state || '',
+        pincode: profile.pincode || '',
+        country: 'India',
+      });
+      setProfile(current => ({ ...current, ...response.data?.data }));
+      Alert.alert('Saved', 'Business profile updated.');
+    } catch (error) {
+      Alert.alert('Save failed', error.message || 'Unable to update profile');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -43,115 +183,270 @@ const KitchenProfileScreen = ({ navigation }) => {
         <View style={{ width: 40 }} />
       </View>
 
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-        <View style={styles.card}>
-          <View style={styles.avatarContainer}>
-            <Image
-              source={{
-                uri: 'https://ui-avatars.com/api/?name=Tiffin+House&background=ff5a1f&color=fff&size=200',
-              }}
-              style={styles.avatar}
-            />
-            <Pressable style={styles.editPhotoBtn}>
-              <Ionicons name="camera" size={16} color={COLORS.white} />
+      {loading || !profile ? (
+        <ActivityIndicator color={COLORS.primary} style={styles.loader} />
+      ) : (
+        <ScrollView
+          style={styles.container}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.card}>
+            <View style={styles.avatarContainer}>
+              {profile.profileImage ? (
+                <Image
+                  source={{ uri: profile.profileImage }}
+                  style={styles.avatar}
+                />
+              ) : (
+                <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                  <Ionicons
+                    name="storefront-outline"
+                    size={34}
+                    color={COLORS.primary}
+                  />
+                </View>
+              )}
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Kitchen Name</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.kitchenName}
+                onChangeText={text =>
+                  setProfile({ ...profile, kitchenName: text })
+                }
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Owner Name</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.ownerName}
+                onChangeText={text =>
+                  setProfile({ ...profile, ownerName: text })
+                }
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Email</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.email}
+                onChangeText={text => setProfile({ ...profile, email: text })}
+                keyboardType="email-address"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Phone</Text>
+              <TextInput
+                style={styles.input}
+                value={profile.phone || ''}
+                editable={false}
+                keyboardType="phone-pad"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.sectionLabel}>Kitchen Address</Text>
+            </View>
+
+            <View style={styles.row}>
+              <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
+                <Text style={styles.label}>House / Building</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.houseNumber || ''}
+                  onChangeText={text =>
+                    setProfile({ ...profile, houseNumber: text })
+                  }
+                />
+              </View>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={styles.label}>Street</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.street || ''}
+                  onChangeText={text =>
+                    setProfile({ ...profile, street: text })
+                  }
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
+                <Text style={styles.label}>Area</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.area || ''}
+                  onChangeText={text => setProfile({ ...profile, area: text })}
+                />
+              </View>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={styles.label}>Locality</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.locality || ''}
+                  onChangeText={text =>
+                    setProfile({ ...profile, locality: text })
+                  }
+                />
+              </View>
+            </View>
+
+            <View style={styles.locationCard}>
+              <View style={styles.locationHeader}>
+                <View>
+                  <Text style={styles.sectionLabel}>Kitchen Pin</Text>
+                  <Text style={styles.locationStatusText}>
+                    {location
+                      ? `${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}`
+                      : 'No GPS pin saved'}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={captureCurrentLocation}
+                  disabled={locationLoading}
+                  style={styles.locationButton}
+                >
+                  {locationLoading ? (
+                    <ActivityIndicator size="small" color={COLORS.primary} />
+                  ) : (
+                    <Ionicons name="locate" size={18} color={COLORS.primary} />
+                  )}
+                  <Text style={styles.locationButtonText}>
+                    {locationLoading ? 'Locating' : 'Use current'}
+                  </Text>
+                </Pressable>
+              </View>
+              {location ? (
+                <MapView
+                  provider={PROVIDER_GOOGLE}
+                  style={styles.mapPreview}
+                  initialRegion={{
+                    latitude: location.lat,
+                    longitude: location.lng,
+                    latitudeDelta: 0.01,
+                    longitudeDelta: 0.01,
+                  }}
+                  onRegionChangeComplete={region =>
+                    setLocation({
+                      lat: region.latitude,
+                      lng: region.longitude,
+                    })
+                  }
+                >
+                  <Marker
+                    draggable
+                    coordinate={{
+                      latitude: location.lat,
+                      longitude: location.lng,
+                    }}
+                    onDragEnd={event =>
+                      setLocation({
+                        lat: event.nativeEvent.coordinate.latitude,
+                        lng: event.nativeEvent.coordinate.longitude,
+                      })
+                    }
+                  />
+                </MapView>
+              ) : (
+                <View style={styles.mapPlaceholder}>
+                  <Ionicons
+                    name="map-outline"
+                    size={28}
+                    color={COLORS.primary}
+                  />
+                  <Text style={styles.mapPlaceholderText}>
+                    Capture or move the kitchen pin before saving.
+                  </Text>
+                </View>
+              )}
+              {location ? (
+                <Text style={styles.locationHint}>
+                  Drag the pin to correct the exact kitchen location.
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Complete Address</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={profile.fullAddress || profile.addressLine}
+                onChangeText={text =>
+                  setProfile({
+                    ...profile,
+                    addressLine: text,
+                    fullAddress: text,
+                  })
+                }
+                multiline
+                numberOfLines={3}
+              />
+            </View>
+
+            <View style={styles.row}>
+              <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
+                <Text style={styles.label}>City</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.city}
+                  onChangeText={text => setProfile({ ...profile, city: text })}
+                />
+              </View>
+              <View style={[styles.field, { flex: 1 }]}>
+                <Text style={styles.label}>Pincode</Text>
+                <TextInput
+                  style={styles.input}
+                  value={profile.pincode}
+                  onChangeText={text =>
+                    setProfile({ ...profile, pincode: text })
+                  }
+                  keyboardType="numeric"
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Description</Text>
+              <TextInput
+                style={[styles.input, styles.textArea]}
+                value={profile.description}
+                onChangeText={text =>
+                  setProfile({ ...profile, description: text })
+                }
+                multiline
+                numberOfLines={4}
+                placeholder="Tell customers about your kitchen..."
+              />
+            </View>
+
+            <Text style={styles.accountStatus}>
+              KYC status: {profile.kyc?.status || 'pending'}
+            </Text>
+
+            <Pressable
+              style={styles.saveBtn}
+              onPress={handleSave}
+              disabled={saving}
+            >
+              <LinearGradient
+                colors={[COLORS.primary, COLORS.primaryDark]}
+                style={styles.saveGradient}
+              >
+                <Text style={styles.saveText}>
+                  {saving ? 'Saving...' : 'Save Changes'}
+                </Text>
+              </LinearGradient>
             </Pressable>
           </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Kitchen Name</Text>
-            <TextInput
-              style={styles.input}
-              value={profile.kitchenName}
-              onChangeText={text =>
-                setProfile({ ...profile, kitchenName: text })
-              }
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Owner Name</Text>
-            <TextInput
-              style={styles.input}
-              value={profile.ownerName}
-              onChangeText={text => setProfile({ ...profile, ownerName: text })}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Email</Text>
-            <TextInput
-              style={styles.input}
-              value={profile.email}
-              onChangeText={text => setProfile({ ...profile, email: text })}
-              keyboardType="email-address"
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Phone</Text>
-            <TextInput
-              style={styles.input}
-              value={profile.phone}
-              onChangeText={text => setProfile({ ...profile, phone: text })}
-              keyboardType="phone-pad"
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Address</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={profile.address}
-              onChangeText={text => setProfile({ ...profile, address: text })}
-              multiline
-              numberOfLines={3}
-            />
-          </View>
-
-          <View style={styles.row}>
-            <View style={[styles.field, { flex: 1, marginRight: 8 }]}>
-              <Text style={styles.label}>City</Text>
-              <TextInput
-                style={styles.input}
-                value={profile.city}
-                onChangeText={text => setProfile({ ...profile, city: text })}
-              />
-            </View>
-            <View style={[styles.field, { flex: 1 }]}>
-              <Text style={styles.label}>Pincode</Text>
-              <TextInput
-                style={styles.input}
-                value={profile.pincode}
-                onChangeText={text => setProfile({ ...profile, pincode: text })}
-                keyboardType="numeric"
-              />
-            </View>
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Description</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={profile.description}
-              onChangeText={text =>
-                setProfile({ ...profile, description: text })
-              }
-              multiline
-              numberOfLines={4}
-              placeholder="Tell customers about your kitchen..."
-            />
-          </View>
-
-          <Pressable style={styles.saveBtn} onPress={handleSave}>
-            <LinearGradient
-              colors={[COLORS.primary, COLORS.primaryDark]}
-              style={styles.saveGradient}
-            >
-              <Text style={styles.saveText}>Save Changes</Text>
-            </LinearGradient>
-          </Pressable>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 };
@@ -193,6 +488,17 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: COLORS.primary,
   },
+  avatarPlaceholder: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.soft,
+  },
+  accountStatus: {
+    marginBottom: 8,
+    color: COLORS.muted,
+    fontSize: 13,
+  },
+  loader: { flex: 1, marginTop: 40 },
   editPhotoBtn: {
     position: 'absolute',
     bottom: 0,
@@ -221,6 +527,60 @@ const styles = StyleSheet.create({
   },
   textArea: { height: 80, textAlignVertical: 'top', paddingTop: 10 },
   row: { flexDirection: 'row' },
+  sectionLabel: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.title,
+  },
+  locationCard: {
+    marginBottom: 16,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#fffaf6',
+  },
+  locationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+  },
+  locationStatusText: {
+    marginTop: 3,
+    fontSize: 11,
+    color: COLORS.muted,
+  },
+  locationButton: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: COLORS.white,
+  },
+  locationButtonText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  mapPreview: {
+    height: 220,
+  },
+  mapPlaceholder: {
+    height: 180,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapPlaceholderText: {
+    marginTop: 8,
+    color: COLORS.muted,
+    fontSize: 12,
+  },
+  locationHint: {
+    padding: 10,
+    fontSize: 11,
+    color: COLORS.muted,
+  },
   saveBtn: { marginTop: 8, borderRadius: 12, overflow: 'hidden' },
   saveGradient: { paddingVertical: 14, alignItems: 'center' },
   saveText: { color: COLORS.white, fontSize: 16, fontWeight: '700' },

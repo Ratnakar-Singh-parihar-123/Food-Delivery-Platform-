@@ -10,7 +10,7 @@ export default function Partners() {
         <div className="grid items-center gap-12 lg:grid-cols-2">
           <div>
             <SectionHeading
-              title="Grow your business with [BRAND NAME]."
+              title="Grow your business with FoodMitra."
               subtitle="Reach more customers without building your own delivery system."
               className="text-white"
             />
@@ -31,11 +31,11 @@ export default function Partners() {
               ))}
             </div>
             <div className="flex gap-4 mt-8">
-              <Button variant="primary" className="text-lg">
+              <Button variant="primary" className="text-lg" onClick={() => window.location.assign("/vendor/register")}>
                 Become a Partner
               </Button>
-              <Button variant="outline" className="text-lg">
-                Learn More
+              <Button variant="outline" className="text-lg" onClick={() => document.querySelector("#how-it-works")?.scrollIntoView({ behavior: "smooth" })}>
+                How it works
               </Button>
             </div>
           </div>

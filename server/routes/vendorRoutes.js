@@ -1,6 +1,15 @@
 import express from "express";
 
 import {
+  getVendorAvailableGlobalCategories,
+  getVendorMyCategories,
+  addVendorMyCategories,
+  patchVendorMyCategoryStatus,
+  deleteVendorMyCategory,
+  reorderVendorCategories,
+} from "../controllers/vendorCategoryController.js";
+
+import {
   registerVendor,
   verifyVendorEmail,
   loginVendor,
@@ -11,6 +20,7 @@ import {
   updateVendorTimings,
   updateVendorOnlineStatus,
   updateVendorProfileImage,
+  updateVendorGallery,
   deleteVendorProfileImage,
   updateVendorBank,
   changeVendorPassword,
@@ -56,6 +66,7 @@ import {
 import { getVendorCustomers } from "../controllers/vendorCustomerController.js";
 import {
   uploadVendorProfile,
+  uploadVendorGallery,
   uploadVendorRegistration,
   uploadVendorMenu,
   uploadVendorCategoryIcon,
@@ -78,6 +89,23 @@ router.patch("/reset/password", resetVendorPassword);
 
 // ─── Global categories (for dropdown) ──────────────────────
 router.get("/global/categories", getGlobalCategories);
+router.get(
+  "/global-categories",
+  protectVendor,
+  getVendorAvailableGlobalCategories,
+);
+
+// ─── Store categories ("My Categories") ────────────────────
+router.get("/my-categories", protectVendor, getVendorMyCategories);
+router.post("/my-categories", protectVendor, addVendorMyCategories);
+router.put("/my-categories/reorder", protectVendor, reorderVendorCategories);
+router.patch("/my-categories/reorder", protectVendor, reorderVendorCategories);
+router.patch(
+  "/my-categories/:id/status",
+  protectVendor,
+  patchVendorMyCategoryStatus,
+);
+router.delete("/my-categories/:id", protectVendor, deleteVendorMyCategory);
 
 // ─── Nearby vendors ────────────────────────────────────────
 router.get("/nearby", getNearbyVendors);
@@ -103,6 +131,12 @@ router.patch(
   protectVendor,
   uploadVendorProfile,
   updateVendorProfileImage,
+);
+router.patch(
+  "/profile/gallery",
+  protectVendor,
+  uploadVendorGallery,
+  updateVendorGallery,
 );
 router.delete("/profile/image", protectVendor, deleteVendorProfileImage);
 router.patch("/change/password", protectVendor, changeVendorPassword);

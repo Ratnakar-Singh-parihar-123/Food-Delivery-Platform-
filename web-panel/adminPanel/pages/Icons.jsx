@@ -17,6 +17,7 @@ import {
   updateIcon,
   deleteIcon,
 } from "../../src/api/iconApi";
+import { AdminConfirmDialog } from "../components/ui/AdminUI";
 
 // ─── Helper: Build full image URL ──────────────────────────
 const buildImageUrl = (imagePath) => {
@@ -43,6 +44,7 @@ export default function CategoryIcons() {
   const [imagePreview, setImagePreview] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(null);
+  const [deleteIconTarget, setDeleteIconTarget] = useState(null);
 
   const fetchIcons = async () => {
     try {
@@ -115,8 +117,13 @@ export default function CategoryIcons() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm("Delete this icon? This action cannot be undone."))
-      return;
+    setDeleteIconTarget(id);
+  };
+
+  const confirmDeleteIcon = async () => {
+    if (!deleteIconTarget) return;
+    const id = deleteIconTarget;
+    setDeleteIconTarget(null);
     setDeleteLoading(id);
     try {
       const response = await deleteIcon(id);
@@ -368,6 +375,16 @@ export default function CategoryIcons() {
           </div>
         )}
       </AnimatePresence>
+      <AdminConfirmDialog
+        open={Boolean(deleteIconTarget)}
+        onClose={() => setDeleteIconTarget(null)}
+        onConfirm={confirmDeleteIcon}
+        title="Delete icon"
+        message="Delete this icon? This action cannot be undone."
+        confirmLabel="Delete icon"
+        tone="danger"
+        loading={Boolean(deleteLoading)}
+      />
     </div>
   );
 }

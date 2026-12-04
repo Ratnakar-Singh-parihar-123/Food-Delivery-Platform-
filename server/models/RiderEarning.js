@@ -14,6 +14,14 @@ const riderEarningSchema = new mongoose.Schema({
     index: true,
   },
   amount: { type: Number, required: true },
+  amountPaise: { type: Number, min: 0, default: 0 },
+  ratesSnapshot: {
+    basePaise: { type: Number, min: 0, default: 0 },
+    perKmPaise: { type: Number, min: 0, default: 0 },
+    minimumPaise: { type: Number, min: 0, default: 0 },
+    incentivePaise: { type: Number, min: 0, default: 0 },
+    distanceMilliKm: { type: Number, min: 0, default: 0 },
+  },
 
   // Status: pending | eligible | paid | reversed
   status: {

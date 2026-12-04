@@ -1,30 +1,64 @@
-// pages/Home/Hero.jsx  (ya jahan bhi ye file hai)
+// pages/Home/Hero.jsx
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  ArrowRight,
-  Star,
-  Clock3,
-  MapPin,
-  CheckCircle2,
-  Search,
-  Navigation,
-  Bike,
-  ShieldCheck,
   Sparkles,
   ChevronRight,
-  ChevronDown,
   Download,
   Smartphone,
+  Bike,
   UtensilsCrossed,
+  Star,
+  ArrowDown,
   X,
+  ShieldCheck,
 } from "lucide-react";
 
-import Button from "../../components/common/Button";
-import PhoneMockup from "../../components/common/PhoneMockup";
-import FloatingFood from "../../components/ui/FloatingFood";
+/* ═══════════════════════════════════════════════════════
+   🎬 VIDEO IMPORTS
+   ═══════════════════════════════════════════════════════ */
+import heroVideo1 from "../../assets/video/Chefs_preparing_food_in_kitchen_f413e5ff.mp4";
+import heroVideo2 from "../../assets/video/Double_cheeseburger_rotating_wit…_66938064.mp4";
+import heroVideo3 from "../../assets/video/Food_commercial_featuring_variou…_d54314da.mp4";
+import heroVideo4 from "../../assets/video/Rider_delivering_food_on_motorcycle_13b9a19c.mp4";
+import heroVideo5 from "../../assets/video/Chefs_preparing_homemade_tiffin_…_f385d0d0.mp4";
 
-// ✅ APK URLs — files `public/` folder me rakho
+/* ─── Springs ─────────────────────────────────────────── */
+const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
+const springSoft = { type: "spring", stiffness: 260, damping: 26 };
+
+const heroVideos = [
+  {
+    src: heroVideo1,
+    poster:
+      "https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=2200&q=88",
+  },
+  {
+    src: heroVideo2,
+    poster:
+      "https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=2200&q=88",
+  },
+  {
+    src: heroVideo3,
+    poster:
+      "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?auto=format&fit=crop&w=2200&q=88",
+  },
+  {
+    src: heroVideo4,
+    poster:
+      "https://images.unsplash.com/photo-1512058564366-18510be2db19?auto=format&fit=crop&w=2200&q=88",
+  },
+  {
+    src: heroVideo5,
+    poster:
+      "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=2200&q=88",
+  },
+];
+
+const ROTATION_INTERVAL = 8000;
+const VIDEO_OPACITY = 0.88;
+
+// ✅ APK URLs
 const customerApk = "/foodmitra-customer.apk";
 const deliveryApk = "/foodmitra-delivery.apk";
 
@@ -36,6 +70,7 @@ const appDownloads = [
     icon: Smartphone,
     apk: customerApk,
     available: true,
+    accent: "from-orange-500 to-amber-500",
   },
   {
     id: "delivery",
@@ -44,6 +79,7 @@ const appDownloads = [
     icon: Bike,
     apk: deliveryApk,
     available: true,
+    accent: "from-blue-500 to-indigo-500",
   },
   {
     id: "tiffin",
@@ -52,16 +88,15 @@ const appDownloads = [
     icon: UtensilsCrossed,
     apk: null,
     available: false,
+    accent: "from-slate-400 to-slate-500",
   },
 ];
 
+/* ─── Animation variants ─────────────────────────────── */
 const containerVariants = {
   hidden: {},
   visible: {
-    transition: {
-      staggerChildren: 0.12,
-      delayChildren: 0.1,
-    },
+    transition: { staggerChildren: 0.1, delayChildren: 0.15 },
   },
 };
 
@@ -70,69 +105,104 @@ const fadeUp = {
   visible: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.65, ease: [0.22, 1, 0.36, 1] },
+    transition: { type: "spring", stiffness: 220, damping: 26 },
   },
 };
 
-const fadeIn = {
-  hidden: { opacity: 0, scale: 0.96 },
+const brandReveal = {
+  hidden: { opacity: 0, scale: 0.94, y: 20 },
   visible: {
     opacity: 1,
     scale: 1,
-    transition: { duration: 0.75, ease: [0.22, 1, 0.36, 1] },
+    y: 0,
+    transition: { type: "spring", stiffness: 180, damping: 24, delay: 0.2 },
   },
 };
 
-const categories = [
-  { name: "Pizza", emoji: "🍕", bg: "bg-orange-50" },
-  { name: "Burger", emoji: "🍔", bg: "bg-yellow-50" },
-  { name: "Biryani", emoji: "🍛", bg: "bg-amber-50" },
+const trustStats = [
+  { value: "Explore", label: "Nearby restaurants", icon: UtensilsCrossed },
+  { value: "Discover", label: "Menus & favourites", icon: Star },
+  { value: "Track", label: "Live order status", icon: Bike },
 ];
 
-const restaurantCards = [
-  {
-    name: "Sharma Dhaba",
-    cuisine: "North Indian",
-    rating: "4.6",
-    time: "25-30 min",
-    image:
-      "https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=300&h=220&fit=crop",
-  },
+const categoryChips = [
+  { emoji: "🍕", label: "Pizza" },
+  { emoji: "🍔", label: "Burgers" },
+  { emoji: "🍛", label: "Biryani" },
+  { emoji: "🍜", label: "Noodles" },
+  { emoji: "☕", label: "Coffee" },
+  { emoji: "🧁", label: "Desserts" },
 ];
 
 export default function Hero() {
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [toast, setToast] = useState("");
-  const downloadRef = useRef(null);
+  const videoRefs = useRef([]);
+  const reduceMotion = useReducedMotion();
+  const [videoIndex, setVideoIndex] = useState(0);
 
-  // Close dropdown on outside click
+  /* ─── Video rotation ─────────────────────────────── */
   useEffect(() => {
-    const onClickOutside = (e) => {
-      if (downloadRef.current && !downloadRef.current.contains(e.target)) {
-        setDownloadOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, []);
+    if (reduceMotion) return undefined;
+    const timer = window.setInterval(
+      () => setVideoIndex((current) => (current + 1) % heroVideos.length),
+      ROTATION_INTERVAL,
+    );
+    return () => window.clearInterval(timer);
+  }, [reduceMotion]);
 
-  // Toast auto-hide
+  /* ─── Play only active video ─────────────────────── */
+  useEffect(() => {
+    videoRefs.current.forEach((video, idx) => {
+      if (!video) return;
+      if (idx === videoIndex && !reduceMotion) {
+        const p = video.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } else {
+        try {
+          video.pause();
+        } catch {
+          /* noop */
+        }
+      }
+    });
+  }, [videoIndex, reduceMotion]);
+
+  /* ─── Toast auto-hide ────────────────────────────── */
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 2500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // APK download handler
+  /* ─── Escape key closes download modal ───────────── */
+  useEffect(() => {
+    if (!downloadOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setDownloadOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [downloadOpen]);
+
+  /* ─── Body scroll lock while modal open ──────────── */
+  useEffect(() => {
+    if (!downloadOpen) return undefined;
+    const original = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = original;
+    };
+  }, [downloadOpen]);
+
   const handleDownload = (app) => {
     if (!app.available || !app.apk) {
       setToast(
-        "🚧 Coming Soon!** We’re working hard to bring you this app. Stay tuned for the launch!",
+        "🚧 Coming soon! We're working hard to bring you this app. Stay tuned!",
       );
       setDownloadOpen(false);
       return;
     }
-
     const link = document.createElement("a");
     link.href = app.apk;
     link.download = `${app.title.replace(/\s+/g, "-").toLowerCase()}.apk`;
@@ -140,373 +210,409 @@ export default function Hero() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-
     setDownloadOpen(false);
   };
 
-  // Explore Restaurants → Coming Soon
   const handleExploreRestaurants = () => {
-    setToast(
-      "🍽️ **Coming Soon!** The Restaurants section is currently under development and will be available soon",
-    );
+    document
+      .getElementById("restaurants")
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   return (
-    <section
-      id="home"
-      className="relative min-h-screen overflow-hidden bg-gradient-to-br from-brand-light via-white to-orange-50/70"
-    >
-      {/* =========================================================
-          BACKGROUND DECORATIONS
-      ========================================================== */}
-      <div className="absolute inset-0 pointer-events-none">
-        <div className="absolute -left-32 top-12 h-[420px] w-[420px] rounded-full bg-brand-primary/10 blur-[110px]" />
-        <div className="absolute -right-32 top-1/3 h-[500px] w-[500px] rounded-full bg-brand-secondary/15 blur-[120px]" />
-        <div className="absolute bottom-[-200px] left-1/2 h-[500px] w-[700px] -translate-x-1/2 rounded-full bg-orange-100/50 blur-[130px]" />
+    <>
+      <section
+        id="home"
+        className="relative min-h-screen overflow-hidden bg-[#100f0e]"
+      >
+        {/* ═══════════════════════════════════════════════════
+            🎬 BACKGROUND — Videos + minimal overlays
+        ═══════════════════════════════════════════════════ */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          {heroVideos.map((video, idx) => (
+            <motion.video
+              key={idx}
+              ref={(el) => {
+                if (el) videoRefs.current[idx] = el;
+              }}
+              initial={false}
+              animate={{
+                opacity: idx === videoIndex ? VIDEO_OPACITY : 0,
+                scale: idx === videoIndex ? 1.05 : 1,
+              }}
+              transition={{
+                opacity: { duration: reduceMotion ? 0 : 1.6, ease: "easeOut" },
+                scale: { duration: 10, ease: "linear" },
+              }}
+              src={video.src}
+              poster={video.poster}
+              autoPlay={idx === 0 && !reduceMotion}
+              muted
+              loop
+              playsInline
+              webkit-playsinline="true"
+              preload={idx <= 1 ? "auto" : "metadata"}
+              disablePictureInPicture
+              aria-hidden="true"
+              onCanPlay={(e) => {
+                if (idx === videoIndex && !reduceMotion) {
+                  const p = e.target.play();
+                  if (p && typeof p.catch === "function") p.catch(() => {});
+                }
+              }}
+              style={{ willChange: "opacity, transform" }}
+              className="absolute inset-0 object-cover object-center w-full h-full min-w-full min-h-full"
+            />
+          ))}
 
-        <div className="absolute inset-0 opacity-[0.035] [background-image:linear-gradient(to_right,#111_1px,transparent_1px),linear-gradient(to_bottom,#111_1px,transparent_1px)] [background-size:42px_42px]" />
+          {/* Essential overlays */}
+          <div className="absolute inset-0 bg-[#100f0e]/42" />
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_75%_65%_at_center,transparent_30%,rgba(16,15,14,.72)_100%)]" />
+          <div className="absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-[#100f0e]/85 via-[#100f0e]/30 to-transparent" />
+          <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#100f0e] via-[#100f0e]/60 to-transparent" />
+          <div className="absolute left-1/2 top-1/2 h-[70vh] w-[90vw] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(16,15,14,.35)_0%,transparent_70%)] blur-2xl" />
+        </div>
 
-        <div className="absolute left-[8%] top-[22%] h-2 w-2 rounded-full bg-brand-primary/40" />
-        <div className="absolute left-[14%] top-[32%] h-1.5 w-1.5 rounded-full bg-brand-secondary/50" />
-        <div className="absolute right-[8%] top-[18%] h-2 w-2 rounded-full bg-brand-primary/30" />
-        <div className="absolute right-[16%] bottom-[20%] h-1.5 w-1.5 rounded-full bg-brand-secondary/50" />
-      </div>
-
-      {/* =========================================================
-          MAIN CONTENT
-      ========================================================== */}
-      <div className="relative z-10 flex items-center min-h-screen px-4 pb-16 mx-auto max-w-7xl pt-28 sm:px-6 lg:px-8 lg:pb-20 lg:pt-32">
-        <div className="grid w-full items-center gap-14 lg:grid-cols-[1.05fr_0.95fr] xl:gap-20">
-          {/* =====================================================
-              LEFT CONTENT
-          ====================================================== */}
+        {/* ═══════════════════════════════════════════════════
+            🎯 CENTERED CONTENT
+        ═══════════════════════════════════════════════════ */}
+        <div className="relative z-10 flex flex-col items-center justify-center min-h-screen px-4 pb-20 pt-28 sm:px-6 lg:px-8 lg:pt-32">
           <motion.div
             variants={containerVariants}
             initial="hidden"
             animate="visible"
-            className="relative"
+            className="w-full max-w-4xl mx-auto text-center"
           >
             {/* Launch Badge */}
-            <motion.div variants={fadeUp}>
-              <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-brand-primary/15 bg-white/80 px-3.5 py-2 text-sm font-semibold text-brand-dark shadow-sm shadow-orange-100 backdrop-blur-xl">
-                <span className="flex items-center justify-center rounded-full h-7 w-7 bg-brand-primary/10 text-brand-primary">
-                  <Sparkles className="h-3.5 w-3.5" />
+            <motion.div variants={fadeUp} className="flex justify-center">
+              <motion.div
+                whileHover={{ y: -2, scale: 1.02 }}
+                transition={springSnappy}
+                className="inline-flex items-center gap-2 rounded-full border border-orange-200/40 bg-white/95 px-4 py-2 text-sm font-semibold text-slate-800 shadow-[0_8px_30px_-8px_rgba(249,115,22,0.4)] backdrop-blur-xl"
+              >
+                <span className="flex items-center justify-center w-6 h-6 text-white rounded-full shadow-sm bg-gradient-to-br from-orange-400 to-amber-400">
+                  <Sparkles className="w-3 h-3" />
                 </span>
-                <span>Now delivering in your city</span>
-                <span className="relative flex w-2 h-2 ml-1">
-                  <span className="absolute inline-flex w-full h-full bg-green-500 rounded-full opacity-50 animate-ping" />
+                <span className="tracking-wide">
+                  Now serving in{" "}
+                  <strong className="text-orange-600">your city</strong>
+                </span>
+                <span className="relative ml-0.5 flex h-2 w-2">
+                  <span className="absolute inline-flex w-full h-full bg-green-500 rounded-full animate-ping opacity-70" />
                   <span className="relative inline-flex w-2 h-2 bg-green-500 rounded-full" />
                 </span>
-              </div>
+              </motion.div>
             </motion.div>
 
-            {/* Heading */}
-            <motion.h1
+            {/* Brand Wordmark */}
+            <motion.div variants={brandReveal} className="relative mt-10">
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="h-40 w-[80%] rounded-full bg-gradient-to-r from-transparent via-orange-500/30 to-transparent blur-[90px]" />
+              </div>
+
+              <h1 className="relative font-black leading-[0.85] tracking-[-0.04em]">
+                <span className="block bg-gradient-to-r from-orange-300 via-orange-400 to-amber-300 bg-clip-text text-6xl text-transparent drop-shadow-[0_10px_40px_rgba(249,115,22,0.55)] sm:text-7xl md:text-8xl lg:text-[140px] xl:text-[160px]">
+                  Food
+                </span>
+                <span className="block text-6xl text-white drop-shadow-[0_10px_50px_rgba(0,0,0,0.85)] sm:text-7xl md:text-8xl lg:text-[140px] xl:text-[160px]">
+                  Mitra
+                </span>
+              </h1>
+
+              <motion.p
+                variants={fadeUp}
+                className="mx-auto mt-5 max-w-2xl text-[10px] font-bold tracking-[0.35em] text-white/70 uppercase sm:text-xs sm:tracking-[0.45em]"
+              >
+                Local food, connected
+              </motion.p>
+            </motion.div>
+
+            {/* Tagline */}
+            <motion.p
               variants={fadeUp}
-              className="max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-[-0.035em] text-brand-dark sm:text-5xl md:text-6xl lg:text-[64px] xl:text-[72px]"
+              className="mx-auto mt-7 max-w-2xl text-xl font-bold leading-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.8)] sm:text-2xl md:text-3xl"
             >
-              Your city's
-              <span className="relative inline-block mx-2 text-brand-primary">
-                favourite food
-                <svg
-                  viewBox="0 0 300 20"
-                  className="absolute left-0 w-full h-3 -bottom-2 text-brand-secondary"
-                  fill="none"
-                >
-                  <path
-                    d="M3 13C70 3 200 3 297 10"
-                    stroke="currentColor"
-                    strokeWidth="5"
-                    strokeLinecap="round"
-                    opacity="0.5"
-                  />
-                </svg>
+              Your city&apos;s favourite food,{" "}
+              <span className="text-transparent bg-gradient-to-r from-orange-300 to-amber-300 bg-clip-text">
+                delivered fast
               </span>
-              delivered to your door.
-            </motion.h1>
+              .
+            </motion.p>
 
             {/* Subtitle */}
             <motion.p
               variants={fadeUp}
-              className="max-w-xl text-base leading-7 text-gray-600 mt-7 sm:text-lg sm:leading-8"
+              className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-white/85 drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] sm:text-base sm:leading-7"
             >
-              Discover your favourite local restaurants, dhabas, bakeries, cafés
-              and more — then get your order delivered quickly, safely and
-              simply.
+              Restaurants, groceries, tiffins, and train meals — everything
+              fresh, fast, and delivered right to your door.
             </motion.p>
 
-            {/* =====================================================
-                CTA Buttons — Download dropdown + Explore
-            ====================================================== */}
+            {/* Category chips */}
             <motion.div
               variants={fadeUp}
-              className="flex flex-col gap-3 mt-8 sm:flex-row sm:items-center"
+              className="flex flex-wrap items-center justify-center gap-2 mt-8"
             >
-              {/* 👇 Download App with Dropdown */}
-              <div ref={downloadRef} className="relative w-full sm:w-auto">
-                <Button
-                  variant="primary"
-                  onClick={() => setDownloadOpen((p) => !p)}
-                  className="w-full text-base font-semibold shadow-xl group min-h-14 rounded-2xl px-7 shadow-brand-primary/50 sm:w-auto"
+              {categoryChips.map((chip, idx) => (
+                <motion.button
+                  key={chip.label}
+                  type="button"
+                  whileHover={{ y: -2, scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  transition={springSnappy}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  style={{ transitionDelay: `${idx * 60}ms` }}
+                  onClick={handleExploreRestaurants}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/90 px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-md transition-colors hover:border-orange-300 hover:bg-orange-50 hover:text-orange-600"
                 >
-                  <Download className="w-5 h-5 mr-2 transition-transform duration-300 group-hover:translate-y-0.5" />
+                  <span className="text-sm leading-none">{chip.emoji}</span>
+                  {chip.label}
+                </motion.button>
+              ))}
+            </motion.div>
+
+            {/* ═══════════════════════════════════════════════
+                CTA Buttons — Download now OPENS MODAL
+            ═══════════════════════════════════════════════ */}
+            <motion.div
+              variants={fadeUp}
+              className="flex flex-col items-center gap-3 mt-9 sm:flex-row sm:justify-center"
+            >
+              {/* Download → opens modal */}
+              <motion.div
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
+                transition={springSnappy}
+                className="w-full sm:w-auto"
+              >
+                <button
+                  type="button"
+                  onClick={() => setDownloadOpen(true)}
+                  className="group relative inline-flex min-h-14 w-full items-center justify-center gap-2 overflow-hidden rounded-2xl bg-gradient-to-r from-orange-500 via-orange-600 to-amber-500 px-8 text-base font-semibold text-white shadow-[0_20px_45px_-12px_rgba(249,115,22,0.7)] transition-shadow hover:shadow-[0_25px_55px_-12px_rgba(249,115,22,0.8)] sm:w-auto"
+                >
+                  <span className="absolute inset-0 transition-transform duration-700 -translate-x-full pointer-events-none bg-gradient-to-r from-transparent via-white/30 to-transparent group-hover:translate-x-full" />
+                  <Download className="h-5 w-5 transition-transform duration-300 group-hover:translate-y-0.5" />
                   Download App
-                  <ChevronDown
-                    className={`w-4 h-4 ml-2 transition-transform duration-200 ${
-                      downloadOpen ? "rotate-180" : ""
-                    }`}
-                  />
-                </Button>
+                  <ChevronRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
+                </button>
+              </motion.div>
 
-                {/* Dropdown */}
-                <AnimatePresence>
-                  {downloadOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 10, scale: 0.97 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 8, scale: 0.97 }}
-                      transition={{ duration: 0.18 }}
-                      className="absolute left-0 top-full z-50 mt-2 w-[290px] sm:w-[320px]"
-                    >
-                      <div className="p-2 border border-gray-100 shadow-2xl rounded-2xl bg-white/95 shadow-orange-500/10 backdrop-blur-xl">
-                        <p className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                          Choose Your App
-                        </p>
-
-                        {appDownloads.map((app) => {
-                          const Icon = app.icon;
-                          return (
-                            <button
-                              key={app.id}
-                              type="button"
-                              onClick={() => handleDownload(app)}
-                              className="flex items-center w-full gap-3 px-3 py-3 text-left transition-colors group/item rounded-xl hover:bg-orange-50"
-                            >
-                              <span
-                                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                                  app.available
-                                    ? "bg-gradient-to-br from-orange-100 to-orange-50 text-orange-600"
-                                    : "bg-gray-100 text-gray-400"
-                                }`}
-                              >
-                                <Icon className="w-5 h-5" />
-                              </span>
-
-                              <div className="flex-1 min-w-0">
-                                <p
-                                  className={`text-sm font-bold ${
-                                    app.available
-                                      ? "text-gray-800 group-hover/item:text-orange-600"
-                                      : "text-gray-500"
-                                  }`}
-                                >
-                                  {app.title}
-                                </p>
-                                <p className="truncate text-[11px] text-gray-400">
-                                  {app.subtitle}
-                                </p>
-                              </div>
-
-                              {app.available ? (
-                                <Download className="w-4 h-4 text-orange-500" />
-                              ) : (
-                                <span className="rounded-full bg-gray-400 px-2 py-0.5 text-[10px] font-bold text-white">
-                                  Soon
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* 👇 Explore Restaurants — Coming Soon */}
-              <button
+              {/* Explore */}
+              <motion.button
                 type="button"
                 onClick={handleExploreRestaurants}
-                className="group inline-flex min-h-14 items-center justify-center rounded-2xl border border-gray-200 bg-white px-7 text-base font-semibold text-brand-dark shadow-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-primary/30 hover:shadow-lg w-full sm:w-auto"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
+                transition={springSnappy}
+                className="inline-flex items-center justify-center w-full gap-1 px-8 text-base font-semibold text-white transition-colors border-2 shadow-sm group min-h-14 rounded-2xl border-white/40 bg-white/15 backdrop-blur-md hover:border-white/60 hover:bg-white/25 hover:shadow-lg sm:w-auto"
               >
                 Explore Restaurants
-                <ChevronRight className="w-5 h-5 ml-1 text-gray-400 transition-all group-hover:translate-x-1 group-hover:text-brand-primary" />
-              </button>
+                <ChevronRight className="w-5 h-5 text-orange-300 transition-all group-hover:translate-x-1 group-hover:text-orange-200" />
+              </motion.button>
             </motion.div>
 
-            {/* Trust / Social Proof */}
+            {/* Trust Stats */}
             <motion.div
               variants={fadeUp}
-              className="flex flex-col gap-5 pt-6 border-t mt-9 border-gray-200/70 sm:flex-row sm:items-center"
+              className="mt-10 inline-flex flex-wrap items-center justify-center gap-x-5 gap-y-3 rounded-2xl border border-white/15 bg-black/45 px-5 py-3.5 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.7)] backdrop-blur-md sm:gap-x-6"
             >
-              <div className="flex items-center">
-                <div className="flex -space-x-3">
-                  {[1, 2, 3, 4].map((item) => (
-                    <img
-                      key={item}
-                      src={`https://ui-avatars.com/api/?name=User+${item}&background=e85d3a&color=ffffff&bold=true`}
-                      alt={`Customer ${item}`}
-                      className="h-10 w-10 rounded-full border-[3px] border-white object-cover shadow-sm"
-                    />
-                  ))}
-                </div>
-                <div className="-ml-2 flex h-10 min-w-10 items-center justify-center rounded-full border-[3px] border-white bg-brand-dark px-2 text-[11px] font-bold text-white">
-                  5K+
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Star
-                      key={star}
-                      className="w-4 h-4 text-yellow-400 fill-yellow-400"
-                    />
-                  ))}
-                  <span className="ml-1 text-sm font-bold text-brand-dark">
-                    4.8
-                  </span>
-                </div>
-                <p className="mt-1 text-sm text-gray-500">
-                  Loved by local food customers
-                </p>
-              </div>
+              {trustStats.map((stat, idx) => {
+                const Icon = stat.icon;
+                return (
+                  <motion.div
+                    key={stat.label}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.6 + idx * 0.08, ...springSoft }}
+                    className="flex items-center gap-2.5"
+                  >
+                    <span className="flex items-center justify-center w-8 h-8 text-orange-300 rounded-lg bg-orange-500/25">
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
+                    <div className="text-left">
+                      <p className="text-sm font-black leading-none text-white">
+                        {stat.value}
+                      </p>
+                      <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-wider text-white/55">
+                        {stat.label}
+                      </p>
+                    </div>
+                    {idx < trustStats.length - 1 && (
+                      <span className="hidden w-px ml-3 h-7 bg-white/15 sm:block" />
+                    )}
+                  </motion.div>
+                );
+              })}
             </motion.div>
-
-            {/* Mini Features */}
-            <motion.div
-              variants={fadeUp}
-              className="grid max-w-xl grid-cols-1 gap-3 mt-7 sm:grid-cols-3"
-            >
-              <MiniFeature
-                icon={<Clock3 className="w-4 h-4" />}
-                title="Fast delivery"
-              />
-              <MiniFeature
-                icon={<Navigation className="w-4 h-4" />}
-                title="Live tracking"
-              />
-              <MiniFeature
-                icon={<ShieldCheck className="w-4 h-4" />}
-                title="Secure orders"
-              />
-            </motion.div>
-          </motion.div>
-
-          {/* =====================================================
-              RIGHT VISUAL
-          ====================================================== */}
-          <motion.div
-            variants={fadeIn}
-            initial="hidden"
-            animate="visible"
-            className="relative mx-auto flex w-full max-w-[560px] justify-center lg:max-w-none"
-          >
-            <div className="absolute left-1/2 top-1/2 h-[500px] w-[500px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-br from-brand-primary/15 via-brand-secondary/10 to-transparent blur-2xl" />
-
-            <motion.div
-              animate={{ rotate: 360 }}
-              transition={{ duration: 40, repeat: Infinity, ease: "linear" }}
-              className="absolute left-1/2 top-1/2 h-[430px] w-[430px] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-brand-primary/15"
-            />
-
-            <motion.div
-              animate={{ y: [0, -8, 0] }}
-              transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
-              className="relative z-20 drop-shadow-[0_45px_55px_rgba(26,26,46,0.18)]"
-            >
-              <PhoneMockup>
-                <PhoneAppPreview />
-              </PhoneMockup>
-            </motion.div>
-
-            <FloatingFood
-              icon="🍕"
-              label="Pizza"
-              className="absolute right-0 top-[5%] z-30 animate-float sm:right-[-5%] xl:right-[-9%]"
-            />
-            <FloatingFood
-              icon="🍔"
-              label="Burger"
-              className="absolute bottom-[2%] left-0 z-30 animate-float-slow sm:left-[-3%] xl:left-[-10%]"
-            />
-            <FloatingFood
-              icon="🍛"
-              label="Biryani"
-              className="absolute right-[-3%] top-[38%] z-30 hidden animate-float-slow md:block xl:right-[-15%]"
-            />
-            <FloatingFood
-              icon="🎂"
-              label="Cake"
-              className="absolute bottom-[27%] left-[-5%] z-30 hidden animate-float md:block xl:left-[-16%]"
-            />
-
-            <motion.div
-              animate={{ y: [0, -5, 0] }}
-              transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-              className="absolute -right-3 bottom-[20%] z-40 hidden w-[205px] rounded-2xl border border-white/80 bg-white/90 p-3.5 shadow-2xl shadow-gray-900/10 backdrop-blur-xl lg:block xl:-right-16"
-            >
-              <div className="flex items-center gap-3">
-                <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-green-50">
-                  <CheckCircle2 className="w-5 h-5 text-green-600" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-brand-dark">
-                    Order confirmed
-                  </p>
-                  <p className="text-xs text-gray-500">
-                    Restaurant is preparing
-                  </p>
-                </div>
-              </div>
-            </motion.div>
-
-            <motion.div
-              animate={{ y: [0, 6, 0] }}
-              transition={{
-                duration: 4.5,
-                repeat: Infinity,
-                ease: "easeInOut",
-              }}
-              className="absolute -left-3 top-[18%] z-40 hidden w-[190px] rounded-2xl border border-white/80 bg-white/90 p-3.5 shadow-2xl shadow-gray-900/10 backdrop-blur-xl lg:block xl:-left-20"
-            >
-              <div className="flex items-center gap-3">
-                <div className="relative flex items-center justify-center w-10 h-10 rounded-xl bg-brand-primary/10">
-                  <Bike className="w-5 h-5 text-brand-primary" />
-                  <span className="absolute w-3 h-3 bg-green-500 border-2 border-white rounded-full -right-1 -top-1" />
-                </div>
-                <div>
-                  <p className="text-sm font-bold text-brand-dark">
-                    Rider nearby
-                  </p>
-                  <p className="flex items-center gap-1 text-xs text-gray-500">
-                    <Clock3 className="w-3 h-3" />
-                    12 min away
-                  </p>
-                </div>
-              </div>
-            </motion.div>
-
-            <div className="absolute right-[2%] top-[65%] z-30 hidden rounded-full border border-white/80 bg-white/90 px-4 py-2 shadow-lg backdrop-blur-lg sm:flex items-center gap-2 xl:right-[-9%]">
-              <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />
-              <span className="text-sm font-bold text-brand-dark">
-                4.8 Rating
-              </span>
-            </div>
           </motion.div>
         </div>
-      </div>
 
-      {/* Bottom decorative fade */}
-      <div className="absolute bottom-0 left-0 w-full h-24 pointer-events-none bg-gradient-to-t from-white to-transparent" />
+        {/* Video indicator dots */}
+        <div className="pointer-events-none absolute bottom-6 right-6 z-20 hidden items-center gap-1.5 sm:flex">
+          {heroVideos.map((_, idx) => (
+            <motion.div
+              key={idx}
+              animate={{
+                width: idx === videoIndex ? 24 : 6,
+                backgroundColor:
+                  idx === videoIndex
+                    ? "rgba(251,146,60,1)"
+                    : "rgba(255,255,255,0.35)",
+              }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="h-1.5 rounded-full"
+            />
+          ))}
+        </div>
+      </section>
 
-      {/* 👇 Coming Soon Toast */}
+      {/* ═══════════════════════════════════════════════════
+          📥 DOWNLOAD APP MODAL — Premium centered popup
+      ═══════════════════════════════════════════════════ */}
+      <AnimatePresence>
+        {downloadOpen && (
+          <motion.div
+            key="download-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            onClick={() => setDownloadOpen(false)}
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+          >
+            <motion.div
+              key="download-card"
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              transition={springSnappy}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md overflow-hidden bg-white border border-orange-100 shadow-2xl rounded-3xl"
+            >
+              {/* Subtle warm gradient accent at top */}
+              <div className="w-full h-1 bg-gradient-to-r from-orange-400 via-amber-400 to-orange-400" />
+
+              {/* Close button */}
+              <motion.button
+                type="button"
+                onClick={() => setDownloadOpen(false)}
+                whileHover={{ scale: 1.1, rotate: 90 }}
+                whileTap={{ scale: 0.9 }}
+                transition={springSnappy}
+                aria-label="Close download dialog"
+                className="absolute z-10 flex items-center justify-center transition-colors rounded-full right-4 top-5 h-9 w-9 bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </motion.button>
+
+              <div className="p-6 sm:p-7">
+                {/* Header */}
+                <div className="text-center">
+                  <motion.div
+                    initial={{ scale: 0, rotate: -180 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={{ ...springSnappy, delay: 0.1 }}
+                    className="flex items-center justify-center w-16 h-16 mx-auto text-white shadow-lg rounded-2xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-500 shadow-orange-500/40"
+                  >
+                    <Download className="h-7 w-7" />
+                  </motion.div>
+
+                  <motion.h2
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.15, ...springSoft }}
+                    className="mt-4 text-2xl font-black tracking-tight text-slate-900"
+                  >
+                    Download FoodMitra
+                  </motion.h2>
+
+                  <motion.p
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.2, ...springSoft }}
+                    className="mx-auto mt-1.5 max-w-xs text-sm leading-6 text-slate-500"
+                  >
+                    Choose the app that fits you. Available for Android.
+                  </motion.p>
+                </div>
+
+                {/* App cards */}
+                <div className="mt-6 space-y-2.5">
+                  {appDownloads.map((app, idx) => {
+                    const Icon = app.icon;
+                    return (
+                      <motion.button
+                        key={app.id}
+                        type="button"
+                        onClick={() => handleDownload(app)}
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.25 + idx * 0.06, ...springSoft }}
+                        whileHover={{ y: -2, scale: 1.01 }}
+                        whileTap={{ scale: 0.98 }}
+                        className="group flex w-full items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left transition-colors hover:border-orange-200 hover:bg-orange-50/50"
+                      >
+                        <span
+                          className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${app.accent} text-white shadow-sm`}
+                        >
+                          <Icon className="w-5 h-5" />
+                        </span>
+
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-sm font-bold ${
+                              app.available
+                                ? "text-slate-900"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            {app.title}
+                          </p>
+                          <p className="text-xs truncate text-slate-500">
+                            {app.subtitle}
+                          </p>
+                        </div>
+
+                        {app.available ? (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-orange-500 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm transition-colors group-hover:bg-orange-600">
+                            <Download className="w-3 h-3" />
+                            APK
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-slate-300 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
+                            Soon
+                          </span>
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                {/* Footer trust line */}
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: 0.5 }}
+                  className="mt-5 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-green-500" />
+                  Safe &amp; verified APKs · Android only
+                </motion.div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Toast */}
       <AnimatePresence>
         {toast && (
           <motion.div
             initial={{ opacity: 0, y: 50, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
+            transition={springSnappy}
             className="fixed bottom-6 left-1/2 z-[100] -translate-x-1/2 px-4"
           >
             <div className="flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-gray-900 shadow-2xl rounded-2xl">
@@ -515,155 +621,6 @@ export default function Hero() {
           </motion.div>
         )}
       </AnimatePresence>
-    </section>
-  );
-}
-
-/* =========================================================
-   PHONE APP PREVIEW
-========================================================== */
-function PhoneAppPreview() {
-  return (
-    <div className="space-y-3 bg-gray-50/80 p-2.5">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="text-[9px] font-medium text-gray-400">Delivering to</p>
-          <div className="mt-0.5 flex items-center gap-1">
-            <MapPin className="h-3.5 w-3.5 text-brand-primary" />
-            <span className="text-xs font-bold text-brand-dark">
-              Main Market
-            </span>
-          </div>
-        </div>
-        <div className="flex items-center justify-center w-8 h-8 bg-white rounded-full shadow-sm">
-          🔔
-        </div>
-      </div>
-
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-        <input
-          readOnly
-          type="text"
-          placeholder="Search food or restaurant..."
-          className="w-full rounded-xl border border-gray-100 bg-white py-2.5 pl-9 pr-3 text-[10px] outline-none"
-        />
-      </div>
-
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-brand-primary to-orange-400 px-3 py-3.5 text-white">
-        <div className="relative z-10">
-          <p className="text-[9px] font-medium text-white/80">FIRST ORDER</p>
-          <p className="mt-0.5 text-lg font-extrabold">50% OFF</p>
-          <p className="mt-0.5 text-[8px] text-white/85">
-            On selected restaurants
-          </p>
-        </div>
-        <div className="absolute w-20 h-20 rounded-full -right-7 -top-5 bg-white/10" />
-        <div className="absolute text-4xl bottom-1 right-3">🍔</div>
-      </div>
-
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-[10px] font-bold text-brand-dark">
-            What's on your mind?
-          </p>
-          <span className="text-[8px] font-semibold text-brand-primary">
-            See all
-          </span>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {categories.map((category) => (
-            <div
-              key={category.name}
-              className={`${category.bg} rounded-xl p-2 text-center`}
-            >
-              <div className="text-xl">{category.emoji}</div>
-              <p className="mt-1 text-[8px] font-semibold text-brand-dark">
-                {category.name}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <p className="text-[10px] font-bold text-brand-dark">
-            Popular near you
-          </p>
-          <span className="text-[8px] text-brand-primary">View all</span>
-        </div>
-        {restaurantCards.map((restaurant) => (
-          <div
-            key={restaurant.name}
-            className="overflow-hidden bg-white border border-gray-100 shadow-sm rounded-2xl"
-          >
-            <div className="relative h-24 overflow-hidden">
-              <img
-                src={restaurant.image}
-                alt={restaurant.name}
-                className="object-cover w-full h-full"
-              />
-              <div className="absolute bottom-2 left-2 rounded-md bg-brand-dark/80 px-2 py-1 text-[8px] font-medium text-white backdrop-blur-sm">
-                FREE DELIVERY
-              </div>
-            </div>
-            <div className="p-2.5">
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-[10px] font-bold text-brand-dark">
-                    {restaurant.name}
-                  </p>
-                  <p className="mt-0.5 text-[8px] text-gray-400">
-                    {restaurant.cuisine}
-                  </p>
-                </div>
-                <div className="flex items-center gap-0.5 rounded-md bg-green-600 px-1.5 py-1 text-[8px] font-bold text-white">
-                  {restaurant.rating}
-                  <Star className="w-2 h-2 fill-white" />
-                </div>
-              </div>
-              <div className="mt-2 flex items-center gap-1 text-[8px] font-medium text-gray-500">
-                <Clock3 className="h-2.5 w-2.5" />
-                {restaurant.time}
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-4 px-2 py-2 mt-2 bg-white border border-gray-100 shadow-sm rounded-2xl">
-        {[
-          ["🏠", "Home"],
-          ["🔍", "Search"],
-          ["🧾", "Orders"],
-          ["👤", "Account"],
-        ].map(([icon, label], index) => (
-          <div
-            key={label}
-            className={`text-center ${
-              index === 0 ? "text-brand-primary" : "text-gray-400"
-            }`}
-          >
-            <div className="text-xs">{icon}</div>
-            <p className="mt-0.5 text-[7px] font-semibold">{label}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   SMALL FEATURE
-========================================================== */
-function MiniFeature({ icon, title }) {
-  return (
-    <div className="flex items-center gap-2 rounded-xl border border-gray-200/70 bg-white/60 px-3 py-2.5 text-sm font-medium text-gray-600 backdrop-blur-md">
-      <div className="flex items-center justify-center rounded-lg h-7 w-7 bg-brand-primary/10 text-brand-primary">
-        {icon}
-      </div>
-      {title}
-    </div>
+    </>
   );
 }

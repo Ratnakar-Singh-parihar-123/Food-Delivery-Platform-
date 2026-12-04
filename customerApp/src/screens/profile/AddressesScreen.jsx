@@ -1,25 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Animated,
-  Easing,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  Alert,
-  Linking,
-  FlatList,
-} from 'react-native';
-import axios from 'axios';
+import AppText from '../../components/common/AppText';
+import AppTextInput from '../../components/common/AppTextInput';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View, Alert, Linking, FlatList } from "react-native";
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { CommonActions } from '@react-navigation/native';
 import {
   SafeAreaView,
   useSafeAreaInsets,
@@ -36,23 +19,9 @@ import {
   setDefaultAddress,
 } from '../../api/addressApi';
 import { getCustomerProfile } from '../../api/customerApi';
-
-const COLORS = {
-  primary: '#ff5a1f',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  text: '#3f3f46',
-  muted: '#8f8f98',
-  border: '#eee5df',
-  soft: '#fff0e9',
-  success: '#15803d',
-  successSoft: '#ecfdf3',
-  danger: '#dc2626',
-  dangerSoft: '#fff1f2',
-  info: '#2563eb',
-  infoSoft: '#eff6ff',
-};
+import { getScreenColors } from '../../theme/theme';
+import { useAppTheme } from '../../theme/ThemeContext';
+import { fetchAddressFromCoords } from '../../services/locationService';
 
 const EMPTY_FORM = {
   label: 'Home',
@@ -74,6 +43,9 @@ const ADDRESS_TYPES = [
 ];
 
 export default function AddressesScreen({ navigation, route }) {
+  const { colors, isDark } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const insets = useSafeAreaInsets();
   const selectMode = route.params?.selectMode || false;
 
@@ -103,7 +75,27 @@ export default function AddressesScreen({ navigation, route }) {
   const modalTitle = editingId ? 'Edit address' : 'Add new address';
 
   // ─── Toast helpers ───────────────────────────────────────
-  const showToast = ({ title, message, type = 'success' }) => {
+  const hideToast = useCallback(() => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+
+    Animated.parallel([
+      Animated.timing(toastTranslateY, {
+        toValue: -120,
+        duration: 230,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(toastOpacity, {
+        toValue: 0,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setToast(current => ({ ...current, visible: false }));
+    });
+  }, [toastOpacity, toastTranslateY]);
+
+  const showToast = useCallback(({ title, message, type = 'success' }) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
 
     toastTranslateY.stopAnimation();
@@ -134,27 +126,7 @@ export default function AddressesScreen({ navigation, route }) {
     toastTimer.current = setTimeout(() => {
       hideToast();
     }, 3000);
-  };
-
-  const hideToast = () => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-
-    Animated.parallel([
-      Animated.timing(toastTranslateY, {
-        toValue: -120,
-        duration: 230,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(toastOpacity, {
-        toValue: 0,
-        duration: 180,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      setToast(current => ({ ...current, visible: false }));
-    });
-  };
+  }, [hideToast, toastOpacity, toastTranslateY]);
 
   // ─── Modal animations ────────────────────────────────────
   const openModalAnimation = () => {
@@ -205,9 +177,10 @@ export default function AddressesScreen({ navigation, route }) {
   };
 
   // ─── Fetch customer profile ──────────────────────────────
-  const fetchCustomerProfile = async () => {
+  const fetchCustomerProfile = useCallback(async signal => {
     try {
-      const response = await getCustomerProfile();
+      const response = await getCustomerProfile({ signal });
+      if (signal?.aborted) return;
       const customer = response.data.customer;
       setCustomerProfile(customer);
       setForm(prev => ({
@@ -218,16 +191,19 @@ export default function AddressesScreen({ navigation, route }) {
         phone: customer.phone || '',
       }));
     } catch (error) {
-      console.warn('Failed to load customer profile');
+      if (error?.code !== 'ERR_CANCELED') {
+        console.warn('Failed to load customer profile:', error);
+      }
     }
-  };
+  }, []);
 
   // ─── Fetch addresses from API ────────────────────────────
-  const fetchAddresses = async () => {
+  const fetchAddresses = useCallback(async signal => {
     try {
       setLoading(true);
-      const response = await getAddresses();
-      const transformed = response.data.map(addr => {
+      const response = await getAddresses({ signal });
+      if (signal?.aborted) return;
+      const transformed = (response.data || []).map(addr => {
         let coordinates = null;
         if (addr.location?.coordinates) {
           const [lng, lat] = addr.location.coordinates;
@@ -235,7 +211,9 @@ export default function AddressesScreen({ navigation, route }) {
         }
         return {
           id: addr._id,
-          label: addr.label.charAt(0).toUpperCase() + addr.label.slice(1),
+          label: (addr.label || 'Address').replace(/^./, char =>
+            char.toUpperCase(),
+          ),
           icon:
             addr.label === 'home'
               ? 'home-outline'
@@ -256,20 +234,27 @@ export default function AddressesScreen({ navigation, route }) {
       });
       setAddresses(transformed);
     } catch (error) {
-      showToast({
-        title: 'Error',
-        message: error.response?.data?.message || 'Failed to load addresses',
-        type: 'danger',
-      });
+      if (error?.code !== 'ERR_CANCELED') {
+        showToast({
+          title: 'Error',
+          message: error.response?.data?.message || 'Failed to load addresses',
+          type: 'danger',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    fetchCustomerProfile();
-    fetchAddresses();
-  }, []);
+    const controller = new AbortController();
+    fetchCustomerProfile(controller.signal);
+    fetchAddresses(controller.signal);
+    return () => {
+      controller.abort();
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    };
+  }, [fetchAddresses, fetchCustomerProfile]);
 
   // ─── Form helpers ────────────────────────────────────────
   const updateForm = (field, value) => {
@@ -323,123 +308,6 @@ export default function AddressesScreen({ navigation, route }) {
     });
     setErrors({});
     openModalAnimation();
-  };
-
-  // ─── Enhanced Reverse Geocode with colony, area, city, state, pincode ──
-  const fetchAddressFromCoords = async (latitude, longitude) => {
-    // Try Google Maps first
-    try {
-      const API_KEY = 'AIzaSyB77k6QiCy-MuwibOycyCksSAM4nbGnNAg';
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${API_KEY}`;
-      const response = await axios.get(url);
-
-      if (response.data.status === 'OK' && response.data.results.length > 0) {
-        const result = response.data.results[0];
-        const components = result.address_components;
-        let city = '',
-          state = '',
-          pincode = '',
-          area = '',
-          colony = '',
-          street = '',
-          landmark = '',
-          house = '';
-
-        components.forEach(comp => {
-          const types = comp.types;
-          if (types.includes('locality')) city = comp.long_name;
-          if (types.includes('administrative_area_level_1'))
-            state = comp.long_name;
-          if (types.includes('postal_code')) pincode = comp.long_name;
-          if (types.includes('sublocality_level_1')) area = comp.long_name;
-          if (types.includes('sublocality_level_2')) colony = comp.long_name;
-          if (types.includes('route')) street = comp.long_name;
-          if (types.includes('point_of_interest')) landmark = comp.long_name;
-          if (types.includes('street_number')) house = comp.long_name;
-        });
-
-        // Fallbacks
-        if (!area && colony) area = colony;
-        if (!area && !colony) area = street || '';
-        if (!landmark && street) landmark = street;
-        if (!landmark && !street && area) landmark = area;
-
-        // Combine colony and area if both exist and differ
-        let fullArea = area;
-        if (colony && area && colony !== area) {
-          fullArea = `${colony}, ${area}`;
-        } else if (colony && !area) {
-          fullArea = colony;
-        }
-
-        const fullAddress = [house, street, colony, area, city, state, pincode]
-          .filter(Boolean)
-          .join(', ');
-
-        return {
-          city,
-          state,
-          pincode,
-          area: fullArea,
-          colony,
-          street,
-          landmark,
-          house,
-          display: fullAddress,
-        };
-      }
-    } catch (error) {
-      console.warn('Google geocode error:', error);
-    }
-
-    // ─── Fallback: Nominatim ────────────────────────────────
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=18&addressdetails=1`;
-      const response = await axios.get(url, {
-        headers: { 'User-Agent': 'FoodMitra/1.0 (https://FoodMitra.in)' },
-        timeout: 10000,
-      });
-      const address = response.data.address;
-      if (address) {
-        const city = address.city || address.town || address.village || '';
-        const state = address.state || '';
-        const pincode = address.postcode || '';
-        const area =
-          address.suburb || address.neighbourhood || address.hamlet || '';
-        const colony = address.suburb || address.neighbourhood || '';
-        const road = address.road || '';
-        const landmark = address.public_building || address.tourism || '';
-        const house = address.house_number || '';
-
-        let fullArea = area;
-        if (colony && area && colony !== area) {
-          fullArea = `${colony}, ${area}`;
-        } else if (colony && !area) {
-          fullArea = colony;
-        } else if (!area && road) {
-          fullArea = road;
-        }
-
-        const display = [house, road, colony, area, city, state, pincode]
-          .filter(Boolean)
-          .join(', ');
-
-        return {
-          city,
-          state,
-          pincode,
-          area: fullArea,
-          colony,
-          street: road,
-          landmark: landmark || road || fullArea,
-          house,
-          display,
-        };
-      }
-    } catch (error) {
-      console.warn('Nominatim error:', error);
-    }
-    return null;
   };
 
   // ─── Request permission ─────────────────────────────────
@@ -703,7 +571,7 @@ export default function AddressesScreen({ navigation, route }) {
         icon: 'trash-outline',
         iconColor: COLORS.danger,
         iconBackground: COLORS.dangerSoft,
-        borderColor: '#fecaca',
+        borderColor: COLORS.dangerBorder,
       };
     }
     if (toast.type === 'info') {
@@ -711,16 +579,16 @@ export default function AddressesScreen({ navigation, route }) {
         icon: 'information-circle-outline',
         iconColor: COLORS.info,
         iconBackground: COLORS.infoSoft,
-        borderColor: '#bfdbfe',
+        borderColor: COLORS.infoBorder,
       };
     }
     return {
       icon: 'checkmark-circle-outline',
       iconColor: COLORS.success,
       iconBackground: COLORS.successSoft,
-      borderColor: '#bbf7d0',
+      borderColor: COLORS.successBorder,
     };
-  }, [toast.type]);
+  }, [COLORS, toast.type]);
 
   // ─── Render address item ─────────────────────────────────
   const renderAddressItem = ({ item: address }) => {
@@ -761,7 +629,7 @@ export default function AddressesScreen({ navigation, route }) {
           </View>
           <View style={styles.addressContent}>
             <View style={styles.addressTitleRow}>
-              <Text style={styles.addressTitle}>{address.label}</Text>
+              <AppText style={styles.addressTitle}>{address.label}</AppText>
               {isDefault && (
                 <View style={styles.defaultBadge}>
                   <Ionicons
@@ -769,28 +637,28 @@ export default function AddressesScreen({ navigation, route }) {
                     size={12}
                     color={COLORS.success}
                   />
-                  <Text style={styles.defaultBadgeText}>Default</Text>
+                  <AppText style={styles.defaultBadgeText}>Default</AppText>
                 </View>
               )}
               {isSelected && selectMode && (
                 <View style={styles.selectedBadge}>
-                  <Ionicons name="checkmark" size={12} color={COLORS.white} />
-                  <Text style={styles.selectedBadgeText}>Selected</Text>
+                  <Ionicons name="checkmark" size={12} color={COLORS.onPrimary} />
+                  <AppText style={styles.selectedBadgeText}>Selected</AppText>
                 </View>
               )}
             </View>
-            <Text style={styles.personName}>
+            <AppText style={styles.personName}>
               {address.fullName} • {address.phone}
-            </Text>
-            <Text style={styles.addressText}>
+            </AppText>
+            <AppText style={styles.addressText}>
               {address.house}, {address.area}, {address.city}, {address.state} -{' '}
               {address.pincode}
-            </Text>
+            </AppText>
             {address.coordinates && (
-              <Text style={styles.coordText}>
+              <AppText style={styles.coordText}>
                 📍 {address.coordinates.latitude.toFixed(4)},{' '}
                 {address.coordinates.longitude.toFixed(4)}
-              </Text>
+              </AppText>
             )}
           </View>
         </View>
@@ -812,7 +680,7 @@ export default function AddressesScreen({ navigation, route }) {
                     size={16}
                     color={COLORS.primary}
                   />
-                  <Text style={styles.actionText}>Set default</Text>
+                  <AppText style={styles.actionText}>Set default</AppText>
                 </Pressable>
               ) : (
                 <View style={styles.defaultActionPlaceholder}>
@@ -821,7 +689,7 @@ export default function AddressesScreen({ navigation, route }) {
                     size={16}
                     color={COLORS.success}
                   />
-                  <Text style={styles.defaultActionText}>Primary address</Text>
+                  <AppText style={styles.defaultActionText}>Primary address</AppText>
                 </View>
               )}
 
@@ -882,7 +750,10 @@ export default function AddressesScreen({ navigation, route }) {
   // ─── Render ──────────────────────────────────────────────
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={COLORS.background}
+      />
 
       <ScreenHeader
         navigation={navigation}
@@ -898,7 +769,7 @@ export default function AddressesScreen({ navigation, route }) {
               onPress={() => navigation.goBack()}
               style={styles.cancelButton}
             >
-              <Text style={styles.cancelText}>Cancel</Text>
+              <AppText style={styles.cancelText}>Cancel</AppText>
             </Pressable>
           ) : undefined
         }
@@ -916,31 +787,31 @@ export default function AddressesScreen({ navigation, route }) {
               <Ionicons
                 name="navigate-outline"
                 size={24}
-                color={COLORS.white}
+                color={COLORS.onPrimary}
               />
             </View>
             <View style={styles.heroContent}>
-              <Text style={styles.heroTitle}>Make Your Delivery Faster</Text>
-              <Text style={styles.heroText}>
+              <AppText style={styles.heroTitle}>Make Your Delivery Faster</AppText>
+              <AppText style={styles.heroText}>
                 Save an accurate address so your delivery partner can reach you
                 faster.
-              </Text>
+              </AppText>
             </View>
             <View style={styles.addressCount}>
-              <Text style={styles.addressCountNumber}>{addresses.length}</Text>
-              <Text style={styles.addressCountLabel}>SAVED</Text>
+              <AppText style={styles.addressCountNumber}>{addresses.length}</AppText>
+              <AppText style={styles.addressCountLabel}>SAVED</AppText>
             </View>
           </View>
         )}
 
         <View style={styles.sectionHeader}>
           <View>
-            <Text style={styles.sectionTitle}>Your locations</Text>
-            <Text style={styles.sectionSubtitle}>
+            <AppText style={styles.sectionTitle}>Your locations</AppText>
+            <AppText style={styles.sectionSubtitle}>
               {selectMode
                 ? 'Tap to select a delivery address'
                 : 'Make Your Delivery Faster'}
-            </Text>
+            </AppText>
           </View>
           {addresses.length > 0 && !selectMode && (
             <View style={styles.secureBadge}>
@@ -949,7 +820,7 @@ export default function AddressesScreen({ navigation, route }) {
                 size={13}
                 color={COLORS.success}
               />
-              <Text style={styles.secureBadgeText}>SECURE</Text>
+              <AppText style={styles.secureBadgeText}>SECURE</AppText>
             </View>
           )}
         </View>
@@ -963,12 +834,12 @@ export default function AddressesScreen({ navigation, route }) {
                 color={COLORS.primary}
               />
             </View>
-            <Text style={styles.emptyTitle}>No saved address</Text>
-            <Text style={styles.emptyText}>
+            <AppText style={styles.emptyTitle}>No saved address</AppText>
+            <AppText style={styles.emptyText}>
               {selectMode
                 ? 'Please add an address first.'
                 : 'Apna pehla delivery address add karein.'}
-            </Text>
+            </AppText>
           </View>
         ) : (
           <FlatList
@@ -993,12 +864,12 @@ export default function AddressesScreen({ navigation, route }) {
               <Ionicons name="add" size={22} color={COLORS.primary} />
             </View>
             <View style={styles.addButtonContent}>
-              <Text style={styles.addAddressText}>Add new address</Text>
-              <Text style={styles.addAddressSubtitle}>
+              <AppText style={styles.addAddressText}>Add new address</AppText>
+              <AppText style={styles.addAddressSubtitle}>
                 Save a New Delivery Location
-              </Text>
+              </AppText>
             </View>
-            <Ionicons name="arrow-forward" size={19} color={COLORS.white} />
+            <Ionicons name="arrow-forward" size={19} color={COLORS.onPrimary} />
           </Pressable>
         )}
       </ScrollView>
@@ -1017,9 +888,9 @@ export default function AddressesScreen({ navigation, route }) {
             ]}
             disabled={!selectedAddressId}
           >
-            <Text style={styles.selectButtonText}>
+            <AppText style={styles.selectButtonText}>
               {selectedAddressId ? 'Select Address' : 'Choose an address'}
-            </Text>
+            </AppText>
           </Pressable>
         </View>
       )}
@@ -1050,10 +921,10 @@ export default function AddressesScreen({ navigation, route }) {
               />
             </View>
             <View style={styles.toastContent}>
-              <Text style={styles.toastTitle}>{toast.title}</Text>
-              <Text style={styles.toastMessage} numberOfLines={2}>
+              <AppText style={styles.toastTitle}>{toast.title}</AppText>
+              <AppText style={styles.toastMessage} numberOfLines={2}>
                 {toast.message}
-              </Text>
+              </AppText>
             </View>
             <Pressable
               onPress={hideToast}
@@ -1098,8 +969,8 @@ export default function AddressesScreen({ navigation, route }) {
             <SafeAreaView style={styles.modalSafeArea} edges={['top']}>
               <View style={styles.modalHeader}>
                 <View>
-                  <Text style={styles.modalEyebrow}>DELIVERY LOCATION</Text>
-                  <Text style={styles.modalTitle}>{modalTitle}</Text>
+                  <AppText style={styles.modalEyebrow}>DELIVERY LOCATION</AppText>
+                  <AppText style={styles.modalTitle}>{modalTitle}</AppText>
                 </View>
                 <Pressable
                   onPress={() => closeModal()}
@@ -1114,7 +985,7 @@ export default function AddressesScreen({ navigation, route }) {
                 contentContainerStyle={styles.modalContentWrapper}
                 keyboardShouldPersistTaps="handled"
               >
-                <Text style={styles.sectionLabel}>Address type</Text>
+                <AppText style={styles.sectionLabel}>Address type</AppText>
                 <View style={styles.typeRow}>
                   {ADDRESS_TYPES.map(type => {
                     const selected = form.label === type.id;
@@ -1130,16 +1001,16 @@ export default function AddressesScreen({ navigation, route }) {
                         <Ionicons
                           name={type.icon}
                           size={18}
-                          color={selected ? COLORS.white : COLORS.primary}
+                          color={selected ? COLORS.onPrimary : COLORS.primary}
                         />
-                        <Text
+                        <AppText
                           style={[
                             styles.typeText,
                             selected && styles.typeTextSelected,
                           ]}
                         >
                           {type.id}
-                        </Text>
+                        </AppText>
                       </Pressable>
                     );
                   })}
@@ -1246,7 +1117,7 @@ export default function AddressesScreen({ navigation, route }) {
                     size={20}
                     color={COLORS.primary}
                   />
-                  <Text style={styles.locationButtonText}>
+                  <AppText style={styles.locationButtonText}>
                     {isFetchingLocation
                       ? 'Getting location...'
                       : form.coordinates
@@ -1254,21 +1125,25 @@ export default function AddressesScreen({ navigation, route }) {
                           4,
                         )}, ${form.coordinates.longitude.toFixed(4)}`
                       : 'Use current location'}
-                  </Text>
+                  </AppText>
                   {form.coordinates && (
                     <Pressable
                       onPress={() => updateForm('coordinates', null)}
                       hitSlop={10}
                     >
-                      <Ionicons name="close-circle" size={18} color="#9ca3af" />
+                      <Ionicons
+                        name="close-circle"
+                        size={18}
+                        color={COLORS.subtle}
+                      />
                     </Pressable>
                   )}
                 </Pressable>
 
                 <View style={styles.coordRow}>
                   <View style={styles.halfField}>
-                    <Text style={styles.fieldLabel}>Latitude (optional)</Text>
-                    <TextInput
+                    <AppText style={styles.fieldLabel}>Latitude (optional)</AppText>
+                    <AppTextInput
                       style={styles.manualInput}
                       placeholder="e.g. 22.7196"
                       keyboardType="numeric"
@@ -1285,8 +1160,8 @@ export default function AddressesScreen({ navigation, route }) {
                     />
                   </View>
                   <View style={styles.halfField}>
-                    <Text style={styles.fieldLabel}>Longitude (optional)</Text>
-                    <TextInput
+                    <AppText style={styles.fieldLabel}>Longitude (optional)</AppText>
+                    <AppTextInput
                       style={styles.manualInput}
                       placeholder="e.g. 75.8577"
                       keyboardType="numeric"
@@ -1315,9 +1190,9 @@ export default function AddressesScreen({ navigation, route }) {
                     pressed && styles.saveButtonPressed,
                   ]}
                 >
-                  <Text style={styles.saveButtonText}>
+                  <AppText style={styles.saveButtonText}>
                     {editingId ? 'Update address' : 'Save address'}
-                  </Text>
+                  </AppText>
                   <View style={styles.saveIcon}>
                     <Ionicons
                       name="checkmark"
@@ -1344,9 +1219,12 @@ function FormInput({
   editable = true,
   ...inputProps
 }) {
+  const { colors } = useAppTheme();
+  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
+  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   return (
     <View style={[styles.fieldWrapper, style]}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <AppText style={styles.fieldLabel}>{label}</AppText>
       <View
         style={[
           styles.inputContainer,
@@ -1361,10 +1239,10 @@ function FormInput({
             color={error ? COLORS.danger : COLORS.primary}
           />
         </View>
-        <TextInput
+        <AppTextInput
           {...inputProps}
           style={[styles.input, !editable && styles.inputDisabledText]}
-          placeholderTextColor="#aaa1a0"
+          placeholderTextColor={COLORS.subtle}
           selectionColor={COLORS.primary}
           editable={editable}
         />
@@ -1376,7 +1254,7 @@ function FormInput({
             size={14}
             color={COLORS.danger}
           />
-          <Text style={styles.errorText}>{error}</Text>
+          <AppText style={styles.errorText}>{error}</AppText>
         </View>
       )}
     </View>
@@ -1384,7 +1262,7 @@ function FormInput({
 }
 
 // ─── Styles ────────────────────────────────────────────────
-const styles = StyleSheet.create({
+const createStyles = COLORS => StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
   content: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 130 },
 
@@ -1395,8 +1273,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 25,
-    backgroundColor: COLORS.title,
-    shadowColor: COLORS.title,
+    backgroundColor: COLORS.primaryDark,
+    shadowColor: COLORS.primaryShadow,
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.17,
     shadowRadius: 18,
@@ -1409,7 +1287,7 @@ const styles = StyleSheet.create({
     width: 155,
     height: 155,
     borderRadius: 78,
-    backgroundColor: 'rgba(255,90,31,0.32)',
+    backgroundColor: COLORS.primaryShadow,
   },
   heroGlowTwo: {
     position: 'absolute',
@@ -1429,10 +1307,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
   },
   heroContent: { flex: 1, marginLeft: 12 },
-  heroTitle: { color: COLORS.white, fontSize: 13, fontWeight: '900' },
+  heroTitle: { color: COLORS.onPrimary, fontSize: 13, fontWeight: '900' },
   heroText: {
     marginTop: 5,
-    color: 'rgba(255,255,255,0.6)',
+    color: COLORS.onImage,
     fontSize: 9,
     lineHeight: 14,
   },
@@ -1485,22 +1363,22 @@ const styles = StyleSheet.create({
   addressCard: {
     position: 'relative',
     overflow: 'hidden',
-    padding: 15,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 17,
+    borderRadius: 25,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.borderLight,
     backgroundColor: COLORS.white,
-    shadowColor: '#7c2d12',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.06,
-    shadowRadius: 14,
-    elevation: 3,
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 2,
   },
-  defaultAddressCard: { borderColor: '#bbf7d0' },
+  defaultAddressCard: { borderColor: COLORS.successBorder },
   selectedAddressCard: {
     borderColor: COLORS.primary,
     borderWidth: 2,
-    backgroundColor: '#fff8f4',
+    backgroundColor: COLORS.primaryLight,
   },
   defaultTopLine: {
     position: 'absolute',
@@ -1520,7 +1398,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderRadius: 20,
     padding: 2,
-    shadowColor: '#000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
@@ -1528,21 +1406,21 @@ const styles = StyleSheet.create({
   },
   addressTop: { flexDirection: 'row' },
   addressIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
+    width: 52,
+    height: 52,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.soft,
   },
-  defaultAddressIcon: { backgroundColor: '#fff5ef' },
+  defaultAddressIcon: { backgroundColor: COLORS.successLight },
   addressContent: { flex: 1, marginLeft: 12 },
   addressTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
   },
-  addressTitle: { color: COLORS.title, fontSize: 13, fontWeight: '900' },
+  addressTitle: { color: COLORS.title, fontSize: 14, fontWeight: '900' },
   defaultBadge: {
     marginLeft: 9,
     paddingHorizontal: 7,
@@ -1569,7 +1447,7 @@ const styles = StyleSheet.create({
   },
   selectedBadgeText: {
     marginLeft: 3,
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 7.5,
     fontWeight: '900',
   },
@@ -1582,11 +1460,11 @@ const styles = StyleSheet.create({
   addressText: {
     marginTop: 6,
     color: COLORS.muted,
-    fontSize: 9.5,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 17,
   },
 
-  cardDivider: { height: 1, marginVertical: 14, backgroundColor: '#f2eeeb' },
+  cardDivider: { height: StyleSheet.hairlineWidth, marginVertical: 15, backgroundColor: COLORS.borderLight },
   addressActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1624,7 +1502,10 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     backgroundColor: COLORS.white,
   },
-  deleteButton: { borderColor: '#fecaca', backgroundColor: '#fff7f7' },
+  deleteButton: {
+    borderColor: COLORS.dangerBorder,
+    backgroundColor: COLORS.dangerLight,
+  },
 
   addAddressButton: {
     minHeight: 66,
@@ -1650,10 +1531,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
   },
   addButtonContent: { flex: 1, marginLeft: 11 },
-  addAddressText: { color: COLORS.white, fontSize: 13, fontWeight: '900' },
+  addAddressText: { color: COLORS.onPrimary, fontSize: 13, fontWeight: '900' },
   addAddressSubtitle: {
     marginTop: 4,
-    color: 'rgba(255,255,255,0.67)',
+    color: COLORS.onImage,
     fontSize: 8.5,
   },
 
@@ -1698,7 +1579,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 20,
     backgroundColor: COLORS.white,
-    shadowColor: '#171717',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.18,
     shadowRadius: 18,
@@ -1725,14 +1606,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f7f4f2',
+    backgroundColor: COLORS.elevatedSurface,
   },
   toastClosePressed: { opacity: 0.7, transform: [{ scale: 0.94 }] },
 
   modalRoot: { flex: 1, justifyContent: 'flex-start' },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(23,23,23,0.48)',
+    backgroundColor: COLORS.scrim,
   },
   modalCard: {
     height: '92%',
@@ -1740,7 +1621,7 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
     backgroundColor: COLORS.background,
-    shadowColor: '#000000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: 16 },
     shadowOpacity: 0.25,
     shadowRadius: 24,
@@ -1814,7 +1695,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: '#ffd6c4',
+    borderColor: COLORS.primaryBorder,
     backgroundColor: COLORS.soft,
   },
   typeButtonSelected: {
@@ -1827,7 +1708,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '900',
   },
-  typeTextSelected: { color: COLORS.white },
+  typeTextSelected: { color: COLORS.onPrimary },
 
   fieldWrapper: { marginBottom: 15 },
   fieldLabel: {
@@ -1846,7 +1727,10 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     backgroundColor: COLORS.white,
   },
-  inputContainerError: { borderColor: '#ef4444', backgroundColor: '#fff7f7' },
+  inputContainerError: {
+    borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerLight,
+  },
   inputIcon: {
     width: 34,
     height: 34,
@@ -1893,7 +1777,7 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   saveButtonPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
-  saveButtonText: { color: COLORS.white, fontSize: 13, fontWeight: '900' },
+  saveButtonText: { color: COLORS.onPrimary, fontSize: 13, fontWeight: '900' },
   saveIcon: {
     position: 'absolute',
     right: 13,
@@ -1919,7 +1803,7 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: '#f9fafb',
+    backgroundColor: COLORS.elevatedSurface,
     marginBottom: 10,
   },
   locationButtonText: {
@@ -1941,8 +1825,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  inputDisabled: { backgroundColor: '#f3f4f6', borderColor: '#e5e7eb' },
-  inputDisabledText: { color: '#6b7280' },
+  inputDisabled: {
+    backgroundColor: COLORS.elevatedSurface,
+    borderColor: COLORS.border,
+  },
+  inputDisabledText: { color: COLORS.muted },
 
   // ─── Selection mode UI ──────────────────────────────────
   cancelButton: {
@@ -1965,7 +1852,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
     elevation: 10,
-    shadowColor: '#000',
+    shadowColor: COLORS.shadowColor,
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
@@ -1985,7 +1872,7 @@ const styles = StyleSheet.create({
   selectButtonPressed: { opacity: 0.9, transform: [{ scale: 0.98 }] },
   selectButtonDisabled: { opacity: 0.5 },
   selectButtonText: {
-    color: COLORS.white,
+    color: COLORS.onPrimary,
     fontSize: 16,
     fontWeight: '800',
   },

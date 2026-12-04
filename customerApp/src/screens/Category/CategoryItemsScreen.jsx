@@ -1,443 +1,602 @@
-// screens/CategoryItemsScreen.js
-import React, { useState, useEffect } from 'react';
+import AppText from '../../components/common/AppText';
+import React, {
+  useCallback,
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+} from 'react';
 import {
   View,
-  Text,
   FlatList,
-  Image,
   Pressable,
   StyleSheet,
   StatusBar,
-  Dimensions,
-  TouchableOpacity,
   ActivityIndicator,
+  RefreshControl,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import LinearGradient from 'react-native-linear-gradient';
-import { useAppUI } from '../../context/AppUIContext';
+
+import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
 import { getDishesByCategory } from '../../api/customerApi';
-import { buildImageUrl } from '../../utils/imageUtils';
+import { getFoodItemImageUri } from '../../utils/foodImageHelper';
+import ScreenHeader from '../../components/ScreenHeader';
+import ImageWithFallback from '../../components/common/ImageWithFallback';
+import DietaryBadge from '../../components/DietaryBadge';
+import RatingBadge from '../../components/RatingBadge';
+import QuantityStepper from '../../components/QuantityStepper';
+import EmptyState from '../../components/EmptyState';
+import { useAppTheme } from '../../theme/ThemeContext';
+import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
+import { useVegFilter } from '../../context/VegFilterContext';
+import VegFilterToggle from '../../components/VegFilterToggle';
 
-const { width } = Dimensions.get('window');
-// 2-column grid with better spacing
-const CARD_WIDTH = (width - 16 * 2 - 12 * 2) / 2; // 16px side padding, 12px gap between cards
-
-const COLORS = {
-  primary: '#FF5A1F',
-  primaryLight: '#FF8A5C',
-  primaryDark: '#E04A1A',
-  white: '#FFFFFF',
-  background: '#F8F9FC',
-  title: '#1A1A2E',
-  text: '#2D2D3F',
-  muted: '#8E8EA0',
-  border: '#EAEAEF',
-  soft: '#FFF0EA',
-  success: '#22C55E',
-  shadow: 'rgba(0,0,0,0.08)',
-  cardBg: '#FFFFFF',
-};
+const DISHES_PAGE_SIZE = 24;
 
 export default function CategoryItemsScreen() {
+  const { colors, isDark } = useAppTheme();
+  const { applyVegFilter, vegFilterEnabled, toggleVegFilter, setVegFilter } =
+    useVegFilter();
+  const { width } = useWindowDimensions();
+  const cardWidth = Math.min((width - 44) / 2, 220);
+  const styles = useMemo(
+    () => createStyles(colors, isDark, cardWidth),
+    [colors, isDark, cardWidth],
+  );
   const navigation = useNavigation();
   const route = useRoute();
   const { categoryId, categoryName } = route.params || {};
-  const { addToCart, cartItems } = useAppUI();
+  const {
+    addToCart,
+    cartItems,
+    decreaseCartItem,
+    removeFromCart,
+    isFavourite,
+    toggleFavourite,
+  } = useAppUI();
 
   const [dishes, setDishes] = useState([]);
-  const [favorites, setFavorites] = useState([]);
+  const [filterType, setFilterType] = useState('all'); // 'all' | 'veg' | 'nonveg'
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalDishes, setTotalDishes] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
   const [error, setError] = useState('');
+  const requestId = useRef(0);
+  const requestController = useRef(null);
+  const loadingMoreRef = useRef(false);
+  const mountedRef = useRef(false);
+
+  const fetchDishes = useCallback(
+    async (requestedPage = 1) => {
+      if (!categoryId) {
+        setError('This category is unavailable.');
+        setLoading(false);
+        return;
+      }
+      if (requestedPage > 1 && loadingMoreRef.current) return;
+
+      if (requestedPage === 1) {
+        requestController.current?.abort();
+        requestController.current = new AbortController();
+        requestId.current += 1;
+        loadingMoreRef.current = false;
+        setLoading(true);
+        setLoadingMore(false);
+        setError('');
+        setHasMore(true);
+      } else {
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
+      }
+
+      const currentRequestId = requestId.current;
+      const controller = requestController.current;
+      try {
+        const response = await getDishesByCategory(categoryId, {
+          page: requestedPage,
+          limit: DISHES_PAGE_SIZE,
+          signal: controller.signal,
+        });
+        if (
+          controller.signal.aborted ||
+          currentRequestId !== requestId.current
+        ) {
+          return;
+        }
+        const incoming = Array.isArray(response.data) ? response.data : [];
+        setDishes(current =>
+          requestedPage === 1
+            ? incoming
+            : [
+                ...current,
+                ...incoming.filter(
+                  dish =>
+                    !current.some(
+                      existing =>
+                        (existing._id || existing.id) === (dish._id || dish.id),
+                    ),
+                ),
+              ],
+        );
+        setPage(requestedPage);
+        setTotalDishes(response.pagination?.total ?? incoming.length);
+        setHasMore(
+          response.pagination
+            ? requestedPage < response.pagination.pages
+            : incoming.length === DISHES_PAGE_SIZE,
+        );
+      } catch (requestError) {
+        if (
+          !controller.signal.aborted &&
+          currentRequestId === requestId.current
+        ) {
+          console.error('Failed to fetch category dishes:', requestError);
+          setError(
+            requestError?.response?.data?.message ||
+              'Something went wrong while loading dishes.',
+          );
+        }
+      } finally {
+        if (
+          !controller.signal.aborted &&
+          currentRequestId === requestId.current
+        ) {
+          if (requestedPage === 1) setLoading(false);
+          else {
+            loadingMoreRef.current = false;
+            setLoadingMore(false);
+          }
+        }
+      }
+    },
+    [categoryId],
+  );
 
   useEffect(() => {
-    if (categoryId) {
-      fetchDishes();
-    }
-  }, [categoryId]);
+    mountedRef.current = true;
+    fetchDishes(1);
+    return () => {
+      mountedRef.current = false;
+      requestId.current += 1;
+      requestController.current?.abort();
+    };
+  }, [fetchDishes]);
 
-  const fetchDishes = async () => {
+  const refreshDishes = useCallback(async () => {
+    setRefreshing(true);
     try {
-      setLoading(true);
-      setError('');
-      const res = await getDishesByCategory(categoryId);
-      if (res.success) {
-        setDishes(res.data);
-      } else {
-        setError('Failed to load dishes');
-      }
-    } catch (err) {
-      console.error(err);
-      setError('Something went wrong');
+      await fetchDishes(1);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setRefreshing(false);
     }
-  };
+  }, [fetchDishes]);
 
-  const toggleFavorite = itemId => {
-    setFavorites(prev =>
-      prev.includes(itemId)
-        ? prev.filter(id => id !== itemId)
-        : [...prev, itemId],
-    );
-  };
+  const loadMoreDishes = useCallback(() => {
+    if (hasMore && !loading && !loadingMore) {
+      fetchDishes(page + 1);
+    }
+  }, [fetchDishes, hasMore, loading, loadingMore, page]);
 
-  const handleAddToCart = item => {
-    addToCart(item);
-  };
+  const filteredDishes = useMemo(() => {
+    const globallyFiltered = applyVegFilter(dishes);
+    if (vegFilterEnabled || filterType === 'veg') {
+      return globallyFiltered.filter(
+        dish => getFoodIsVegetarian(dish) === true,
+      );
+    }
+    if (filterType === 'nonveg') {
+      return globallyFiltered.filter(
+        dish => getFoodIsVegetarian(dish) === false,
+      );
+    }
+    return globallyFiltered;
+  }, [applyVegFilter, dishes, filterType, vegFilterEnabled]);
 
   const renderItem = ({ item }) => {
-    const isFavorite = favorites.includes(item._id);
-    const inCart = cartItems.some(c => c.id === item._id);
-    const imageUrl = item.image ? buildImageUrl(item.image) : null;
+    const fId = item._id || item.id;
+    const favouriteItem = {
+      ...item,
+      id: fId,
+      vendorId: item.vendorId || item.vendor?._id,
+      vendorType: item.vendorType || item.vendor?.vendorType || 'vendor',
+    };
+    const isFavorite = isFavourite(favouriteItem);
+    const identity = getCartItemIdentity({
+      id: fId,
+      vendorId: item.vendorId || item.vendor?._id,
+      vendorType: item.vendorType || 'vendor',
+    });
+    const quantity =
+      cartItems.find(cartItem => getCartItemIdentity(cartItem) === identity)
+        ?.quantity || 0;
+    const imageUrl = getFoodItemImageUri(item);
+    const isVeg = getFoodIsVegetarian(item);
 
     return (
       <Pressable
-        style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+        style={styles.card}
         onPress={() => navigation.navigate('ItemDetail', { item })}
       >
         <View style={styles.imageWrapper}>
-          {imageUrl ? (
-            <Image source={{ uri: imageUrl }} style={styles.image} />
-          ) : (
-            <View style={[styles.image, styles.imagePlaceholder]}>
-              <Text style={styles.placeholderIcon}>🍽️</Text>
-            </View>
-          )}
-          {/* Gradient overlay for better text contrast */}
-          <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.3)']}
-            style={styles.imageOverlay}
+          <ImageWithFallback
+            uri={imageUrl}
+            style={styles.image}
+            placeholderStyle={styles.imagePlaceholder}
+            icon="fast-food-outline"
+            iconColor={colors.primary}
           />
-          <TouchableOpacity
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              isFavorite
+                ? `Remove ${item.name} from favorites`
+                : `Add ${item.name} to favorites`
+            }
+            accessibilityState={{ selected: isFavorite }}
+            onPress={() => toggleFavourite(favouriteItem)}
             style={styles.favoriteBtn}
-            onPress={() => toggleFavorite(item._id)}
-            activeOpacity={0.7}
           >
             <Ionicons
               name={isFavorite ? 'heart' : 'heart-outline'}
-              size={16}
-              color={isFavorite ? '#EF4444' : '#FFFFFF'}
+              size={18}
+              color={isFavorite ? colors.danger : '#FFFFFF'}
             />
-          </TouchableOpacity>
-          {item.offer && (
-            <View style={styles.offerBadge}>
-              <Text style={styles.offerText}>{item.offer}</Text>
-            </View>
-          )}
-          {/* Rating pill */}
-          {item.rating > 0 && (
-            <View style={styles.ratingPill}>
-              <Ionicons name="star" size={10} color="#F59E0B" />
-              <Text style={styles.ratingPillText}>
-                {item.rating.toFixed(1)}
-              </Text>
+          </Pressable>
+
+          {isVeg !== null && (
+            <View style={styles.dietBadge}>
+              <DietaryBadge isVeg={isVeg} size={15} />
             </View>
           )}
         </View>
 
-        <View style={styles.info}>
-          <Text style={styles.name} numberOfLines={1}>
+        <View style={styles.infoWrapper}>
+          <AppText numberOfLines={1} style={styles.name}>
             {item.name}
-          </Text>
-          <Text style={styles.description} numberOfLines={1}>
-            {item.description || 'Delicious dish'}
-          </Text>
-          <View style={styles.bottomRow}>
-            <Text style={styles.price}>₹{item.price}</Text>
-            {inCart ? (
-              <View style={styles.inCart}>
-                <Ionicons name="checkmark" size={14} color={COLORS.success} />
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={styles.addBtn}
-                onPress={() => handleAddToCart(item)}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="add" size={18} color={COLORS.white} />
-              </TouchableOpacity>
-            )}
+          </AppText>
+
+          {item.vendor?.businessName ? (
+            <AppText numberOfLines={1} style={styles.vendorName}>
+              {item.vendor.businessName}
+            </AppText>
+          ) : null}
+
+          <View style={styles.priceRow}>
+            <AppText style={styles.price}>₹{item.price}</AppText>
+            {Number.isFinite(item.rating) && item.rating > 0 ? (
+              <RatingBadge rating={item.rating} size="sm" />
+            ) : null}
+          </View>
+
+          <View style={styles.stepperWrap}>
+            <QuantityStepper
+              quantity={quantity}
+              onAdd={() =>
+                addToCart({
+                  ...item,
+                  id: fId,
+                  vendorId: item.vendorId || item.vendor?._id,
+                })
+              }
+              onDecrease={() => {
+                const cartItem = {
+                  ...item,
+                  id: fId,
+                  vendorId: item.vendorId || item.vendor?._id,
+                };
+                if (quantity <= 1) removeFromCart(cartItem);
+                else decreaseCartItem(cartItem);
+              }}
+              size="sm"
+            />
           </View>
         </View>
       </Pressable>
     );
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>{categoryName}</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <ActivityIndicator
-          size="large"
-          color={COLORS.primary}
-          style={styles.loader}
-        />
-      </SafeAreaView>
-    );
-  }
-
-  if (error) {
-    return (
-      <SafeAreaView style={styles.safeArea}>
-        <View style={styles.header}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>{categoryName}</Text>
-          <View style={{ width: 24 }} />
-        </View>
-        <View style={styles.emptyContainer}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={48}
-            color={COLORS.muted}
-          />
-          <Text style={styles.emptyText}>{error}</Text>
-          <TouchableOpacity onPress={fetchDishes} style={styles.retryBtn}>
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.white} />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <ScreenHeader
+        navigation={navigation}
+        title={categoryName || 'Dishes'}
+        subtitle={`${totalDishes || filteredDishes.length} options available`}
+      />
 
-      <View style={styles.header}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <Ionicons name="arrow-back" size={24} color={COLORS.title} />
-        </Pressable>
-        <Text style={styles.headerTitle} numberOfLines={1}>
-          {categoryName}
-        </Text>
-        <View style={{ width: 24 }} />
+      {/* Filter Tabs */}
+      <View style={styles.filterRow}>
+        {[
+          { id: 'all', label: 'All' },
+          { id: 'veg', label: 'Pure Veg', isVeg: true },
+          { id: 'nonveg', label: 'Non-Veg', isNonVeg: true },
+        ].map(chip => {
+          const active = filterType === chip.id;
+          return (
+            <Pressable
+              key={chip.id}
+              onPress={() => {
+                if (chip.id === 'veg') {
+                  toggleVegFilter();
+                } else {
+                  if (vegFilterEnabled) setVegFilter(false);
+                  setFilterType(chip.id);
+                }
+              }}
+              style={[styles.filterPill, active && styles.filterPillActive]}
+            >
+              {chip.isVeg ? (
+                <DietaryBadge
+                  isVeg={true}
+                  size={12}
+                  style={{ marginRight: 4 }}
+                />
+              ) : chip.isNonVeg ? (
+                <DietaryBadge
+                  isVeg={false}
+                  size={12}
+                  style={{ marginRight: 4 }}
+                />
+              ) : null}
+              <AppText
+                style={[
+                  styles.filterPillText,
+                  active && styles.filterPillTextActive,
+                ]}
+              >
+                {chip.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
+        <VegFilterToggle />
       </View>
 
-      <FlatList
-        data={dishes}
-        keyExtractor={item => item._id}
-        renderItem={renderItem}
-        numColumns={2}
-        columnWrapperStyle={styles.columnWrapper}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons
-              name="restaurant-outline"
-              size={48}
-              color={COLORS.muted}
+      {loading ? (
+        <View style={styles.loadingGrid}>
+          {[0, 1, 2, 3].map(item => (
+            <View key={item} style={styles.loadingCard}>
+              <View style={styles.loadingImage} />
+              <View style={styles.loadingTitle} />
+              <View style={styles.loadingMeta} />
+              <View style={styles.loadingPrice} />
+            </View>
+          ))}
+        </View>
+      ) : filteredDishes.length === 0 ? (
+        <EmptyState
+          icon="restaurant-outline"
+          title="No dishes found"
+          subtitle={error || 'No dishes matching this dietary filter.'}
+          buttonText="Show All"
+          onButtonPress={() => setFilterType('all')}
+        />
+      ) : (
+        <FlatList
+          data={filteredDishes}
+          keyExtractor={item => item._id || item.id}
+          renderItem={renderItem}
+          numColumns={2}
+          contentContainerStyle={styles.list}
+          columnWrapperStyle={styles.columnWrapper}
+          showsVerticalScrollIndicator={false}
+          onEndReached={loadMoreDishes}
+          onEndReachedThreshold={0.45}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={refreshDishes}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
             />
-            <Text style={styles.emptyText}>No dishes in this category</Text>
-          </View>
-        }
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.listContent}
-      />
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <ActivityIndicator
+                style={styles.loadMoreIndicator}
+                color={colors.primary}
+              />
+            ) : error && filteredDishes.length ? (
+              <Pressable onPress={() => fetchDishes(page + 1)}>
+                <AppText style={styles.loadMoreError}>
+                  Could not load more. Retry
+                </AppText>
+              </Pressable>
+            ) : null
+          }
+        />
+      )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: COLORS.white,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.title,
-    flex: 1,
-    textAlign: 'center',
-  },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    paddingBottom: 30,
-  },
-  columnWrapper: {
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  card: {
-    width: CARD_WIDTH,
-    backgroundColor: COLORS.cardBg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  cardPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.97 }],
-  },
-  imageWrapper: {
-    width: '100%',
-    height: 130,
-    position: 'relative',
-    backgroundColor: '#F3F4F6',
-  },
-  image: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
-  },
-  imagePlaceholder: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#f0ece8',
-  },
-  placeholderIcon: {
-    fontSize: 32,
-  },
-  imageOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '40%',
-  },
-  favoriteBtn: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-    borderRadius: 20,
-    padding: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-  },
-  offerBadge: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    backgroundColor: '#EF4444',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-  },
-  offerText: {
-    color: COLORS.white,
-    fontSize: 8,
-    fontWeight: '700',
-    letterSpacing: 0.3,
-  },
-  ratingPill: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 12,
-  },
-  ratingPillText: {
-    color: COLORS.white,
-    fontSize: 10,
-    fontWeight: '600',
-    marginLeft: 3,
-  },
-  info: {
-    padding: 10,
-    paddingBottom: 12,
-  },
-  name: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-    marginBottom: 2,
-  },
-  description: {
-    fontSize: 11,
-    color: COLORS.muted,
-    marginBottom: 6,
-  },
-  bottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  price: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.primary,
-  },
-  addBtn: {
-    backgroundColor: COLORS.primary,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  inCart: {
-    backgroundColor: '#ECFDF5',
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#D1FAE5',
-  },
-  emptyContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 80,
-  },
-  emptyText: {
-    marginTop: 12,
-    fontSize: 15,
-    color: COLORS.muted,
-    fontWeight: '500',
-  },
-  retryBtn: {
-    marginTop: 16,
-    paddingHorizontal: 24,
-    paddingVertical: 10,
-    backgroundColor: COLORS.primary,
-    borderRadius: 10,
-  },
-  retryText: {
-    color: COLORS.white,
-    fontWeight: '700',
-  },
-  loader: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
+const createStyles = (colors, isDark, cardWidth) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    filterRow: {
+      flexDirection: 'row',
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    filterPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 13,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: colors.elevatedSurface,
+    },
+    filterPillActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primaryDark || colors.primary,
+    },
+    filterPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    filterPillTextActive: {
+      color: '#FFFFFF',
+    },
+    list: {
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 100,
+      alignItems: 'center',
+    },
+    loadMoreIndicator: {
+      paddingVertical: 16,
+    },
+    loadMoreError: {
+      color: colors.primary,
+      fontSize: 13,
+      fontWeight: '600',
+      textAlign: 'center',
+      paddingVertical: 16,
+    },
+    columnWrapper: {
+      width: '100%',
+      maxWidth: 480,
+      alignSelf: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 14,
+    },
+    loadingGrid: {
+      width: '100%',
+      maxWidth: 512,
+      alignSelf: 'center',
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: 6,
+    },
+    loadingCard: {
+      width: cardWidth,
+      marginBottom: 14,
+      paddingBottom: 12,
+      borderRadius: 20,
+      overflow: 'hidden',
+      backgroundColor: colors.surface,
+    },
+    loadingImage: {
+      width: '100%',
+      height: Math.min(Math.max(cardWidth * 0.78, 112), 172),
+      backgroundColor: colors.elevatedSurface,
+    },
+    loadingTitle: {
+      width: '72%',
+      height: 12,
+      marginTop: 13,
+      marginHorizontal: 14,
+      borderRadius: 6,
+      backgroundColor: colors.elevatedSurface,
+    },
+    loadingMeta: {
+      width: '46%',
+      height: 9,
+      marginTop: 8,
+      marginHorizontal: 14,
+      borderRadius: 5,
+      backgroundColor: colors.elevatedSurface,
+    },
+    loadingPrice: {
+      width: '36%',
+      height: 12,
+      marginTop: 10,
+      marginHorizontal: 14,
+      borderRadius: 6,
+      backgroundColor: colors.elevatedSurface,
+    },
+    card: {
+      width: cardWidth,
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      overflow: 'hidden',
+      shadowColor: colors.shadowColor,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.18 : 0.045,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    imageWrapper: {
+      width: '100%',
+      height: Math.min(Math.max(cardWidth * 0.78, 112), 172),
+      backgroundColor: colors.elevatedSurface,
+    },
+    image: {
+      width: '100%',
+      height: '100%',
+    },
+    imagePlaceholder: {
+      width: '100%',
+      height: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    favoriteBtn: {
+      position: 'absolute',
+      top: 8,
+      right: 8,
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: 'rgba(0,0,0,0.4)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    dietBadge: {
+      position: 'absolute',
+      top: 8,
+      left: 8,
+      backgroundColor: colors.surface,
+      borderRadius: 4,
+      padding: 3,
+    },
+    infoWrapper: {
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      paddingBottom: 14,
+    },
+    name: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.title,
+      letterSpacing: -0.2,
+    },
+    vendorName: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 2,
+    },
+    priceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 8,
+    },
+    price: {
+      fontSize: 16,
+      fontWeight: '900',
+      color: colors.title,
+    },
+    stepperWrap: {
+      marginTop: 10,
+    },
+  });

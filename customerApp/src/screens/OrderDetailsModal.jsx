@@ -1,61 +1,68 @@
 // OrderDetailsModal.js
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  Animated,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  Alert,
-  Image,
-} from 'react-native';
+import AppText from '../components/common/AppText';
+import AppTextInput from '../components/common/AppTextInput';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, View, Alert, Image } from "react-native";
 import { format } from 'date-fns';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import { cancelOrder } from '../../src/api/customerApi';
+import { getOrderDetails } from '../api/customerApi';
+import { useAppTheme } from '../theme/ThemeContext';
+import { getFoodItemImageUri } from '../utils/foodImageHelper';
 
-const COLORS = {
-  primary: '#ff5a1f',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  text: '#3f3f46',
-  muted: '#8f8f98',
-  border: '#eee5df',
-  soft: '#fff0e9',
-  success: '#15803d',
-  danger: '#dc2626',
-};
-
-const STATIC_BASE = 'https://food-delivery-platform-ypx6.onrender.com';
-
-// ─── Build image URL ─────────────────────────────────────
-const buildImageUrl = imagePath => {
-  if (!imagePath) return null;
-  if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-    return imagePath;
+const formatMoney = value => {
+  if (value === null || value === undefined || value === '') {
+    return 'Not available';
   }
-  const path = imagePath.startsWith('/') ? imagePath : `/${imagePath}`;
-  return `${STATIC_BASE}${path}`;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `₹${amount.toFixed(2)}` : 'Not available';
 };
+
+function OrderItemImage({ item, colors, styles }) {
+  const imageUri = getFoodItemImageUri(item);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => setImageFailed(false), [imageUri]);
+
+  if (!imageUri || imageFailed) {
+    return (
+      <View style={[styles.itemImage, styles.imagePlaceholder]}>
+        <Ionicons
+          name="fast-food-outline"
+          size={18}
+          color={colors.muted}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <Image
+      source={{ uri: imageUri }}
+      style={styles.itemImage}
+      onError={() => setImageFailed(true)}
+    />
+  );
+}
 
 // ─── Status mapping ──────────────────────────────────────
 const STATUS_MAP = {
-  placed: { label: 'Placed', color: '#f59e0b' },
-  confirmed: { label: 'Confirmed', color: '#3b82f6' },
-  preparing: { label: 'Preparing', color: '#8b5cf6' },
-  ready_for_pickup: { label: 'Ready', color: '#22c55e' },
-  rider_assigned: { label: 'Rider Assigned', color: '#06b6d4' },
-  picked_up: { label: 'Picked Up', color: '#f97316' },
-  on_the_way: { label: 'On the Way', color: '#f59e0b' },
-  delivered: { label: 'Delivered', color: '#15803d' },
-  cancelled: { label: 'Cancelled', color: '#dc2626' },
-  rejected: { label: 'Rejected', color: '#6b7280' },
+  placed: { label: 'Placed', color: 'warning' },
+  confirmed: { label: 'Confirmed', color: 'info' },
+  preparing: { label: 'Preparing', color: 'primary' },
+  ready_for_pickup: { label: 'Ready', color: 'success' },
+  rider_assigned: { label: 'Rider Assigned', color: 'info' },
+  picked_up: { label: 'Picked Up', color: 'secondary' },
+  on_the_way: { label: 'On the Way', color: 'warning' },
+  delivered: { label: 'Delivered', color: 'success' },
+  cancelled: { label: 'Cancelled', color: 'danger' },
+  rejected: { label: 'Rejected', color: 'muted' },
+  partially_cancelled: { label: 'Partially cancelled', color: 'warning' },
 };
 
-const getStatusInfo = status => STATUS_MAP[status] || STATUS_MAP.placed;
+const getStatusInfo = (status, colors) => {
+  const statusInfo = STATUS_MAP[status] || STATUS_MAP.placed;
+  return { ...statusInfo, color: colors[statusInfo.color] };
+};
 
 export default function OrderDetailsModal({
   visible,
@@ -65,10 +72,15 @@ export default function OrderDetailsModal({
   onReorder,
   onCancel,
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const translateY = useRef(new Animated.Value(-760)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const [cancelReason, setCancelReason] = useState('');
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [detailSubOrders, setDetailSubOrders] = useState([]);
+  const [loadingSubOrders, setLoadingSubOrders] = useState(false);
+  const [subOrderError, setSubOrderError] = useState('');
 
   useEffect(() => {
     if (visible) {
@@ -86,7 +98,37 @@ export default function OrderDetailsModal({
         }),
       ]).start();
     }
-  }, [visible]);
+  }, [backdropOpacity, translateY, visible]);
+
+  useEffect(() => {
+    if (!visible || !order?.vendors?.length) {
+      setDetailSubOrders([]);
+      setSubOrderError('');
+      return undefined;
+    }
+
+    let active = true;
+    setLoadingSubOrders(true);
+    setSubOrderError('');
+    getOrderDetails(order._id)
+      .then(response => {
+        if (active) setDetailSubOrders(response?.data?.subOrders || []);
+      })
+      .catch(error => {
+        if (active) {
+          setSubOrderError(
+            error.response?.data?.message || 'Unable to load vendor orders.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingSubOrders(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [order?._id, order?.vendors?.length, visible]);
 
   const handleClose = () => {
     Animated.parallel([
@@ -105,27 +147,41 @@ export default function OrderDetailsModal({
 
   if (!order) return null;
 
-  const statusInfo = getStatusInfo(order.status);
+  const statusInfo = getStatusInfo(order.status, colors);
   const isActive =
     order.status !== 'delivered' &&
     order.status !== 'cancelled' &&
     order.status !== 'rejected';
+  const isParentOrder = Boolean(order.vendors?.length);
   const canCancel =
-    isActive && (order.status === 'placed' || order.status === 'confirmed');
+    isActive &&
+    (isParentOrder
+      ? ['placed', 'partially_cancelled'].includes(order.status)
+      : order.status === 'placed' || order.status === 'confirmed');
+  const paymentStatus = order.payment?.status || 'unknown';
+  const paymentLabel =
+    order.payment?.method === 'cash' && paymentStatus === 'pending'
+      ? 'Due on delivery'
+      : paymentStatus.replace(/_/g, ' ');
 
   const handleCancelOrder = async () => {
     if (!cancelReason.trim()) {
       Alert.alert('Error', 'Please provide a reason for cancellation.');
       return;
     }
+    if (!onCancel) {
+      Alert.alert('Error', 'Order cancellation is unavailable.');
+      return;
+    }
     try {
-      await cancelOrder(order._id, cancelReason.trim());
-      Alert.alert('Success', 'Order cancelled successfully.');
+      await onCancel?.(order._id, cancelReason.trim());
       setShowCancelModal(false);
       setCancelReason('');
-      if (onCancel) onCancel();
     } catch (error) {
-      Alert.alert('Error', 'Failed to cancel order. Please try again.');
+      Alert.alert(
+        'Error',
+        error.response?.data?.message || 'Failed to cancel order.',
+      );
       console.error(error);
     }
   };
@@ -150,14 +206,19 @@ export default function OrderDetailsModal({
 
           <View style={styles.header}>
             <View style={styles.headerText}>
-              <Text style={styles.eyebrow}>ORDER DETAILS</Text>
-              <Text numberOfLines={1} style={styles.title}>
-                {order.vendor?.businessName || 'Restaurant'}
-              </Text>
-              <Text style={styles.orderId}>#{order.orderNumber}</Text>
+              <AppText style={styles.eyebrow}>ORDER DETAILS</AppText>
+              <AppText numberOfLines={1} style={styles.title}>
+                {order.vendors
+                  ?.map(vendor => vendor.businessName)
+                  .filter(Boolean)
+                  .join(', ') ||
+                  order.vendor?.businessName ||
+                  'Restaurant'}
+              </AppText>
+              <AppText style={styles.orderId}>#{order.orderNumber}</AppText>
             </View>
             <Pressable onPress={handleClose} style={styles.closeButton}>
-              <Ionicons name="close" size={21} color={COLORS.title} />
+              <Ionicons name="close" size={21} color={colors.title} />
             </Pressable>
           </View>
 
@@ -182,100 +243,210 @@ export default function OrderDetailsModal({
                       : 'close-circle-outline'
                   }
                   size={24}
-                  color={COLORS.white}
+                  color={colors.onPrimary}
                 />
               </View>
               <View style={styles.statusContent}>
-                <Text style={styles.statusLabel}>CURRENT STATUS</Text>
-                <Text style={styles.statusValue}>{statusInfo.label}</Text>
-                <Text style={styles.statusDate}>
+                <AppText style={styles.statusLabel}>CURRENT STATUS</AppText>
+                <AppText style={styles.statusValue}>{statusInfo.label}</AppText>
+                <AppText style={styles.statusDate}>
                   {format(new Date(order.createdAt), 'dd MMM, hh:mm a')}
-                </Text>
+                </AppText>
               </View>
               <View style={styles.amountWrap}>
-                <Text style={styles.amountLabel}>PAID</Text>
-                <Text style={styles.amount}>
-                  ₹{order.pricing?.grandTotal || 0}
-                </Text>
+                <AppText style={styles.amountLabel}>
+                  {paymentLabel.toUpperCase()}
+                </AppText>
+                <AppText style={styles.amount}>
+                  {formatMoney(order.pricing?.grandTotal)}
+                </AppText>
               </View>
             </View>
 
-            <SectionLabel title="Your items" icon="fast-food-outline" />
-            <View style={styles.card}>
-              {order.items?.map((item, index) => (
-                <React.Fragment key={item.product?._id || index}>
-                  <View style={styles.itemRow}>
-                    <Image
-                      source={{
-                        uri:
-                          buildImageUrl(item.image) ||
-                          'https://via.placeholder.com/40',
-                      }}
-                      style={styles.itemImage}
-                    />
-                    <View style={styles.quantity}>
-                      <Text style={styles.quantityText}>{item.quantity}×</Text>
+            <SectionLabel
+              title="Your items"
+              icon="fast-food-outline"
+              colors={colors}
+              styles={styles}
+            />
+            {isParentOrder ? (
+              loadingSubOrders ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : subOrderError ? (
+                <AppText style={styles.errorText}>{subOrderError}</AppText>
+              ) : detailSubOrders.length === 0 ? (
+                <AppText style={styles.errorText}>
+                  Vendor order details are not available.
+                </AppText>
+              ) : (
+                detailSubOrders.map((subOrder, subOrderIndex) => {
+                  const vendorName =
+                    order.vendors.find(
+                      vendor =>
+                        String(vendor.vendorId) === String(subOrder.vendor),
+                    )?.businessName || `Vendor order ${subOrderIndex + 1}`;
+                  return (
+                    <View
+                      key={subOrder._id || subOrderIndex}
+                      style={styles.card}
+                    >
+                      <AppText style={styles.subOrderHeading}>{vendorName}</AppText>
+                      <AppText style={styles.subOrderStatus}>
+                        {String(subOrder.status || 'unknown').replace(
+                          /_/g,
+                          ' ',
+                        )}
+                        {subOrder.orderNumber
+                          ? ` · ${subOrder.orderNumber}`
+                          : ''}
+                      </AppText>
+                      {subOrder.cancellation?.reason ? (
+                        <AppText style={styles.subOrderStatus}>
+                          Cancellation: {subOrder.cancellation.reason}
+                        </AppText>
+                      ) : null}
+                      {subOrder.items?.map((item, index) => (
+                        <View
+                          key={item.product?._id || `${subOrderIndex}-${index}`}
+                          style={styles.itemRow}
+                        >
+                          <OrderItemImage
+                            item={item}
+                            colors={colors}
+                            styles={styles}
+                          />
+                          <View style={styles.quantity}>
+                            <AppText style={styles.quantityText}>
+                              {item.quantity}×
+                            </AppText>
+                          </View>
+                          <View style={styles.itemContent}>
+                            <AppText style={styles.itemName}>{item.name}</AppText>
+                          </View>
+                          <AppText style={styles.itemPrice}>
+                            {formatMoney(item.totalPrice)}
+                          </AppText>
+                        </View>
+                      ))}
+                      <BillRow
+                        styles={styles}
+                        label="Vendor order total"
+                        value={formatMoney(subOrder.pricing?.grandTotal)}
+                        strong
+                      />
                     </View>
-                    <View style={styles.itemContent}>
-                      <Text style={styles.itemName}>{item.name}</Text>
-                      {item.variant && Object.keys(item.variant).length > 0 && (
-                        <Text style={styles.itemType}>
-                          {Object.entries(item.variant)
-                            .map(([k, v]) => `${k}: ${v}`)
-                            .join(', ')}
-                        </Text>
-                      )}
+                  );
+                })
+              )
+            ) : (
+              <View style={styles.card}>
+                {order.items?.map((item, index) => (
+                  <React.Fragment key={item.product?._id || index}>
+                    <View style={styles.itemRow}>
+                      <OrderItemImage
+                        item={item}
+                        colors={colors}
+                        styles={styles}
+                      />
+                      <View style={styles.quantity}>
+                        <AppText style={styles.quantityText}>
+                          {item.quantity}×
+                        </AppText>
+                      </View>
+                      <View style={styles.itemContent}>
+                        <AppText style={styles.itemName}>{item.name}</AppText>
+                        {item.variant &&
+                          Object.keys(item.variant).length > 0 && (
+                            <AppText style={styles.itemType}>
+                              {Object.entries(item.variant)
+                                .map(([k, v]) => `${k}: ${v}`)
+                                .join(', ')}
+                            </AppText>
+                          )}
+                      </View>
+                      <AppText style={styles.itemPrice}>
+                        {formatMoney(item.totalPrice)}
+                      </AppText>
                     </View>
-                    <Text style={styles.itemPrice}>₹{item.totalPrice}</Text>
-                  </View>
-                  {index < order.items.length - 1 && (
-                    <View style={styles.rowDivider} />
-                  )}
-                </React.Fragment>
-              ))}
-            </View>
+                    {index < order.items.length - 1 && (
+                      <View style={styles.rowDivider} />
+                    )}
+                  </React.Fragment>
+                ))}
+              </View>
+            )}
 
-            <SectionLabel title="Bill details" icon="receipt-outline" />
+            <SectionLabel
+              title="Bill details"
+              icon="receipt-outline"
+              colors={colors}
+              styles={styles}
+            />
             <View style={styles.card}>
               <BillRow
+                styles={styles}
                 label="Item total"
-                value={`₹${order.pricing?.itemTotal || 0}`}
+                value={formatMoney(order.pricing?.itemTotal)}
               />
               <BillRow
+                styles={styles}
                 label="Delivery fee"
-                value={`₹${order.pricing?.deliveryCharge || 0}`}
+                value={formatMoney(order.pricing?.deliveryCharge)}
               />
               <BillRow
+                styles={styles}
+                label="Packaging"
+                value={formatMoney(order.pricing?.packagingCharge)}
+              />
+              <BillRow
+                styles={styles}
                 label="Platform fee"
-                value={`₹${order.pricing?.platformFee || 0}`}
+                value={formatMoney(order.pricing?.platformFee)}
+              />
+              <BillRow
+                styles={styles}
+                label="Tax"
+                value={formatMoney(order.pricing?.tax)}
               />
               {order.pricing?.discount > 0 && (
                 <BillRow
+                  styles={styles}
                   label="Discount"
-                  value={`-₹${order.pricing.discount}`}
+                  value={`-${formatMoney(order.pricing.discount)}`}
                   success
                 />
               )}
               <View style={styles.billDivider} />
               <BillRow
-                label="Total paid"
-                value={`₹${order.pricing?.grandTotal || 0}`}
+                styles={styles}
+                label="Server total"
+                value={formatMoney(order.pricing?.grandTotal)}
                 strong
+              />
+              <BillRow
+                styles={styles}
+                label="Payment status"
+                value={paymentLabel}
               />
             </View>
 
-            <SectionLabel title="Delivery address" icon="location-outline" />
+            <SectionLabel
+              title="Delivery address"
+              icon="location-outline"
+              colors={colors}
+              styles={styles}
+            />
             <View style={styles.addressCard}>
               <View style={styles.addressIcon}>
                 <Ionicons
                   name="home-outline"
                   size={20}
-                  color={COLORS.primary}
+                  color={colors.primary}
                 />
               </View>
               <View style={styles.addressContent}>
-                <Text style={styles.addressType}>Delivery</Text>
-                <Text style={styles.addressText}>
+                <AppText style={styles.addressType}>Delivery</AppText>
+                <AppText style={styles.addressText}>
                   {order.deliveryAddress?.addressLine}
                   {order.deliveryAddress?.city &&
                     `, ${order.deliveryAddress.city}`}
@@ -283,17 +454,17 @@ export default function OrderDetailsModal({
                     `, ${order.deliveryAddress.state}`}
                   {order.deliveryAddress?.pincode &&
                     ` - ${order.deliveryAddress.pincode}`}
-                </Text>
+                </AppText>
                 {order.deliveryAddress?.phone && (
-                  <Text style={styles.addressPhone}>
+                  <AppText style={styles.addressPhone}>
                     📞 {order.deliveryAddress.phone}
-                  </Text>
+                  </AppText>
                 )}
               </View>
               <Ionicons
                 name="checkmark-circle"
                 size={19}
-                color={COLORS.success}
+                color={colors.success}
               />
             </View>
 
@@ -301,39 +472,29 @@ export default function OrderDetailsModal({
               {canCancel && (
                 <Pressable
                   onPress={() => setShowCancelModal(true)}
-                  style={[styles.supportButton, { borderColor: COLORS.danger }]}
+                  style={[styles.supportButton, { borderColor: colors.danger }]}
                 >
                   <Ionicons
                     name="close-circle-outline"
                     size={17}
-                    color={COLORS.danger}
+                    color={colors.danger}
                   />
-                  <Text style={[styles.supportText, { color: COLORS.danger }]}>
+                  <AppText style={[styles.supportText, { color: colors.danger }]}>
                     Cancel
-                  </Text>
+                  </AppText>
                 </Pressable>
               )}
-              <Pressable style={styles.supportButton}>
-                <Ionicons
-                  name="headset-outline"
-                  size={17}
-                  color={COLORS.primary}
-                />
-                <Text style={styles.supportText}>Need help</Text>
-              </Pressable>
-              <Pressable
-                onPress={isActive ? onTrack : onReorder}
-                style={styles.primaryButton}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {isActive ? 'Track order' : 'Reorder'}
-                </Text>
-                <Ionicons
-                  name={isActive ? 'navigate' : 'refresh'}
-                  size={16}
-                  color={COLORS.white}
-                />
-              </Pressable>
+              {isActive ? (
+                <Pressable onPress={onTrack} style={styles.primaryButton}>
+                  <AppText style={styles.primaryButtonText}>Track order</AppText>
+                  <Ionicons name="navigate" size={16} color={colors.onPrimary} />
+                </Pressable>
+              ) : !isParentOrder && order.status === 'delivered' ? (
+                <Pressable onPress={onReorder} style={styles.primaryButton}>
+                  <AppText style={styles.primaryButtonText}>Reorder</AppText>
+                  <Ionicons name="refresh" size={16} color={colors.onPrimary} />
+                </Pressable>
+              ) : null}
             </View>
           </ScrollView>
         </Animated.View>
@@ -343,13 +504,14 @@ export default function OrderDetailsModal({
       <Modal visible={showCancelModal} transparent animationType="slide">
         <View style={styles.cancelModalBackdrop}>
           <View style={styles.cancelModalCard}>
-            <Text style={styles.cancelModalTitle}>Cancel Order</Text>
-            <Text style={styles.cancelModalSub}>
+            <AppText style={styles.cancelModalTitle}>Cancel Order</AppText>
+            <AppText style={styles.cancelModalSub}>
               Please tell us why you're cancelling this order.
-            </Text>
-            <TextInput
+            </AppText>
+            <AppTextInput
               style={styles.cancelInput}
               placeholder="e.g., Changed my mind, Delivery time too long..."
+              placeholderTextColor={colors.muted}
               multiline
               numberOfLines={3}
               value={cancelReason}
@@ -360,17 +522,17 @@ export default function OrderDetailsModal({
                 onPress={() => setShowCancelModal(false)}
                 style={[styles.cancelButton, styles.cancelButtonSecondary]}
               >
-                <Text style={styles.cancelButtonText}>Go back</Text>
+                <AppText style={styles.cancelButtonText}>Go back</AppText>
               </Pressable>
               <Pressable
                 onPress={handleCancelOrder}
                 style={[styles.cancelButton, styles.cancelButtonPrimary]}
               >
-                <Text
-                  style={[styles.cancelButtonText, { color: COLORS.white }]}
+                <AppText
+                  style={[styles.cancelButtonText, { color: colors.onPrimary }]}
                 >
                   Confirm Cancel
-                </Text>
+                </AppText>
               </Pressable>
             </View>
           </View>
@@ -381,24 +543,24 @@ export default function OrderDetailsModal({
 }
 
 // ─── Helper Components ──────────────────────────────────
-function SectionLabel({ title, icon }) {
+function SectionLabel({ title, icon, colors, styles }) {
   return (
     <View style={styles.sectionLabel}>
       <View style={styles.sectionIcon}>
-        <Ionicons name={icon} size={15} color={COLORS.primary} />
+        <Ionicons name={icon} size={15} color={colors.primary} />
       </View>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      <AppText style={styles.sectionTitle}>{title}</AppText>
     </View>
   );
 }
 
-function BillRow({ label, value, success, strong }) {
+function BillRow({ label, value, success, strong, styles }) {
   return (
     <View style={styles.billRow}>
-      <Text style={[styles.billLabel, strong && styles.strongText]}>
+      <AppText style={[styles.billLabel, strong && styles.strongText]}>
         {label}
-      </Text>
-      <Text
+      </AppText>
+      <AppText
         style={[
           styles.billValue,
           success && styles.successText,
@@ -406,76 +568,83 @@ function BillRow({ label, value, success, strong }) {
         ]}
       >
         {value}
-      </Text>
+      </AppText>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = colors => StyleSheet.create({
   root: { flex: 1 },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(23,23,23,0.58)',
+    backgroundColor: colors.scrim,
   },
   modalCard: {
     maxHeight: '92%',
-    paddingHorizontal: 18,
-    paddingBottom: 18,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
-    backgroundColor: COLORS.background,
-    shadowColor: '#000000',
+    paddingHorizontal: 22,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 32,
+    borderBottomRightRadius: 32,
+    backgroundColor: colors.surface,
+    shadowColor: colors.shadowColor,
     shadowOffset: { width: 0, height: 15 },
     shadowOpacity: 0.25,
     shadowRadius: 25,
     elevation: 20,
   },
   handle: {
-    width: 45,
-    height: 5,
+    width: 44,
+    height: 4,
     marginTop: 10,
     alignSelf: 'center',
-    borderRadius: 3,
-    backgroundColor: '#ded6d1',
+    borderRadius: 2,
+    backgroundColor: colors.border,
   },
   header: {
-    marginTop: 17,
-    marginBottom: 17,
+    marginTop: 16,
+    marginBottom: 16,
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
   },
   headerText: { flex: 1, marginRight: 12 },
   eyebrow: {
-    color: COLORS.primary,
-    fontSize: 9,
-    fontWeight: '900',
-    letterSpacing: 1,
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
   },
-  title: { marginTop: 5, color: COLORS.title, fontSize: 21, fontWeight: '900' },
-  orderId: {
+  title: {
     marginTop: 4,
-    color: COLORS.muted,
-    fontSize: 10,
+    color: colors.title,
+    fontSize: 24,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+  },
+  orderId: {
+    marginTop: 3,
+    color: colors.muted,
+    fontSize: 12,
     fontWeight: '700',
   },
   closeButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.white,
+    backgroundColor: colors.elevatedSurface,
   },
-  scrollContent: { paddingBottom: 12 },
+  scrollContent: { paddingBottom: 16 },
   statusHero: {
-    minHeight: 95,
-    padding: 14,
+    minHeight: 104,
+    padding: 18,
     overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 22,
-    backgroundColor: COLORS.title,
+    borderRadius: 23,
+    backgroundColor: colors.primaryDark,
   },
   statusGlow: {
     position: 'absolute',
@@ -484,39 +653,39 @@ const styles = StyleSheet.create({
     width: 130,
     height: 130,
     borderRadius: 65,
-    backgroundColor: 'rgba(255,90,31,0.25)',
+    backgroundColor: colors.primaryShadow,
   },
   statusIcon: {
-    width: 50,
-    height: 50,
-    borderRadius: 17,
+    width: 48,
+    height: 48,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statusContent: { flex: 1, marginLeft: 11 },
+  statusContent: { flex: 1, marginLeft: 12 },
   statusLabel: {
-    color: 'rgba(255,255,255,0.48)',
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 0.7,
+    color: colors.onImage,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   statusValue: {
-    marginTop: 4,
-    color: COLORS.white,
-    fontSize: 14,
+    marginTop: 3,
+    color: colors.onPrimary,
+    fontSize: 16,
     fontWeight: '900',
   },
-  statusDate: { marginTop: 4, color: 'rgba(255,255,255,0.58)', fontSize: 8.5 },
+  statusDate: { marginTop: 3, color: colors.onImage, fontSize: 11 },
   amountWrap: { alignItems: 'flex-end' },
   amountLabel: {
-    color: 'rgba(255,255,255,0.48)',
-    fontSize: 7.5,
-    fontWeight: '900',
+    color: colors.onImage,
+    fontSize: 10,
+    fontWeight: '800',
   },
   amount: {
-    marginTop: 4,
-    color: COLORS.white,
-    fontSize: 16,
+    marginTop: 3,
+    color: colors.onPrimary,
+    fontSize: 18,
     fontWeight: '900',
   },
   sectionLabel: {
@@ -526,160 +695,185 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sectionIcon: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.soft,
+    backgroundColor: colors.primaryLight,
   },
   sectionTitle: {
     marginLeft: 8,
-    color: COLORS.title,
-    fontSize: 13,
-    fontWeight: '900',
+    color: colors.title,
+    fontSize: 15,
+    fontWeight: '800',
   },
   card: {
-    padding: 14,
+    padding: 16,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
+    backgroundColor: colors.surface,
+  },
+  subOrderHeading: {
+    color: colors.title,
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  subOrderStatus: {
+    marginTop: 4,
+    marginBottom: 8,
+    color: colors.muted,
+    fontSize: 12,
+    textTransform: 'capitalize',
+  },
+  errorText: {
+    color: colors.danger,
+    fontSize: 13,
+    lineHeight: 18,
   },
   itemRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center' },
   itemImage: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    marginRight: 8,
-    backgroundColor: '#f0e6e0',
+    width: 50,
+    height: 50,
+    borderRadius: 15,
+    marginRight: 10,
+    backgroundColor: colors.elevatedSurface,
+  },
+  imagePlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   quantity: {
-    width: 31,
-    height: 31,
+    width: 32,
+    height: 32,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.soft,
-    marginRight: 8,
+    backgroundColor: colors.primaryLight,
+    marginRight: 10,
   },
-  quantityText: { color: COLORS.primary, fontSize: 10, fontWeight: '900' },
-  itemContent: { flex: 1, marginLeft: 4 },
-  itemName: { color: COLORS.title, fontSize: 11, fontWeight: '900' },
-  itemType: { marginTop: 3, color: COLORS.muted, fontSize: 8.5 },
-  itemPrice: { color: COLORS.title, fontSize: 11, fontWeight: '900' },
-  rowDivider: { height: 1, marginLeft: 41, backgroundColor: '#f2eeeb' },
+  quantityText: { color: colors.primary, fontSize: 12, fontWeight: '800' },
+  itemContent: { flex: 1, marginLeft: 2 },
+  itemName: { color: colors.title, fontSize: 13, fontWeight: '800' },
+  itemType: { marginTop: 2, color: colors.muted, fontSize: 11 },
+  itemPrice: { color: colors.title, fontSize: 13, fontWeight: '800' },
+  rowDivider: { height: 1, marginLeft: 44, backgroundColor: colors.borderLight },
   billRow: {
-    marginBottom: 11,
+    marginBottom: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  billLabel: { color: '#6b7280', fontSize: 10 },
-  billValue: { color: COLORS.text, fontSize: 10, fontWeight: '700' },
-  successText: { color: COLORS.success },
-  strongText: { color: COLORS.title, fontSize: 12, fontWeight: '900' },
-  billDivider: { height: 1, marginBottom: 12, backgroundColor: '#f1f3f5' },
+  billLabel: { color: colors.muted, fontSize: 13 },
+  billValue: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  successText: { color: colors.success },
+  strongText: { color: colors.title, fontSize: 15, fontWeight: '900' },
+  billDivider: { height: 1, marginBottom: 12, backgroundColor: colors.borderLight },
   addressCard: {
     padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   addressIcon: {
-    width: 43,
-    height: 43,
+    width: 44,
+    height: 44,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.soft,
+    backgroundColor: colors.primaryLight,
   },
-  addressContent: { flex: 1, marginLeft: 11, marginRight: 8 },
-  addressType: { color: COLORS.title, fontSize: 11, fontWeight: '900' },
+  addressContent: { flex: 1, marginLeft: 12, marginRight: 8 },
+  addressType: { color: colors.title, fontSize: 13, fontWeight: '800' },
   addressText: {
-    marginTop: 4,
-    color: '#6b7280',
-    fontSize: 9.5,
-    lineHeight: 15,
+    marginTop: 3,
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 17,
   },
   addressPhone: {
     marginTop: 4,
-    color: COLORS.primary,
-    fontSize: 9.5,
-    fontWeight: '600',
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: '700',
   },
   buttonRow: { marginTop: 22, flexDirection: 'row', gap: 10 },
   supportButton: {
     flex: 1,
-    height: 49,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: '#ffd3bf',
-    backgroundColor: '#fff6f1',
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primaryLight,
   },
   supportText: {
     marginLeft: 6,
-    color: COLORS.primary,
-    fontSize: 10,
-    fontWeight: '900',
+    color: colors.primary,
+    fontSize: 13,
+    fontWeight: '800',
   },
   primaryButton: {
     flex: 1.15,
-    height: 49,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: COLORS.primary,
+    borderRadius: 15,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 3,
   },
   primaryButtonText: {
     marginRight: 6,
-    color: COLORS.white,
-    fontSize: 10,
-    fontWeight: '900',
+    color: colors.onPrimary,
+    fontSize: 13,
+    fontWeight: '800',
   },
   cancelModalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: colors.scrim,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   cancelModalCard: {
     width: '100%',
-    backgroundColor: COLORS.white,
+    backgroundColor: colors.surface,
     borderRadius: 24,
-    padding: 24,
-    shadowColor: '#000',
+    padding: 22,
+    shadowColor: colors.shadowColor,
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.2,
     shadowRadius: 20,
     elevation: 10,
   },
   cancelModalTitle: {
     fontSize: 20,
     fontWeight: '900',
-    color: COLORS.title,
-    marginBottom: 8,
+    color: colors.title,
+    marginBottom: 6,
   },
   cancelModalSub: {
-    fontSize: 14,
-    color: COLORS.muted,
+    fontSize: 13,
+    color: colors.muted,
     marginBottom: 16,
   },
   cancelInput: {
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 16,
+    borderColor: colors.border,
+    borderRadius: 14,
     padding: 12,
     minHeight: 80,
     textAlignVertical: 'top',
     fontSize: 14,
+    color: colors.title,
   },
   cancelButtonRow: {
     flexDirection: 'row',
@@ -688,19 +882,19 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     flex: 1,
-    paddingVertical: 14,
-    borderRadius: 16,
+    paddingVertical: 13,
+    borderRadius: 14,
     alignItems: 'center',
   },
   cancelButtonSecondary: {
-    backgroundColor: '#f3f4f6',
+    backgroundColor: colors.elevatedSurface,
   },
   cancelButtonPrimary: {
-    backgroundColor: COLORS.danger,
+    backgroundColor: colors.danger,
   },
   cancelButtonText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-    color: COLORS.title,
+    color: colors.title,
   },
 });

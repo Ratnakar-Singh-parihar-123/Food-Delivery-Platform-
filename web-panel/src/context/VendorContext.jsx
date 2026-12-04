@@ -1,42 +1,44 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { getVendorProfileApi, logoutVendorApi } from "../api/vendorApi";
 
 const VendorContext = createContext(null);
 
-export function VendorProvider({ children }) {
-  const [vendor, setVendor] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+const readStoredVendorSession = () => {
+  const token = localStorage.getItem("vendorToken");
+  if (!token) return { vendor: null, isAuthenticated: false, loading: false };
 
-  // ─── On mount: load vendor from localStorage and fetch fresh ──
-  useEffect(() => {
+  try {
     const savedVendor = localStorage.getItem("vendor");
-    const token = localStorage.getItem("vendorToken");
+    return {
+      vendor: savedVendor ? JSON.parse(savedVendor) : null,
+      isAuthenticated: Boolean(savedVendor),
+      loading: true,
+    };
+  } catch {
+    return { vendor: null, isAuthenticated: false, loading: true };
+  }
+};
 
-    // Load saved vendor immediately
-    if (savedVendor) {
-      try {
-        const parsed = JSON.parse(savedVendor);
-        setVendor(parsed);
-        setIsAuthenticated(true);
-      } catch {
-        localStorage.removeItem("vendor");
-      }
-    }
+export function VendorProvider({ children }) {
+  const [storedSession] = useState(readStoredVendorSession);
+  const [vendor, setVendor] = useState(storedSession.vendor);
+  const [loading, setLoading] = useState(storedSession.loading);
+  const [error, setError] = useState("");
+  const [isAuthenticated, setIsAuthenticated] = useState(
+    storedSession.isAuthenticated,
+  );
 
-    // If token exists, fetch fresh profile
-    if (token) {
-      fetchVendor(false); // Don't show loading on background refresh
-    } else {
-      setLoading(false);
-    }
-  }, []);
-
-  // ─── Fetch fresh vendor profile (cookie sent automatically) ──
-  const fetchVendor = async (showLoading = true) => {
+  const fetchVendor = useCallback(async (showLoading = true) => {
     const token = localStorage.getItem("vendorToken");
     if (!token) {
+      setVendor(null);
+      setIsAuthenticated(false);
       setLoading(false);
       return null;
     }
@@ -96,21 +98,32 @@ export function VendorProvider({ children }) {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!localStorage.getItem("vendorToken")) {
+      localStorage.removeItem("vendor");
+      return;
+    }
+    void Promise.resolve().then(() => fetchVendor(false));
+  }, [fetchVendor]);
 
   // ─── Login: stores vendor and token ──────────────────────────
   const login = (vendorData, token) => {
+    if (typeof token !== "string" || !token.trim()) {
+      throw new Error("Vendor authentication token was not received.");
+    }
+
     const finalVendor = {
       ...vendorData,
       approvalStatus: vendorData.approvalStatus || "pending",
     };
     setVendor(finalVendor);
     setIsAuthenticated(true);
+    setLoading(false);
     setError("");
     localStorage.setItem("vendor", JSON.stringify(finalVendor));
-    if (token) {
-      localStorage.setItem("vendorToken", token);
-    }
+    localStorage.setItem("vendorToken", token.trim());
   };
 
   // ─── Logout: clears everything ──────────────────────────────

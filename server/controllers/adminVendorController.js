@@ -1,9 +1,587 @@
 import Vendor from "../models/vendor.js";
+import TiffinHouse from "../models/TiffinHouse.js";
+import Tiffin from "../models/Tiffin.js";
+import Order from "../models/order.js";
+import Notification from "../models/notification.js";
+import NotificationRead from "../models/notificationRead.js";
+import { createAndSendNotification } from "../services/notificationService.js";
+import { getIO } from "../socket/socket.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 
 import { ApiError } from "../utils/ApiError.js";
+import { createAuditLog } from "../services/auditLogService.js";
+import { getCustomerCoverImage } from "../services/vendorGalleryService.js";
+import axios from "axios";
 // ... (existing imports and code remain unchanged)
+
+const getApprovalEntity = (req) => {
+  const entityType = req.query.entityType || "vendor";
+  if (!["vendor", "tiffinHouse"].includes(entityType)) {
+    throw new ApiError(400, "entityType must be vendor or tiffinHouse");
+  }
+  return {
+    entityType,
+    isTiffinHouse: entityType === "tiffinHouse",
+    Model: entityType === "tiffinHouse" ? TiffinHouse : Vendor,
+  };
+};
+
+const logApprovalFailure = (action, entityType, req, error) => {
+  console.error("[admin:approval] Failed", {
+    action,
+    entityType,
+    entityId: req.params.vendorId,
+    errorName: error.name,
+    errorCode: error.code,
+    statusCode: error.statusCode,
+  });
+};
+
+const notifyVendorApprovalChange = async (vendor, admin, status, message) => {
+  const updatedAt =
+    status === "approved" ? vendor.approvedAt : vendor.updatedAt;
+  await createAndSendNotification({
+    dedupeKey: `vendor-${status}:${vendor._id}:${updatedAt?.getTime?.() || Date.now()}`,
+    sender: {
+      id: admin._id,
+      type: "admin",
+      name:
+        `${admin.firstName || ""} ${admin.lastName || ""}`.trim() ||
+        "Administrator",
+    },
+    title:
+      status === "approved"
+        ? "Vendor application approved"
+        : "Vendor application update",
+    message,
+    type: "vendor",
+    audience: { type: "users", userIds: [vendor._id] },
+    relatedEntityId: vendor._id,
+    relatedEntityType: "vendor",
+  });
+};
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const getVendorGalleryReviews = asyncHandler(async (req, res) => {
+  const status = req.query.status || "pending";
+  if (!["pending", "approved", "rejected", "all"].includes(status)) {
+    throw new ApiError(400, "Invalid gallery moderation status");
+  }
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+  const imageStatusMatch =
+    status === "all"
+      ? []
+      : [
+          {
+            $match:
+              status === "approved"
+                ? {
+                    $or: [
+                      { "gallery.moderationStatus": "approved" },
+                      { "gallery.moderationStatus": { $exists: false } },
+                    ],
+                  }
+                : { "gallery.moderationStatus": status },
+          },
+        ];
+  const [result = { entries: [], metadata: [] }] = await Vendor.aggregate([
+    { $unwind: "$gallery" },
+    ...imageStatusMatch,
+    { $sort: { updatedAt: -1, _id: 1, "gallery.sortOrder": 1 } },
+    {
+      $facet: {
+        entries: [
+          { $skip: (page - 1) * limit },
+          { $limit: limit },
+          {
+            $project: {
+              _id: 0,
+              vendorId: "$_id",
+              businessName: 1,
+              profileImage: 1,
+              image: "$gallery",
+            },
+          },
+        ],
+        metadata: [{ $count: "total" }],
+      },
+    },
+  ]);
+  const entries = result.entries;
+  const count = result.metadata[0]?.total || 0;
+  res.json({
+    success: true,
+    data: {
+      entries,
+      pagination: { page, limit, total: count, pages: Math.ceil(count / limit) },
+    },
+  });
+});
+
+export const moderateVendorGalleryImage = asyncHandler(async (req, res) => {
+  const { vendorId, imageId } = req.params;
+  const { status, reason = "" } = req.body;
+  if (!["approved", "rejected"].includes(status)) {
+    throw new ApiError(400, "Gallery image status must be approved or rejected");
+  }
+  if (typeof reason !== "string" || reason.trim().length > 500) {
+    throw new ApiError(400, "Rejection reason must be 500 characters or fewer");
+  }
+  if (status === "rejected" && !reason.trim()) {
+    throw new ApiError(400, "A rejection reason is required");
+  }
+  const vendor = await Vendor.findById(vendorId);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+  const image = vendor.gallery.find(
+    (galleryImage) => String(galleryImage._id) === imageId,
+  );
+  if (!image) throw new ApiError(404, "Gallery image not found");
+  const previous = {
+    status: image.moderationStatus || "approved",
+    reason: image.moderationReason || "",
+  };
+  image.moderationStatus = status;
+  image.moderationReason = status === "rejected" ? reason.trim() : "";
+  image.reviewedAt = new Date();
+  image.reviewedBy = req.admin._id;
+  vendor.coverImage = getCustomerCoverImage(vendor.gallery, vendor.coverImage);
+  await vendor.save();
+
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email || "",
+    },
+    action: status === "approved" ? "approve" : "reject",
+    module: "vendor_gallery",
+    target: {
+      id: image._id,
+      type: "gallery_image",
+      name: `${vendor.businessName} restaurant image`,
+    },
+    description:
+      status === "rejected"
+        ? `Gallery image rejected: ${reason.trim()}`
+        : "Gallery image approved for customer display",
+    before: previous,
+    after: { status, reason: image.moderationReason },
+    req,
+    metadata: { vendorId: vendor._id },
+  });
+
+  res.json({
+    success: true,
+    message: `Gallery image ${status}`,
+    data: {
+      vendorId: vendor._id,
+      image: image.toObject(),
+    },
+  });
+});
+
+const markRegistrationNotificationRead = async (
+  entityType,
+  entityId,
+  adminId,
+) => {
+  const notification = await Notification.findOne({
+    dedupeKey: `${entityType}-registration:${entityId}`,
+  }).select("_id");
+  if (!notification) return;
+  await NotificationRead.findOneAndUpdate(
+    {
+      notification: notification._id,
+      userId: adminId,
+      userType: "admin",
+    },
+    { $setOnInsert: { readAt: new Date() } },
+    { upsert: true, new: true },
+  );
+  getIO({ optional: true })
+    ?.to(`user:${adminId}`)
+    .emit("notification:read", { notificationId: notification._id });
+};
+
+export const getAllTiffinHouses = asyncHandler(async (req, res) => {
+  const page = Math.max(Number(req.query.page) || 1, 1);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
+  const query = {};
+  const search =
+    typeof req.query.search === "string" ? req.query.search.trim() : "";
+  const status = req.query.status;
+
+  if (search) {
+    const regex = new RegExp(escapeRegex(search), "i");
+    query.$or = [
+      { businessName: regex },
+      { ownerFirstName: regex },
+      { ownerLastName: regex },
+      { email: regex },
+      { phone: regex },
+      { "address.addressLine": regex },
+      { "address.city": regex },
+    ];
+  }
+  if (status === "suspended") {
+    query.isActive = false;
+  } else if (status === "approved") {
+    query.approvalStatus = "approved";
+    query.isActive = true;
+  } else if (status) {
+    if (!["approved", "pending", "rejected"].includes(status)) {
+      throw new ApiError(400, "Invalid Tiffin House status");
+    }
+    query.approvalStatus = status;
+  }
+
+  const [houses, total] = await Promise.all([
+    TiffinHouse.find(query)
+      .select("-password -bankDetails.accountNumber -kyc.aadhaarNumber")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    TiffinHouse.countDocuments(query),
+  ]);
+  const ids = houses.map(({ _id }) => _id);
+  const [mealCounts, orderCounts] = ids.length
+    ? await Promise.all([
+        Tiffin.aggregate([
+          { $match: { tiffinHouse: { $in: ids }, isAvailable: true } },
+          { $group: { _id: "$tiffinHouse", count: { $sum: 1 } } },
+        ]),
+        Order.aggregate([
+          { $match: { vendorType: "tiffinHouse", vendor: { $in: ids } } },
+          { $group: { _id: "$vendor", count: { $sum: 1 } } },
+        ]),
+      ])
+    : [[], []];
+  const mealsByHouse = new Map(
+    mealCounts.map(({ _id, count }) => [String(_id), count]),
+  );
+  const ordersByHouse = new Map(
+    orderCounts.map(({ _id, count }) => [String(_id), count]),
+  );
+
+  res.status(200).json({
+    success: true,
+    data: {
+      tiffinHouses: houses.map((house) => ({
+        ...house,
+        availableMeals: mealsByHouse.get(String(house._id)) || 0,
+        totalOrders: ordersByHouse.get(String(house._id)) || 0,
+      })),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
+});
+
+export const getTiffinHouseById = asyncHandler(async (req, res) => {
+  const house = await TiffinHouse.findById(req.params.tiffinHouseId)
+    .select("-password -bankDetails.accountNumber -kyc.aadhaarNumber")
+    .lean();
+  if (!house) throw new ApiError(404, "Tiffin House not found");
+
+  const [availableMeals, totalOrders] = await Promise.all([
+    Tiffin.countDocuments({ tiffinHouse: house._id, isAvailable: true }),
+    Order.countDocuments({ vendorType: "tiffinHouse", vendor: house._id }),
+  ]);
+  res.status(200).json({
+    success: true,
+    data: {
+      tiffinHouse: { ...house, availableMeals, totalOrders },
+    },
+  });
+});
+
+export const updateTiffinHouseStatus = asyncHandler(async (req, res) => {
+  const { isActive } = req.body;
+  if (typeof isActive !== "boolean") {
+    throw new ApiError(400, "isActive must be boolean");
+  }
+
+  const update = { isActive };
+  if (!isActive) update.isOnline = false;
+  const house = await TiffinHouse.findOneAndUpdate(
+    { _id: req.params.tiffinHouseId, approvalStatus: "approved" },
+    { $set: update },
+    { new: true, runValidators: true },
+  ).select("-password -bankDetails.accountNumber -kyc.aadhaarNumber");
+  if (!house) {
+    const existing = await TiffinHouse.exists({
+      _id: req.params.tiffinHouseId,
+    });
+    if (!existing) throw new ApiError(404, "Tiffin House not found");
+    throw new ApiError(
+      409,
+      "Only approved Tiffin Houses can be activated or deactivated",
+    );
+  }
+
+  res.status(200).json({
+    success: true,
+    message: isActive ? "Tiffin House activated" : "Tiffin House deactivated",
+    data: { tiffinHouse: house },
+  });
+});
+
+const normalizeTiffinHouseAddress = (address) => {
+  if (address === undefined) return null;
+  if (!address || typeof address !== "object" || Array.isArray(address)) {
+    throw new ApiError(400, "A structured address is required");
+  }
+
+  const fields = [
+    "addressLine",
+    "fullAddress",
+    "houseNumber",
+    "street",
+    "area",
+    "locality",
+    "landmark",
+    "city",
+    "state",
+    "pincode",
+    "country",
+  ];
+  const normalized = {};
+  for (const field of fields) {
+    if (!Object.hasOwn(address, field)) continue;
+    if (typeof address[field] !== "string") {
+      throw new ApiError(400, `Address field "${field}" must be text`);
+    }
+    normalized[field] = address[field].trim();
+  }
+
+  const addressLine = normalized.addressLine || normalized.fullAddress || "";
+  if (!addressLine) throw new ApiError(400, "A complete address is required");
+  normalized.addressLine = addressLine;
+  normalized.fullAddress = normalized.fullAddress || addressLine;
+  return normalized;
+};
+
+export const updateTiffinHouseLocation = asyncHandler(async (req, res) => {
+  const houseId = req.params.tiffinHouseId;
+  const { lat, lng, latitude, longitude, address, status } = req.body;
+  const resolvedLatitude = Number(lat ?? latitude);
+  const resolvedLongitude = Number(lng ?? longitude);
+  const normalizedAddress = normalizeTiffinHouseAddress(address);
+
+  if (
+    !Number.isFinite(resolvedLatitude) ||
+    resolvedLatitude < -90 ||
+    resolvedLatitude > 90 ||
+    !Number.isFinite(resolvedLongitude) ||
+    resolvedLongitude < -180 ||
+    resolvedLongitude > 180
+  ) {
+    throw new ApiError(400, "Valid latitude and longitude are required");
+  }
+
+  const allowedStatuses = ["verified", "needs_correction"];
+  if (status && !allowedStatuses.includes(status)) {
+    throw new ApiError(400, "Invalid location verification status");
+  }
+
+  const existing = await TiffinHouse.findById(houseId);
+  if (!existing) throw new ApiError(404, "Tiffin House not found");
+
+  const existingCoordinates = existing.location?.coordinates;
+  const previousLatitude =
+    existing.latitude ??
+    (Array.isArray(existingCoordinates) ? existingCoordinates[1] : null);
+  const previousLongitude =
+    existing.longitude ??
+    (Array.isArray(existingCoordinates) ? existingCoordinates[0] : null);
+  const coordinatesChanged =
+    previousLatitude === null ||
+    previousLatitude === undefined ||
+    previousLongitude === null ||
+    previousLongitude === undefined ||
+    Number(previousLatitude) !== resolvedLatitude ||
+    Number(previousLongitude) !== resolvedLongitude;
+  const addressChanged =
+    normalizedAddress &&
+    Object.entries(normalizedAddress).some(
+      ([key, value]) =>
+        value.trim() !== String(existing.address?.[key] || "").trim(),
+    );
+
+  const update = {
+    location: {
+      type: "Point",
+      coordinates: [resolvedLongitude, resolvedLatitude],
+    },
+    latitude: resolvedLatitude,
+    longitude: resolvedLongitude,
+    locationStatus:
+      status ||
+      (coordinatesChanged || addressChanged
+        ? "submitted"
+        : existing.locationStatus || "pending"),
+    locationUpdatedAt: new Date(),
+    locationUpdatedBy: req.admin?._id || null,
+    updatedAt: new Date(),
+  };
+
+  if (normalizedAddress) {
+    for (const [field, value] of Object.entries(normalizedAddress)) {
+      update[`address.${field}`] = value;
+    }
+  }
+
+  if (status === "needs_correction") {
+    update.locationCorrection = {
+      reason: typeof req.body.reason === "string" ? req.body.reason.trim() : "",
+      updatedAt: new Date(),
+    };
+  } else if (status === "verified") {
+    update.locationCorrection = {
+      reason: "",
+      updatedAt: new Date(),
+    };
+  }
+
+  const house = await TiffinHouse.findByIdAndUpdate(
+    houseId,
+    { $set: update },
+    { new: true, runValidators: true },
+  ).select("-password -bankDetails.accountNumber -kyc.aadhaarNumber");
+
+  res.status(200).json({
+    success: true,
+    message:
+      status === "verified"
+        ? "Tiffin House location verified"
+        : status === "needs_correction"
+          ? "Tiffin House marked for location correction"
+          : "Tiffin House location saved",
+    data: { tiffinHouse: house },
+  });
+});
+
+export const reverseGeocodeTiffinHouseLocation = asyncHandler(
+  async (req, res) => {
+    const latitude = Number(req.body?.lat ?? req.body?.latitude);
+    const longitude = Number(req.body?.lng ?? req.body?.longitude);
+
+    if (
+      !Number.isFinite(latitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      throw new ApiError(400, "Valid latitude and longitude are required");
+    }
+
+    const googleApiKey = process.env.GOOGLE_MAPS_API_KEY;
+    if (googleApiKey) {
+      try {
+        const response = await axios.get(
+          "https://maps.googleapis.com/maps/api/geocode/json",
+          {
+            params: {
+              latlng: `${latitude},${longitude}`,
+              key: googleApiKey,
+            },
+            timeout: 7000,
+          },
+        );
+        const result = response.data?.results?.[0];
+        if (response.data?.status === "OK" && result) {
+          const components = result.address_components || [];
+          const component = (...types) =>
+            components.find((entry) =>
+              types.some((type) => entry.types?.includes(type)),
+            )?.long_name || "";
+
+          return res.status(200).json({
+            success: true,
+            data: {
+              address: {
+                addressLine: result.formatted_address || "",
+                fullAddress: result.formatted_address || "",
+                landmark: component("point_of_interest", "sublocality"),
+                city: component("locality", "postal_town", "administrative_area_level_2"),
+                state: component("administrative_area_level_1"),
+                pincode: component("postal_code"),
+              },
+              source: "google",
+            },
+          });
+        }
+      } catch (geocodeError) {
+        console.warn(
+          "[admin:tiffin-location] Google reverse geocoding failed",
+          geocodeError.message,
+        );
+      }
+    }
+
+    try {
+      const response = await axios.get(
+        "https://nominatim.openstreetmap.org/reverse",
+        {
+          params: {
+            format: "jsonv2",
+            lat: latitude,
+            lon: longitude,
+          },
+          headers: {
+            "User-Agent": "FoodMitraAdmin/1.0",
+          },
+          timeout: 7000,
+        },
+      );
+      const result = response.data;
+      if (result?.display_name) {
+        const address = result.address || {};
+        return res.status(200).json({
+          success: true,
+          data: {
+            address: {
+              addressLine: result.display_name,
+              fullAddress: result.display_name,
+              landmark:
+                address.suburb ||
+                address.neighbourhood ||
+                address.amenity ||
+                "",
+              city:
+                address.city ||
+                address.town ||
+                address.village ||
+                address.county ||
+                "",
+              state: address.state || "",
+              pincode: address.postcode || "",
+            },
+            source: "openstreetmap",
+          },
+        });
+      }
+    } catch (geocodeError) {
+      console.warn(
+        "[admin:tiffin-location] OpenStreetMap reverse geocoding failed",
+        geocodeError.message,
+      );
+    }
+
+    throw new ApiError(
+      502,
+      googleApiKey
+        ? "Address lookup is temporarily unavailable"
+        : "Address lookup is unavailable because no geocoding service is configured",
+    );
+  },
+);
 
 export const getAllVendors = asyncHandler(async (req, res) => {
   const page = Math.max(Number(req.query.page) || 1, 1);
@@ -28,7 +606,14 @@ export const getAllVendors = asyncHandler(async (req, res) => {
   }
 
   if (businessType) {
-    query.businessType = businessType;
+    const businessTypes = String(businessType)
+      .split(",")
+      .map((type) => type.trim())
+      .filter(Boolean);
+    if (businessTypes.length) {
+      query.businessType =
+        businessTypes.length > 1 ? { $in: businessTypes } : businessTypes[0];
+    }
   }
 
   // ✅ Only top vendors
@@ -159,19 +744,39 @@ export const toggleVendorTop = asyncHandler(async (req, res) => {
 //   });
 // });
 export const getPendingVendors = asyncHandler(async (req, res) => {
-  const vendors = await Vendor.find({
-    approvalStatus: "pending",
-  }).sort({
-    createdAt: 1,
-  });
+  let entityType = req.query.entityType || "vendor";
+  try {
+    const approvalEntity = getApprovalEntity(req);
+    entityType = approvalEntity.entityType;
+    const filter = approvalEntity.isTiffinHouse
+      ? {
+          $or: [
+            { approvalStatus: "pending" },
+            { approvalStatus: { $exists: false } },
+          ],
+        }
+      : { approvalStatus: "pending" };
+    let query = approvalEntity.Model.find(filter);
+    if (approvalEntity.isTiffinHouse) {
+      query = query
+        .select(
+          "_id businessName ownerFirstName ownerLastName email phone isPhoneVerified businessType description address profileImage approvalStatus rejectionReason kyc.status kyc.panImage kyc.aadhaarImage kyc.businessLicense kyc.gstNumber createdAt",
+        )
+        .sort({ createdAt: -1 })
+        .lean();
+    } else {
+      query = query.sort({ createdAt: 1 });
+    }
+    const vendors = await query;
 
-  res.status(200).json({
-    success: true,
-
-    data: {
-      vendors,
-    },
-  });
+    res.status(200).json({
+      success: true,
+      data: { vendors, total: vendors.length },
+    });
+  } catch (error) {
+    logApprovalFailure("list-pending", entityType, req, error);
+    throw error;
+  }
 });
 export const getVendorById = asyncHandler(async (req, res) => {
   const vendor = await Vendor.findById(req.params.vendorId).select(
@@ -184,10 +789,90 @@ export const getVendorById = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-
     data: {
       vendor,
     },
+  });
+});
+
+export const verifyVendorBankDetails = asyncHandler(async (req, res) => {
+  const { status, remarks = "" } = req.body;
+  if (!["verified", "rejected", "requires_correction"].includes(status)) {
+    throw new ApiError(
+      400,
+      "status must be verified, rejected, or requires_correction",
+    );
+  }
+  if (
+    ["rejected", "requires_correction"].includes(status) &&
+    (typeof remarks !== "string" || remarks.trim().length < 5)
+  ) {
+    throw new ApiError(
+      400,
+      "A verification reason of at least 5 characters is required",
+    );
+  }
+
+  const vendor = await Vendor.findById(req.params.vendorId).select(
+    "+bankDetails.accountNumber",
+  );
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+
+  const bankBefore = vendor.bankDetails ? vendor.bankDetails.toObject() : {};
+  const actorId = req.admin?._id || req.user?.id || null;
+  const actorName =
+    `${req.admin?.firstName || ""} ${req.admin?.lastName || ""}`.trim() ||
+    "Administrator";
+  vendor.bankDetails.isVerified = status === "verified";
+  vendor.bankDetails.verificationStatus = status;
+  vendor.bankDetails.verificationRemarks = remarks.trim();
+  vendor.bankDetails.verifiedAt = status === "verified" ? new Date() : null;
+  vendor.bankDetails.verifiedBy =
+    status === "verified" ? actorId : null;
+  vendor.bankDetails.verificationHistory = [
+    ...(vendor.bankDetails.verificationHistory || []),
+    {
+      status,
+      remarks: remarks.trim(),
+      actorId,
+      actorName,
+      createdAt: new Date(),
+    },
+  ];
+  await vendor.save();
+
+  await createAuditLog({
+    actor: { id: actorId, type: "admin", name: actorName },
+    action: "update",
+    module: "payment",
+    target: { id: vendor._id, type: "vendor", name: vendor.businessName },
+    description: `Bank details verification status changed to ${status}`,
+    before: { bankDetails: bankBefore },
+    after: {
+      verificationStatus: status,
+      isVerified: status === "verified",
+      remarks: remarks.trim(),
+    },
+    req,
+  });
+
+  await createAndSendNotification({
+    dedupeKey: `vendor-bank-${vendor._id}-${status}-${Date.now()}`,
+    sender: { id: actorId, type: "admin", name: actorName },
+    title: "Bank verification update",
+    message:
+      status === "verified"
+        ? "Your bank details have been verified."
+        : `Your bank details require attention: ${remarks.trim()}`,
+    type: "vendor",
+    audience: { type: "users", userIds: [vendor._id] },
+    relatedEntityId: vendor._id,
+    relatedEntityType: "vendor",
+  });
+
+  res.status(200).json({
+    success: true,
+    message: `Bank details marked ${status}`,
   });
 });
 // export const approveVendor = asyncHandler(async (req, res) => {
@@ -224,66 +909,204 @@ export const getVendorById = asyncHandler(async (req, res) => {
 //   });
 // });
 export const approveVendor = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findById(req.params.vendorId);
+  let entityType = req.query.entityType || "vendor";
+  try {
+    const approvalEntity = getApprovalEntity(req);
+    entityType = approvalEntity.entityType;
+    if (approvalEntity.isTiffinHouse) {
+      const tiffinHouse = await TiffinHouse.findOneAndUpdate(
+        {
+          _id: req.params.vendorId,
+          $or: [
+            { approvalStatus: "pending" },
+            { approvalStatus: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            approvalStatus: "approved",
+            approvedAt: new Date(),
+            approvedBy: req.admin._id,
+            rejectionReason: "",
+            isActive: true,
+            isOnline: false,
+          },
+        },
+        { new: true, runValidators: true },
+      );
+      if (!tiffinHouse) {
+        const existingHouse = await TiffinHouse.findById(req.params.vendorId);
+        if (!existingHouse) throw new ApiError(404, "Tiffin House not found");
+        throw new ApiError(
+          409,
+          "Tiffin House application is no longer pending",
+        );
+      }
 
-  if (!vendor) {
-    throw new ApiError(404, "Vendor not found");
+      await createAndSendNotification({
+        dedupeKey: `tiffin-house-approved:${tiffinHouse._id}`,
+        sender: {
+          id: req.admin._id,
+          type: "admin",
+          name:
+            `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim() ||
+            "Administrator",
+        },
+        title: "Tiffin House approved",
+        message: "Your Tiffin House application has been approved.",
+        type: "vendor",
+        audience: { type: "users", userIds: [tiffinHouse._id] },
+        relatedEntityId: tiffinHouse._id,
+        relatedEntityType: "tiffinHouse",
+      });
+      await markRegistrationNotificationRead(
+        "tiffin-house",
+        tiffinHouse._id,
+        req.admin._id,
+      );
+      getIO({ optional: true })?.to("role:admin").emit("admin:counts:updated");
+
+      res.status(200).json({
+        success: true,
+        message: "Tiffin House approved successfully",
+        data: { tiffinHouse },
+      });
+      return;
+    }
+
+    const record = await Vendor.findById(req.params.vendorId);
+    if (!record) {
+      throw new ApiError(404, "Vendor not found");
+    }
+
+    const approvalChanged = record.approvalStatus !== "approved";
+    record.approvalStatus = "approved";
+    record.approvedAt = new Date();
+    record.approvedBy = req.admin._id;
+    record.rejectionReason = "";
+    record.isActive = true;
+    record.isEmailVerified = true;
+    record.emailOtp = undefined;
+    record.emailOtpExpire = undefined;
+    record.isBlocked = false;
+    record.blockReason = "";
+
+    await record.save();
+    await markRegistrationNotificationRead("vendor", record._id, req.admin._id);
+    if (approvalChanged) {
+      await notifyVendorApprovalChange(
+        record,
+        req.admin,
+        "approved",
+        "Your vendor application has been approved.",
+      );
+    }
+    res.status(200).json({
+      success: true,
+      message: "Vendor approved successfully",
+      data: { vendor: record },
+    });
+  } catch (error) {
+    logApprovalFailure("approve", entityType, req, error);
+    throw error;
   }
-
-  // Admin approval
-  vendor.approvalStatus = "approved";
-  vendor.approvedAt = new Date();
-  vendor.approvedBy = req.admin._id;
-  vendor.rejectionReason = "";
-
-  // Automatically verify email
-  vendor.isEmailVerified = true;
-  vendor.emailOtp = undefined;
-  vendor.emailOtpExpire = undefined;
-
-  // Activate account
-  vendor.isActive = true;
-  vendor.isBlocked = false;
-  vendor.blockReason = "";
-
-  await vendor.save();
-
-  res.status(200).json({
-    success: true,
-    message: "Vendor approved successfully",
-    data: {
-      vendor,
-    },
-  });
 });
 export const rejectVendor = asyncHandler(async (req, res) => {
-  const { reason } = req.body;
+  let entityType = req.query.entityType || "vendor";
+  try {
+    const approvalEntity = getApprovalEntity(req);
+    entityType = approvalEntity.entityType;
+    const reason =
+      typeof req.body.reason === "string" ? req.body.reason.trim() : "";
+    if (!reason) {
+      throw new ApiError(400, "Rejection reason required");
+    }
 
-  if (!reason?.trim()) {
-    throw new ApiError(400, "Rejection reason required");
+    if (approvalEntity.isTiffinHouse) {
+      const tiffinHouse = await TiffinHouse.findOneAndUpdate(
+        {
+          _id: req.params.vendorId,
+          $or: [
+            { approvalStatus: "pending" },
+            { approvalStatus: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            approvalStatus: "rejected",
+            rejectionReason: reason,
+            isOnline: false,
+          },
+        },
+        { new: true, runValidators: true },
+      );
+      if (!tiffinHouse) {
+        const existingHouse = await TiffinHouse.findById(req.params.vendorId);
+        if (!existingHouse) throw new ApiError(404, "Tiffin House not found");
+        throw new ApiError(
+          409,
+          "Tiffin House application is no longer pending",
+        );
+      }
+
+      await createAndSendNotification({
+        dedupeKey: `tiffin-house-rejected:${tiffinHouse._id}`,
+        sender: {
+          id: req.admin._id,
+          type: "admin",
+          name:
+            `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim() ||
+            "Administrator",
+        },
+        title: "Tiffin House application update",
+        message: `Your application was rejected: ${reason}`,
+        type: "vendor",
+        audience: { type: "users", userIds: [tiffinHouse._id] },
+        relatedEntityId: tiffinHouse._id,
+        relatedEntityType: "tiffinHouse",
+      });
+      await markRegistrationNotificationRead(
+        "tiffin-house",
+        tiffinHouse._id,
+        req.admin._id,
+      );
+      getIO({ optional: true })?.to("role:admin").emit("admin:counts:updated");
+
+      res.status(200).json({
+        success: true,
+        message: "Tiffin House rejected",
+        data: { tiffinHouse },
+      });
+      return;
+    }
+
+    const record = await Vendor.findById(req.params.vendorId);
+    if (!record) throw new ApiError(404, "Vendor not found");
+    const approvalChanged = record.approvalStatus !== "rejected";
+    record.approvalStatus = "rejected";
+    record.rejectionReason = reason;
+    record.isOnline = false;
+    record.acceptingOrders = false;
+    await record.save();
+    await markRegistrationNotificationRead("vendor", record._id, req.admin._id);
+    if (approvalChanged) {
+      await notifyVendorApprovalChange(
+        record,
+        req.admin,
+        "rejected",
+        `Your vendor application was rejected: ${reason}`,
+      );
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Vendor rejected",
+      data: { vendor: record },
+    });
+  } catch (error) {
+    logApprovalFailure("reject", entityType, req, error);
+    throw error;
   }
-
-  const vendor = await Vendor.findById(req.params.vendorId);
-
-  if (!vendor) {
-    throw new ApiError(404, "Vendor not found");
-  }
-
-  vendor.approvalStatus = "rejected";
-
-  vendor.rejectionReason = reason.trim();
-
-  vendor.isOnline = false;
-
-  vendor.acceptingOrders = false;
-
-  await vendor.save();
-
-  res.status(200).json({
-    success: true,
-
-    message: "Vendor rejected",
-  });
 });
 export const blockVendor = asyncHandler(async (req, res) => {
   const { reason } = req.body;
@@ -354,22 +1177,52 @@ export const updateVendorCommission = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Commission must be between 0 and 100");
   }
 
-  const vendor = await Vendor.findByIdAndUpdate(
-    req.params.vendorId,
-
-    {
-      commissionPercentage: commission,
-    },
-
-    {
-      new: true,
-      runValidators: true,
-    },
-  );
+  const vendor = await Vendor.findById(req.params.vendorId);
 
   if (!vendor) {
     throw new ApiError(404, "Vendor not found");
   }
+  const before = {
+    commissionPercentage: vendor.commissionPercentage,
+    commissionOverrideBps: vendor.commissionOverrideBps,
+    commissionOverrides: vendor.commissionOverrides?.toObject?.() || vendor.commissionOverrides,
+  };
+  vendor.commissionPercentage = commission;
+  vendor.commissionOverrideBps = Math.round(commission * 100);
+  vendor.commissionOverrides = {
+    ...(vendor.commissionOverrides?.toObject?.() || vendor.commissionOverrides || {}),
+    foodOrders: {
+      enabled: true,
+      type: "percentage",
+      rateBps: Math.round(commission * 100),
+      fixedPaise: 0,
+    },
+  };
+  await vendor.save();
+
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "update",
+    module: "vendor_commission",
+    target: {
+      id: vendor._id,
+      type: "vendor",
+      name: vendor.businessName,
+    },
+    description: `Vendor commission set to ${commission}%`,
+    before,
+    after: {
+      commissionPercentage: vendor.commissionPercentage,
+      commissionOverrideBps: vendor.commissionOverrideBps,
+      commissionOverrides: vendor.commissionOverrides,
+    },
+    req,
+  });
 
   res.status(200).json({
     success: true,
@@ -378,9 +1231,285 @@ export const updateVendorCommission = asyncHandler(async (req, res) => {
 
     data: {
       commissionPercentage: vendor.commissionPercentage,
+      commissionOverrideBps: vendor.commissionOverrideBps,
+      commissionOverrides: vendor.commissionOverrides,
     },
   });
 });
+
+export const validateVendorCommissionOverrides = (value) => {
+  const allowedRules = ["foodOrders", "tableReservations", "eventBookings"];
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError(400, "Commission overrides must be an object");
+  }
+  const unknownRules = Object.keys(value).filter(
+    (key) => !allowedRules.includes(key),
+  );
+  if (unknownRules.length) {
+    throw new ApiError(400, `Unsupported commission rules: ${unknownRules.join(", ")}`);
+  }
+  for (const key of allowedRules) {
+    if (!Object.hasOwn(value, key)) {
+      throw new ApiError(400, `Commission override ${key} is required`);
+    }
+    const rule = value[key];
+    if (rule === null) continue;
+    if (
+      !rule ||
+      typeof rule !== "object" ||
+      Array.isArray(rule) ||
+      typeof rule.enabled !== "boolean" ||
+      !["percentage", "fixed"].includes(rule.type) ||
+      !Number.isSafeInteger(rule.rateBps) ||
+      rule.rateBps < 0 ||
+      rule.rateBps > 10000 ||
+      !Number.isSafeInteger(rule.fixedPaise) ||
+      rule.fixedPaise < 0 ||
+      Object.keys(rule).some(
+        (field) =>
+          !["enabled", "type", "rateBps", "fixedPaise"].includes(field),
+      )
+    ) {
+      throw new ApiError(400, `Commission override ${key} is invalid`);
+    }
+  }
+  return value;
+};
+
+export const updateVendorCommissionRules = asyncHandler(async (req, res) => {
+  const commissionOverrides = validateVendorCommissionOverrides(
+    req.body?.commissionOverrides,
+  );
+  const vendor = await Vendor.findById(req.params.vendorId);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+  const before = vendor.commissionOverrides?.toObject?.() ||
+    vendor.commissionOverrides || {};
+  vendor.commissionOverrides = commissionOverrides;
+  const foodOrderRule = commissionOverrides.foodOrders;
+  if (!foodOrderRule) {
+    vendor.commissionOverrideBps = null;
+  } else if (foodOrderRule.type === "percentage" && foodOrderRule.enabled) {
+    vendor.commissionOverrideBps = foodOrderRule.rateBps;
+  } else {
+    vendor.commissionOverrideBps = null;
+  }
+  await vendor.save();
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "update",
+    module: "vendor_commission",
+    target: { id: vendor._id, type: "vendor", name: vendor.businessName },
+    description: "Updated vendor transaction commission rules",
+    before,
+    after: commissionOverrides,
+    req,
+  });
+  res.json({
+    success: true,
+    message: "Vendor commission overrides updated",
+    data: { commissionOverrides: vendor.commissionOverrides },
+  });
+});
+
+export const validateTiffinHouseCommissionRule = (rule) => {
+  if (rule !== null && (
+    !rule ||
+    typeof rule !== "object" ||
+    Array.isArray(rule) ||
+    typeof rule.enabled !== "boolean" ||
+    !["percentage", "fixed"].includes(rule.type) ||
+    !Number.isSafeInteger(rule.rateBps) ||
+    rule.rateBps < 0 ||
+    rule.rateBps > 10000 ||
+    !Number.isSafeInteger(rule.fixedPaise) ||
+    rule.fixedPaise < 0 ||
+    Object.keys(rule).some(
+      (field) =>
+        !["enabled", "type", "rateBps", "fixedPaise"].includes(field),
+    )
+  )) {
+    throw new ApiError(400, "Tiffin House food commission override is invalid");
+  }
+  return rule;
+};
+
+export const updateTiffinHouseCommissionRule = asyncHandler(async (req, res) => {
+  const { tiffinHouseId } = req.params;
+  const rule = validateTiffinHouseCommissionRule(
+    req.body?.commissionOverrides?.foodOrders,
+  );
+  const tiffinHouse = await TiffinHouse.findById(tiffinHouseId);
+  if (!tiffinHouse) throw new ApiError(404, "Tiffin House not found");
+  const before = {
+    commissionOverrideBps: tiffinHouse.commissionOverrideBps,
+    commissionOverrides:
+      tiffinHouse.commissionOverrides?.toObject?.() ||
+      tiffinHouse.commissionOverrides ||
+      {},
+  };
+  tiffinHouse.commissionOverrides = rule
+    ? { foodOrders: rule }
+    : undefined;
+  tiffinHouse.commissionOverrideBps =
+    rule?.enabled && rule.type === "percentage" ? rule.rateBps : null;
+  await tiffinHouse.save();
+
+  const after = {
+    commissionOverrideBps: tiffinHouse.commissionOverrideBps,
+    commissionOverrides: tiffinHouse.commissionOverrides,
+  };
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email || "",
+    },
+    action: "update",
+    module: "settings",
+    target: {
+      id: tiffinHouse._id,
+      type: "tiffin_house",
+      name: tiffinHouse.businessName,
+    },
+    description: rule
+      ? "Updated Tiffin House food-order commission override"
+      : "Removed Tiffin House food-order commission override; global default will apply",
+    before,
+    after,
+    req,
+  });
+  res.json({
+    success: true,
+    message: "Tiffin House commission override saved",
+    data: { commissionOverrideBps: tiffinHouse.commissionOverrideBps, commissionOverrides: tiffinHouse.commissionOverrides },
+  });
+});
+
+export const updateVendorLinkedAccount = asyncHandler(async (req, res) => {
+  if (
+    req.query.entityType &&
+    !["vendor", "tiffinHouse"].includes(req.query.entityType)
+  ) {
+    throw new ApiError(400, "entityType must be vendor or tiffinHouse");
+  }
+  const entityType =
+    req.query.entityType === "tiffinHouse" ? "tiffinHouse" : "vendor";
+  const Entity = entityType === "tiffinHouse" ? TiffinHouse : Vendor;
+  const hasAccountId = Object.hasOwn(req.body || {}, "accountId");
+  const accountId =
+    typeof req.body?.accountId === "string"
+      ? req.body.accountId.trim()
+      : hasAccountId
+        ? ""
+        : undefined;
+  const providerVerified = req.body?.providerVerified;
+  const reason =
+    typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (accountId && !/^acc_[A-Za-z0-9]+$/.test(accountId)) {
+    throw new ApiError(400, "A valid Razorpay linked-account ID is required");
+  }
+  if (typeof providerVerified !== "boolean") {
+    throw new ApiError(400, "providerVerified must be boolean");
+  }
+  const vendor = await Entity.findById(
+    req.params.vendorId || req.params.tiffinHouseId,
+  ).select("+razorpayLinkedAccountId razorpayLinkedAccountVerified");
+  if (!vendor)
+    throw new ApiError(
+      404,
+      `${entityType === "tiffinHouse" ? "Tiffin House" : "Vendor"} not found`,
+    );
+  const nextAccountId = hasAccountId
+    ? accountId
+    : vendor.razorpayLinkedAccountId;
+  if (providerVerified && (!nextAccountId || reason.length < 5)) {
+    throw new ApiError(
+      400,
+      "A linked-account ID and verification reason are required",
+    );
+  }
+
+  const before = {
+    accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
+    providerVerified: vendor.razorpayLinkedAccountVerified,
+  };
+  vendor.razorpayLinkedAccountId = nextAccountId;
+  vendor.razorpayLinkedAccountVerified =
+    providerVerified && Boolean(nextAccountId);
+  await vendor.save();
+
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "update",
+    module: `${entityType}_linked_account`,
+    target: { id: vendor._id, type: entityType, name: vendor.businessName },
+    description:
+      reason || `${entityType} payment linked-account configuration updated`,
+    before,
+    after: {
+      accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
+      providerVerified: vendor.razorpayLinkedAccountVerified,
+    },
+    req,
+  });
+  res.json({
+    success: true,
+    message: `${entityType === "tiffinHouse" ? "Tiffin House" : "Vendor"} linked-account configuration updated`,
+    data: {
+      entityId: vendor._id,
+      entityType,
+      accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
+      providerVerified: vendor.razorpayLinkedAccountVerified,
+    },
+  });
+});
+
+export const getVendorLinkedAccount = asyncHandler(async (req, res) => {
+  if (
+    req.query.entityType &&
+    !["vendor", "tiffinHouse"].includes(req.query.entityType)
+  ) {
+    throw new ApiError(400, "entityType must be vendor or tiffinHouse");
+  }
+  const entityType =
+    req.query.entityType === "tiffinHouse" ? "tiffinHouse" : "vendor";
+  const Entity = entityType === "tiffinHouse" ? TiffinHouse : Vendor;
+  const vendor = await Entity.findById(
+    req.params.vendorId || req.params.tiffinHouseId,
+  )
+    .select(
+      "+razorpayLinkedAccountId razorpayLinkedAccountVerified bankDetails.isVerified",
+    )
+    .lean();
+  if (!vendor)
+    throw new ApiError(
+      404,
+      `${entityType === "tiffinHouse" ? "Tiffin House" : "Vendor"} not found`,
+    );
+  res.json({
+    success: true,
+    data: {
+      entityId: vendor._id,
+      entityType,
+      vendorName: vendor.businessName,
+      accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
+      providerVerified: Boolean(vendor.razorpayLinkedAccountVerified),
+      bankVerified: Boolean(vendor.bankDetails?.isVerified),
+    },
+  });
+});
+
 export const updateVendorStatus = asyncHandler(async (req, res) => {
   const { isActive } = req.body;
 

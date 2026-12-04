@@ -1,28 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import AppText from './common/AppText';
+import AppTextInput from './common/AppTextInput';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  Animated,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from "react-native";
 
 import Ionicons from '@react-native-vector-icons/ionicons';
-
-const COLORS = {
-  primary: '#ff5a1f',
-  background: '#fffaf7',
-  white: '#ffffff',
-  title: '#171717',
-  muted: '#8f8f98',
-  border: '#eee5df',
-  soft: '#fff0e9',
-};
+import { useAppTheme } from '../theme/ThemeContext';
 
 export default function EditProfileModal({
   visible,
@@ -30,6 +13,8 @@ export default function EditProfileModal({
   onClose,
   onSave,
 }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const translateY = useRef(new Animated.Value(-520)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
@@ -102,19 +87,21 @@ export default function EditProfileModal({
 
           <View style={styles.header}>
             <View>
-              <Text style={styles.eyebrow}>EDIT PROFILE</Text>
-              <Text style={styles.title}>Personal details</Text>
-              <Text style={styles.subtitle}>
+              <AppText style={styles.eyebrow}>EDIT PROFILE</AppText>
+              <AppText style={styles.title}>Personal details</AppText>
+              <AppText style={styles.subtitle}>
                 Apni profile information update karein
-              </Text>
+              </AppText>
             </View>
 
             <Pressable onPress={close} style={styles.closeButton}>
-              <Ionicons name="close" size={21} color={COLORS.title} />
+              <Ionicons name="close" size={21} color={colors.title} />
             </Pressable>
           </View>
 
           <Field
+            colors={colors}
+            styles={styles}
             icon="person-outline"
             label="Full name"
             value={form?.name || ''}
@@ -122,6 +109,8 @@ export default function EditProfileModal({
           />
 
           <Field
+            colors={colors}
+            styles={styles}
             icon="call-outline"
             label="Mobile number"
             value={form?.phone || ''}
@@ -130,6 +119,8 @@ export default function EditProfileModal({
           />
 
           <Field
+            colors={colors}
+            styles={styles}
             icon="mail-outline"
             label="Email address"
             value={form?.email || ''}
@@ -140,12 +131,12 @@ export default function EditProfileModal({
 
           <View style={styles.actionRow}>
             <Pressable onPress={close} style={styles.cancelButton}>
-              <Text style={styles.cancelText}>Cancel</Text>
+              <AppText style={styles.cancelText}>Cancel</AppText>
             </Pressable>
 
             <Pressable onPress={() => onSave(form)} style={styles.saveButton}>
-              <Text style={styles.saveText}>Save changes</Text>
-              <Ionicons name="checkmark" size={17} color={COLORS.white} />
+              <AppText style={styles.saveText}>Save changes</AppText>
+              <Ionicons name="checkmark" size={17} color={colors.onPrimary} />
             </Pressable>
           </View>
         </Animated.View>
@@ -154,18 +145,18 @@ export default function EditProfileModal({
   );
 }
 
-function Field({ icon, label, ...inputProps }) {
+function Field({ icon, label, colors, styles, ...inputProps }) {
   return (
     <View style={styles.field}>
       <View style={styles.fieldIcon}>
-        <Ionicons name={icon} size={19} color={COLORS.primary} />
+        <Ionicons name={icon} size={19} color={colors.primary} />
       </View>
 
       <View style={styles.fieldContent}>
-        <Text style={styles.fieldLabel}>{label}</Text>
-        <TextInput
+        <AppText style={styles.fieldLabel}>{label}</AppText>
+        <AppTextInput
           {...inputProps}
-          placeholderTextColor={COLORS.muted}
+          placeholderTextColor={colors.muted}
           style={styles.input}
         />
       </View>
@@ -173,19 +164,19 @@ function Field({ icon, label, ...inputProps }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = colors => StyleSheet.create({
   root: { flex: 1 },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(23,23,23,0.55)',
+    backgroundColor: colors.scrim,
   },
   card: {
     paddingHorizontal: 18,
     paddingBottom: 24,
     borderBottomLeftRadius: 30,
     borderBottomRightRadius: 30,
-    backgroundColor: COLORS.background,
-    shadowColor: '#000000',
+    backgroundColor: colors.background,
+    shadowColor: colors.shadowColor,
     shadowOffset: { width: 0, height: 15 },
     shadowOpacity: 0.25,
     shadowRadius: 25,
@@ -197,7 +188,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     alignSelf: 'center',
     borderRadius: 3,
-    backgroundColor: '#ded6d1',
+    backgroundColor: colors.border,
   },
   header: {
     marginTop: 18,
@@ -206,20 +197,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   eyebrow: {
-    color: COLORS.primary,
+    color: colors.primary,
     fontSize: 9,
     fontWeight: '900',
     letterSpacing: 1,
   },
-  title: { marginTop: 4, color: COLORS.title, fontSize: 21, fontWeight: '900' },
-  subtitle: { marginTop: 5, color: COLORS.muted, fontSize: 9.5 },
+  title: { marginTop: 4, color: colors.title, fontSize: 21, fontWeight: '900' },
+  subtitle: { marginTop: 5, color: colors.muted, fontSize: 11 },
   closeButton: {
     width: 40,
     height: 40,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.white,
+    backgroundColor: colors.surface,
   },
   field: {
     minHeight: 66,
@@ -229,8 +220,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   fieldIcon: {
     width: 40,
@@ -238,15 +229,15 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: COLORS.soft,
+    backgroundColor: colors.primaryLight,
   },
   fieldContent: { flex: 1, marginLeft: 11 },
-  fieldLabel: { color: COLORS.muted, fontSize: 8.5, fontWeight: '700' },
+  fieldLabel: { color: colors.muted, fontSize: 11, fontWeight: '700' },
   input: {
     marginTop: 1,
     paddingVertical: 2,
-    color: COLORS.title,
-    fontSize: 12,
+    color: colors.title,
+    fontSize: 14,
     fontWeight: '800',
   },
   actionRow: { marginTop: 8, flexDirection: 'row', gap: 10 },
@@ -257,10 +248,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#ffd6c4',
-    backgroundColor: '#fff5f0',
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primaryLight,
   },
-  cancelText: { color: COLORS.primary, fontSize: 10.5, fontWeight: '900' },
+  cancelText: { color: colors.primary, fontSize: 14, fontWeight: '800' },
   saveButton: {
     flex: 1.3,
     height: 50,
@@ -268,12 +259,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 16,
-    backgroundColor: COLORS.primary,
+    backgroundColor: colors.primary,
   },
   saveText: {
     marginRight: 6,
-    color: COLORS.white,
-    fontSize: 10.5,
+    color: colors.onPrimary,
+    fontSize: 14,
     fontWeight: '900',
   },
 });

@@ -7,6 +7,17 @@ const financialLedgerSchema = new mongoose.Schema({
     required: true,
     index: true,
   },
+  parentOrderId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "ParentOrder",
+    default: null,
+    index: true,
+  },
+  vendorType: {
+    type: String,
+    enum: ["vendor", "tiffinHouse"],
+    default: "vendor",
+  },
   paymentId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Payment",
@@ -26,12 +37,40 @@ const financialLedgerSchema = new mongoose.Schema({
 
   // Breakdowns
   customerPaid: { type: Number, required: true },
+  grossAmount: { type: Number, default: 0 },
   vendorAmount: { type: Number, required: true },
+  commissionAmount: { type: Number, default: 0 },
+  commissionType: {
+    type: String,
+    enum: ["percentage", "fixed"],
+    default: "percentage",
+  },
+  commissionRateBps: { type: Number, min: 0, max: 10000, default: 0 },
+  commissionFixedAmount: { type: Number, min: 0, default: 0 },
+  platformFeeAmount: { type: Number, min: 0, default: 0 },
+  taxAmount: { type: Number, min: 0, default: 0 },
+  additionalCharges: { type: Number, min: 0, default: 0 },
   platformCommission: { type: Number, required: true },
   riderEarning: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },
   refund: { type: Number, default: 0 },
   adjustment: { type: Number, default: 0 },
+  paymentStatus: {
+    type: String,
+    enum: ["pending", "paid", "partially_refunded", "refunded", "failed"],
+    default: "paid",
+  },
+  refundStatus: {
+    type: String,
+    enum: ["none", "pending", "partially_refunded", "refunded"],
+    default: "none",
+  },
+  settlementStatus: {
+    type: String,
+    enum: ["pending", "eligible", "processing", "paid", "failed", "held"],
+    default: "pending",
+  },
+  financialSnapshot: { type: mongoose.Schema.Types.Mixed, immutable: true },
 
   // Status: 'active' | 'refunded' | 'adjusted'
   status: {
@@ -42,6 +81,7 @@ const financialLedgerSchema = new mongoose.Schema({
 
   // Reference to refund if any
   refundId: { type: mongoose.Schema.Types.ObjectId, ref: "Refund" },
+  refundIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Refund" }],
 
   // Timestamps
   createdAt: { type: Date, default: Date.now },

@@ -1,31 +1,25 @@
 // screens/TrackOrderScreen.js
-import React, { useState, useEffect, useRef } from 'react';
-import {
-  View,
-  Text,
-  Image,
-  Pressable,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Alert,
-  ActivityIndicator,
-  Dimensions,
-  Platform,
-} from 'react-native';
+import AppText from '../components/common/AppText';
+import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
+import { View, Pressable, ScrollView, StatusBar, StyleSheet, Alert, ActivityIndicator } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { format } from 'date-fns';
 import { getOrderDetails, cancelOrder } from '../api/customerApi';
 import { socket } from '../services/socket.js';
-
-const { width, height } = Dimensions.get('window');
-
-const PRIMARY = '#ff5a1f';
-const DARK = '#161616';
-const MUTED = '#8a8a93';
-const BACKGROUND = '#f7f7f8';
+import { useAppTheme } from '../theme/ThemeContext';
+import ImageWithFallback from '../components/common/ImageWithFallback';
+import {
+  getFoodFallbackImage,
+  getFoodItemImageUri,
+} from '../utils/foodImageHelper';
+import {
+  getOrderItemKey,
+  getOrderItemName,
+  getOrderItemTotal,
+  getOrderItems,
+} from '../utils/orderSummary';
 
 const STATUS_STEPS = [
   { id: 'placed', label: 'Order placed', icon: 'checkmark' },
@@ -46,13 +40,73 @@ const STATUS_INDEX_MAP = Object.fromEntries(
   STATUS_STEPS.map((s, i) => [s.id, i]),
 );
 
+const DARK_MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#18231f' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#b7c8be' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#18231f' }] },
+  {
+    featureType: 'road',
+    elementType: 'geometry',
+    stylers: [{ color: '#293830' }],
+  },
+  {
+    featureType: 'water',
+    elementType: 'geometry',
+    stylers: [{ color: '#14211c' }],
+  },
+];
+
+const formatMoney = value => {
+  if (value === null || value === undefined || value === '') {
+    return 'Not available';
+  }
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `₹${amount.toFixed(2)}` : 'Not available';
+};
+
+const formatOrderTime = value => {
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime())
+    ? format(date, 'hh:mm a')
+    : null;
+};
+
+const getValidCoordinatePair = coordinates => {
+  if (
+    !Array.isArray(coordinates) ||
+    coordinates.length < 2 ||
+    coordinates
+      .slice(0, 2)
+      .some(value => value === null || value === undefined || value === '')
+  ) {
+    return null;
+  }
+  const [longitude, latitude] = coordinates.map(Number);
+  return (
+    Number.isFinite(longitude) &&
+    Number.isFinite(latitude) &&
+    longitude >= -180 &&
+    longitude <= 180 &&
+    latitude >= -90 &&
+    latitude <= 90
+  )
+    ? [longitude, latitude]
+    : null;
+};
+
 export default function TrackOrderScreen({ navigation, route }) {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { order: initialOrder } = route.params || {};
   const orderId = initialOrder?._id || initialOrder?.id;
 
   const [order, setOrder] = useState(initialOrder || null);
+  const [subOrders, setSubOrders] = useState(route.params?.subOrders || []);
   const [loading, setLoading] = useState(!initialOrder);
-  const [cancelled, setCancelled] = useState(false);
+  const [loadingSubOrders, setLoadingSubOrders] = useState(
+    Boolean(initialOrder?.vendors?.length && !route.params?.subOrders?.length),
+  );
+  const [subOrderError, setSubOrderError] = useState('');
   const [riderLocation, setRiderLocation] = useState(null);
   const pollInterval = useRef(null);
 
@@ -62,11 +116,21 @@ export default function TrackOrderScreen({ navigation, route }) {
 
     if (!socket) {
       console.warn('⚠️ Socket unavailable – using polling only');
-      fetchOrderDetails();
-      return;
+      return undefined;
     }
 
-    socket.emit('join-order', orderId);
+    let orderRoomJoined = false;
+    const joinOrderRoom = () => {
+      if (orderRoomJoined) return;
+      orderRoomJoined = true;
+      socket.emit('join-order', orderId);
+    };
+    const onSocketDisconnect = () => {
+      orderRoomJoined = false;
+    };
+    socket.on('connect', joinOrderRoom);
+    socket.on('disconnect', onSocketDisconnect);
+    if (socket.connected) joinOrderRoom();
 
     // Order status updates
     const onOrderUpdate = updatedOrder => {
@@ -81,10 +145,14 @@ export default function TrackOrderScreen({ navigation, route }) {
 
     // Rider location updates
     const onRiderLocation = data => {
-      if (data?.latitude && data?.longitude) {
+      const coordinates = getValidCoordinatePair([
+        data?.longitude,
+        data?.latitude,
+      ]);
+      if (coordinates) {
         setRiderLocation({
-          latitude: data.latitude,
-          longitude: data.longitude,
+          latitude: coordinates[1],
+          longitude: coordinates[0],
         });
       }
     };
@@ -93,11 +161,40 @@ export default function TrackOrderScreen({ navigation, route }) {
     return () => {
       socket.off('order:updated', onOrderUpdate);
       socket.off('rider:location', onRiderLocation);
-      socket.emit('leave-order', orderId);
+      socket.off('connect', joinOrderRoom);
+      socket.off('disconnect', onSocketDisconnect);
+      if (socket.connected) socket.emit('leave-order', orderId);
     };
   }, [orderId]);
 
   // ─── Polling fallback ──────────────────────────────────
+  const fetchOrderDetails = useCallback(async () => {
+    if (!orderId) return;
+    try {
+      if (order?.vendors?.length && subOrders.length === 0) {
+        setLoadingSubOrders(true);
+        setSubOrderError('');
+      }
+      const res = await getOrderDetails(orderId);
+      const updated = res.data.order;
+      setOrder(updated);
+      setSubOrders(res.data.subOrders || []);
+      if (['delivered', 'cancelled', 'rejected'].includes(updated.status)) {
+        if (pollInterval.current) clearInterval(pollInterval.current);
+      }
+    } catch (error) {
+      if (order?.vendors?.length) {
+        setSubOrderError(
+          error.response?.data?.message || 'Unable to load vendor orders.',
+        );
+      }
+      console.warn('Polling fetch error:', error);
+    } finally {
+      setLoadingSubOrders(false);
+      setLoading(false);
+    }
+  }, [order?.vendors?.length, orderId, subOrders.length]);
+
   useEffect(() => {
     if (orderId) {
       fetchOrderDetails();
@@ -106,23 +203,7 @@ export default function TrackOrderScreen({ navigation, route }) {
     return () => {
       if (pollInterval.current) clearInterval(pollInterval.current);
     };
-  }, [orderId]);
-
-  const fetchOrderDetails = async () => {
-    if (!orderId) return;
-    try {
-      const res = await getOrderDetails(orderId);
-      const updated = res.data.order;
-      setOrder(updated);
-      if (['delivered', 'cancelled', 'rejected'].includes(updated.status)) {
-        if (pollInterval.current) clearInterval(pollInterval.current);
-      }
-    } catch (error) {
-      console.warn('Polling fetch error:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [fetchOrderDetails, orderId]);
 
   // ─── Cancel order ──────────────────────────────────────
   const handleCancel = async () => {
@@ -137,7 +218,6 @@ export default function TrackOrderScreen({ navigation, route }) {
           onPress: async () => {
             try {
               await cancelOrder(orderId, 'Customer cancelled');
-              setCancelled(true);
               Alert.alert('Cancelled', 'Order has been cancelled.');
               fetchOrderDetails();
             } catch (error) {
@@ -154,7 +234,7 @@ export default function TrackOrderScreen({ navigation, route }) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.loader}>
-          <ActivityIndicator size="large" color={PRIMARY} />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       </SafeAreaView>
     );
@@ -164,9 +244,23 @@ export default function TrackOrderScreen({ navigation, route }) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.loader}>
-          <Text>Order not found</Text>
+          <AppText>Order not found</AppText>
         </View>
       </SafeAreaView>
+    );
+  }
+
+  if (order.vendors?.length) {
+    return (
+      <ParentOrderTracking
+        navigation={navigation}
+        order={order}
+        subOrders={subOrders}
+        loading={loadingSubOrders}
+        error={subOrderError}
+        onRefresh={fetchOrderDetails}
+        onCancel={handleCancel}
+      />
     );
   }
 
@@ -178,26 +272,16 @@ export default function TrackOrderScreen({ navigation, route }) {
     order.status !== 'rejected';
   const canCancel =
     isActive && (order.status === 'placed' || order.status === 'confirmed');
+  const orderItems = getOrderItems(order);
 
   // ─── Map coordinates ───────────────────────────────────
-  const vendorCoords = order.vendor?.address?.location?.coordinates || [
-    75.8937, 22.7533,
-  ];
-  const customerCoords = order.deliveryAddress?.location?.coordinates || [
-    75.8958, 22.7441,
-  ];
-  const [vendorLng, vendorLat] = vendorCoords;
-  const [customerLng, customerLat] = customerCoords;
-
-  // Use real rider location if available, else simulate
-  let riderLat, riderLng;
-  if (riderLocation) {
-    riderLat = riderLocation.latitude;
-    riderLng = riderLocation.longitude;
-  } else {
-    riderLat = (vendorLat + customerLat) / 2 + (Math.random() - 0.5) * 0.005;
-    riderLng = (vendorLng + customerLng) / 2 + (Math.random() - 0.5) * 0.005;
-  }
+  const vendorCoords = order.vendor?.address?.location?.coordinates;
+  const customerCoords = order.deliveryAddress?.location?.coordinates;
+  const validVendorCoords = getValidCoordinatePair(vendorCoords);
+  const validCustomerCoords = getValidCoordinatePair(customerCoords);
+  const hasMapCoordinates = Boolean(validVendorCoords && validCustomerCoords);
+  const [vendorLng = 0, vendorLat = 0] = validVendorCoords || [];
+  const [customerLng = 0, customerLat = 0] = validCustomerCoords || [];
 
   const mapRegion = {
     latitude: (vendorLat + customerLat) / 2,
@@ -205,58 +289,65 @@ export default function TrackOrderScreen({ navigation, route }) {
     latitudeDelta: 0.03,
     longitudeDelta: 0.03,
   };
+  const updatedTime = formatOrderTime(order.updatedAt);
+  const estimatedDeliveryTime = formatOrderTime(order.estimatedDeliveryAt);
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
 
       <View style={styles.container}>
         <View style={styles.mapContainer}>
-          <MapView
-            provider={PROVIDER_GOOGLE}
-            style={{ flex: 1, backgroundColor: 'red' }}
-            region={mapRegion}
-            showsUserLocation={false}
-            showsMyLocationButton={false}
-          >
-            <Marker coordinate={{ latitude: vendorLat, longitude: vendorLng }}>
-              <View style={styles.restaurantMarker}>
-                <Ionicons name="restaurant" size={18} color="#ffffff" />
-              </View>
-            </Marker>
-
-            <Marker
-              coordinate={{ latitude: customerLat, longitude: customerLng }}
+          {hasMapCoordinates ? (
+            <MapView
+              provider={PROVIDER_GOOGLE}
+              style={{ flex: 1 }}
+              region={mapRegion}
+              customMapStyle={isDark ? DARK_MAP_STYLE : undefined}
+              showsUserLocation={false}
+              showsMyLocationButton={false}
             >
-              <View style={styles.customerMarker}>
-                <Ionicons name="home" size={18} color="#ffffff" />
-              </View>
-            </Marker>
+              <Marker
+                coordinate={{ latitude: vendorLat, longitude: vendorLng }}
+              >
+                <View style={styles.restaurantMarker}>
+                  <Ionicons name="restaurant" size={18} color={colors.onPrimary} />
+                </View>
+              </Marker>
 
-            {isActive && (
-              <>
+              <Marker
+                coordinate={{ latitude: customerLat, longitude: customerLng }}
+              >
+                <View style={styles.customerMarker}>
+                  <Ionicons name="home" size={18} color={colors.onPrimary} />
+                </View>
+              </Marker>
+
+              {isActive && riderLocation ? (
                 <Marker
-                  coordinate={{ latitude: riderLat, longitude: riderLng }}
+                  coordinate={{
+                    latitude: riderLocation.latitude,
+                    longitude: riderLocation.longitude,
+                  }}
                 >
                   <View style={styles.riderMarker}>
-                    <Ionicons name="bicycle" size={20} color="#ffffff" />
+                    <Ionicons name="bicycle" size={20} color={colors.onPrimary} />
                   </View>
                 </Marker>
+              ) : null}
+            </MapView>
+          ) : (
+            <View style={styles.mapUnavailable}>
+              <AppText style={styles.mapUnavailableText}>
+                Live route is unavailable for this order.
+              </AppText>
+            </View>
+          )}
 
-                <Polyline
-                  coordinates={[
-                    { latitude: vendorLat, longitude: vendorLng },
-                    { latitude: riderLat, longitude: riderLng },
-                    { latitude: customerLat, longitude: customerLng },
-                  ]}
-                  strokeWidth={5}
-                  strokeColor={PRIMARY}
-                />
-              </>
-            )}
-          </MapView>
-
-          <View style={styles.mapFade} />
+          {hasMapCoordinates ? <View style={styles.mapFade} /> : null}
 
           {/* Top Header Overlay */}
           <View style={styles.topHeader}>
@@ -264,24 +355,28 @@ export default function TrackOrderScreen({ navigation, route }) {
               onPress={() => navigation.goBack()}
               style={styles.headerButton}
             >
-              <Ionicons name="arrow-back" size={21} color={DARK} />
+              <Ionicons name="arrow-back" size={21} color={colors.title} />
             </Pressable>
             <View style={styles.headerCenter}>
-              <Text style={styles.headerTitle}>Track order</Text>
-              <Text style={styles.headerSubtitle}>#{order.orderNumber}</Text>
+              <AppText style={styles.headerTitle}>Track order</AppText>
+              <AppText style={styles.headerSubtitle}>#{order.orderNumber}</AppText>
             </View>
-            <Pressable style={styles.headerButton}>
-              <Ionicons name="headset-outline" size={21} color={PRIMARY} />
-            </Pressable>
+            <View style={styles.headerButton}>
+              <Ionicons name="headset-outline" size={21} color={colors.primary} />
+            </View>
           </View>
 
           {isActive && (
             <View style={styles.mapStatus}>
               <View style={styles.mapStatusIcon}>
-                <Ionicons name="bicycle" size={18} color="#ffffff" />
+                <Ionicons
+                  name={riderLocation ? 'bicycle' : 'time-outline'}
+                  size={18}
+                  color={colors.onPrimary}
+                />
               </View>
               <View style={styles.mapStatusContent}>
-                <Text style={styles.mapStatusTitle}>
+                <AppText style={styles.mapStatusTitle}>
                   {order.status === 'placed'
                     ? 'Order placed'
                     : order.status === 'confirmed'
@@ -297,14 +392,16 @@ export default function TrackOrderScreen({ navigation, route }) {
                     : order.status === 'on_the_way'
                     ? 'On the way'
                     : 'Status'}
-                </Text>
-                <Text style={styles.mapStatusSubtitle}>
-                  Updated {format(new Date(order.updatedAt), 'hh:mm a')}
-                </Text>
+                </AppText>
+                <AppText style={styles.mapStatusSubtitle}>
+                  {updatedTime ? `Updated ${updatedTime}` : 'Update time unavailable'}
+                </AppText>
               </View>
               <View style={styles.liveBadge}>
-                <View style={styles.liveDot} />
-                <Text style={styles.liveText}>LIVE</Text>
+                {riderLocation ? <View style={styles.liveDot} /> : null}
+                <AppText style={styles.liveText}>
+                  {riderLocation ? 'LIVE' : 'STATUS'}
+                </AppText>
               </View>
             </View>
           )}
@@ -318,30 +415,75 @@ export default function TrackOrderScreen({ navigation, route }) {
             contentContainerStyle={styles.sheetContent}
           >
             {/* ... rest of bottom sheet (unchanged) ... */}
+            {orderItems.length > 0 ? (
+              <>
+                <View style={styles.sectionHeader}>
+                  <AppText style={styles.sectionTitle}>Your order</AppText>
+                  <AppText style={styles.sectionAction}>
+                    {orderItems.length} {orderItems.length === 1 ? 'item' : 'items'}
+                  </AppText>
+                </View>
+                <View style={styles.trackingItemsCard}>
+                  {orderItems.map((item, index) => (
+                    <View
+                      key={getOrderItemKey(item, index, 'order-item')}
+                      style={[
+                        styles.trackingItemRow,
+                        index === orderItems.length - 1 &&
+                          styles.trackingItemRowLast,
+                      ]}
+                    >
+                      <ImageWithFallback
+                        uri={getFoodItemImageUri(item)}
+                        fallbackUri={getFoodFallbackImage(getOrderItemName(item))}
+                        style={styles.trackingItemImage}
+                        placeholderStyle={styles.trackingItemImageFallback}
+                        icon="fast-food-outline"
+                        iconColor={colors.primary}
+                        iconSize={21}
+                        accessibilityLabel={getOrderItemName(item)}
+                      />
+                      <View style={styles.trackingItemContent}>
+                        <AppText
+                          numberOfLines={2}
+                          style={styles.trackingItemName}
+                        >
+                          {getOrderItemName(item)}
+                        </AppText>
+                        <AppText style={styles.trackingItemMeta}>
+                          Qty {item.quantity || 1}
+                        </AppText>
+                      </View>
+                      <AppText style={styles.trackingItemPrice}>
+                        {formatMoney(getOrderItemTotal(item))}
+                      </AppText>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : null}
             {!isActive ? (
               <DeliveryDone order={order} />
             ) : (
               <>
                 <View style={styles.deliverySummary}>
                   <View>
-                    <Text style={styles.summaryLabel}>ARRIVING IN</Text>
-                    <Text style={styles.summaryTime}>
-                      {order.estimatedDeliveryAt
-                        ? format(new Date(order.estimatedDeliveryAt), 'hh:mm a')
-                        : '30 min'}
-                    </Text>
-                    <Text style={styles.summarySubtitle}>
+                    <AppText style={styles.summaryLabel}>ARRIVING IN</AppText>
+                    <AppText style={styles.summaryTime}>
+                      {estimatedDeliveryTime || 'Not available'}
+                    </AppText>
+                    <AppText style={styles.summarySubtitle}>
                       Estimated delivery
-                    </Text>
+                    </AppText>
                   </View>
                   <View style={styles.summaryIcon}>
-                    <Ionicons name="time-outline" size={27} color={PRIMARY} />
+                    <Ionicons name="time-outline" size={27} color={colors.primary} />
                   </View>
                 </View>
 
                 <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>Order status</Text>
-                  <Text style={styles.sectionAction}>Live updates</Text>
+                  <AppText style={styles.sectionTitle}>Order status</AppText>
+                  <AppText style={styles.sectionAction}>Order updates</AppText>
                 </View>
 
                 <View style={styles.timelineCard}>
@@ -364,8 +506,8 @@ export default function TrackOrderScreen({ navigation, route }) {
                               size={16}
                               color={
                                 isCompleted || isActiveStep
-                                  ? '#ffffff'
-                                  : '#a3a3aa'
+                                  ? colors.onPrimary
+                                  : colors.subtle
                               }
                             />
                           </View>
@@ -380,7 +522,7 @@ export default function TrackOrderScreen({ navigation, route }) {
                         </View>
                         <View style={styles.stepContent}>
                           <View style={styles.stepTitleRow}>
-                            <Text
+                            <AppText
                               style={[
                                 styles.stepTitle,
                                 (isCompleted || isActiveStep) &&
@@ -388,12 +530,12 @@ export default function TrackOrderScreen({ navigation, route }) {
                               ]}
                             >
                               {step.label}
-                            </Text>
+                            </AppText>
                             {isActiveStep && (
                               <View style={styles.currentBadge}>
-                                <Text style={styles.currentBadgeText}>
+                                <AppText style={styles.currentBadgeText}>
                                   CURRENT
-                                </Text>
+                                </AppText>
                               </View>
                             )}
                           </View>
@@ -406,60 +548,40 @@ export default function TrackOrderScreen({ navigation, route }) {
                 {order.rider && (
                   <>
                     <View style={styles.sectionHeader}>
-                      <Text style={styles.sectionTitle}>Delivery partner</Text>
+                      <AppText style={styles.sectionTitle}>Delivery partner</AppText>
                     </View>
                     <View style={styles.riderCard}>
-                      <Image
-                        source={{
-                          uri:
-                            order.rider.profileImage ||
-                            'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=300&q=80',
-                        }}
+                      <ImageWithFallback
+                        uri={order.rider.profileImage}
                         style={styles.riderImage}
+                        placeholderStyle={styles.riderImagePlaceholder}
+                        icon="person-outline"
+                        iconColor={colors.primary}
+                        iconSize={22}
                       />
                       <View style={styles.riderContent}>
-                        <Text style={styles.riderName}>
+                        <AppText style={styles.riderName}>
                           {order.rider.firstName} {order.rider.lastName}
-                        </Text>
-                        <View style={styles.ratingRow}>
-                          <Ionicons name="star" size={13} color="#f59e0b" />
-                          <Text style={styles.ratingText}>
-                            4.8 · 320 deliveries
-                          </Text>
-                        </View>
+                        </AppText>
                       </View>
-                      <Pressable style={styles.riderAction}>
-                        <Ionicons
-                          name="call-outline"
-                          size={19}
-                          color={PRIMARY}
-                        />
-                      </Pressable>
-                      <Pressable style={styles.riderAction}>
-                        <Ionicons
-                          name="chatbubble-ellipses-outline"
-                          size={19}
-                          color={PRIMARY}
-                        />
-                      </Pressable>
                     </View>
                   </>
                 )}
 
                 <View style={styles.sectionHeader}>
-                  <Text style={styles.sectionTitle}>Delivery route</Text>
+                  <AppText style={styles.sectionTitle}>Delivery route</AppText>
                 </View>
 
                 <View style={styles.addressCard}>
                   <AddressItem
-                    color="#7c3aed"
+                    color={colors.info}
                     icon="restaurant-outline"
                     label="Restaurant"
                     value={order.vendor?.businessName || 'Restaurant'}
                   />
                   <View style={styles.addressConnector} />
                   <AddressItem
-                    color={PRIMARY}
+                    color={colors.primary}
                     icon="home-outline"
                     label="Delivering to"
                     value={order.deliveryAddress?.addressLine || 'Address'}
@@ -469,12 +591,14 @@ export default function TrackOrderScreen({ navigation, route }) {
                 <View style={styles.orderInfoCard}>
                   <InfoRow
                     label="Order amount"
-                    value={`₹${order.pricing?.grandTotal || 0}`}
+                    value={formatMoney(order.pricing?.grandTotal)}
                   />
                   <View style={styles.divider} />
                   <InfoRow
                     label="Payment"
-                    value={order.payment?.method || 'Cash'}
+                    value={`${order.payment?.method || 'Unknown'} · ${
+                      order.payment?.status || 'unknown'
+                    }`}
                   />
                 </View>
 
@@ -483,9 +607,9 @@ export default function TrackOrderScreen({ navigation, route }) {
                     <Ionicons
                       name="close-circle-outline"
                       size={19}
-                      color="#dc2626"
+                      color={colors.danger}
                     />
-                    <Text style={styles.cancelButtonText}>Cancel order</Text>
+                    <AppText style={styles.cancelButtonText}>Cancel order</AppText>
                   </Pressable>
                 )}
               </>
@@ -499,55 +623,315 @@ export default function TrackOrderScreen({ navigation, route }) {
 
 // ─── Helper Components (unchanged) ──────────────────────
 
+function ParentOrderTracking({
+  navigation,
+  order,
+  subOrders,
+  loading,
+  error,
+  onRefresh,
+  onCancel,
+}) {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const canCancel = ['placed', 'partially_cancelled'].includes(order.status);
+  const paymentStatus =
+    order.payment?.method === 'cash' && order.payment?.status === 'pending'
+      ? 'Due on delivery'
+      : order.payment?.status || 'unknown';
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <ScrollView contentContainerStyle={styles.parentContent}>
+        <View style={styles.parentHeader}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.goBack()}
+            style={styles.parentIconButton}
+          >
+            <Ionicons name="arrow-back" size={21} color={colors.title} />
+          </Pressable>
+          <AppText style={styles.parentTitle}>Order status</AppText>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onRefresh}
+            style={styles.parentIconButton}
+          >
+            <Ionicons name="refresh" size={20} color={colors.primary} />
+          </Pressable>
+        </View>
+
+        <View style={styles.parentSummary}>
+          <AppText style={styles.parentOrderNumber}>
+            {order.orderNumber || 'Order'}
+          </AppText>
+          <AppText style={styles.parentStatus}>
+            {String(order.status || 'unknown').replace(/_/g, ' ')}
+          </AppText>
+          <InfoRow
+            label="Server total"
+            value={formatMoney(order.pricing?.grandTotal)}
+          />
+          <InfoRow
+            label="Payment"
+            value={`${order.payment?.method || 'Unknown'} · ${paymentStatus}`}
+          />
+        </View>
+
+        <AppText style={styles.parentSectionTitle}>Vendor orders</AppText>
+        {loading ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : error ? (
+          <AppText style={styles.parentError}>{error}</AppText>
+        ) : subOrders.length ? (
+          subOrders.map((subOrder, index) => {
+            const vendorName =
+              order.vendors?.find(
+                vendor => String(vendor.vendorId) === String(subOrder.vendor),
+              )?.businessName || `Vendor order ${index + 1}`;
+            return (
+              <View key={subOrder._id || index} style={styles.parentVendorCard}>
+                <View style={styles.parentVendorHeader}>
+                  <View style={styles.parentVendorDetails}>
+                    <AppText style={styles.parentVendorName}>{vendorName}</AppText>
+                    <AppText style={styles.parentVendorStatus}>
+                      {String(subOrder.status || 'unknown').replace(/_/g, ' ')}
+                    </AppText>
+                  </View>
+                  <AppText style={styles.parentVendorTotal}>
+                    {formatMoney(subOrder.pricing?.grandTotal)}
+                  </AppText>
+                </View>
+                {subOrder.orderNumber ? (
+                  <AppText style={styles.parentMeta}>
+                    Order {subOrder.orderNumber}
+                  </AppText>
+                ) : null}
+                {subOrder.cancellation?.reason ? (
+                  <AppText style={styles.parentMeta}>
+                    Cancellation: {subOrder.cancellation.reason}
+                  </AppText>
+                ) : null}
+                {getOrderItems(subOrder).map((item, itemIndex) => (
+                  <View
+                    key={getOrderItemKey(item, itemIndex, 'vendor-item')}
+                    style={styles.parentItemRow}
+                  >
+                    <ImageWithFallback
+                      uri={getFoodItemImageUri(item)}
+                      fallbackUri={getFoodFallbackImage(getOrderItemName(item))}
+                      style={styles.parentItemImage}
+                      placeholderStyle={styles.parentItemImageFallback}
+                      icon="fast-food-outline"
+                      iconColor={colors.primary}
+                      iconSize={18}
+                      accessibilityLabel={getOrderItemName(item)}
+                    />
+                    <View style={styles.parentItemDetails}>
+                      <AppText numberOfLines={2} style={styles.parentItemName}>
+                        {getOrderItemName(item)}
+                      </AppText>
+                      <AppText style={styles.parentItemQuantity}>
+                        Qty {item.quantity || 1}
+                      </AppText>
+                    </View>
+                    <AppText style={styles.parentItemTotal}>
+                      {formatMoney(getOrderItemTotal(item))}
+                    </AppText>
+                  </View>
+                ))}
+              </View>
+            );
+          })
+        ) : (
+          <AppText style={styles.parentMeta}>
+            Vendor order details are not available.
+          </AppText>
+        )}
+
+        {canCancel ? (
+          <Pressable onPress={onCancel} style={styles.parentCancelButton}>
+            <AppText style={styles.parentCancelText}>
+              Cancel unaccepted orders
+            </AppText>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
 function AddressItem({ color, icon, label, value }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.addressItem}>
       <View style={[styles.addressIcon, { backgroundColor: `${color}15` }]}>
         <Ionicons name={icon} size={19} color={color} />
       </View>
       <View style={styles.addressContent}>
-        <Text style={styles.addressLabel}>{label}</Text>
-        <Text style={styles.addressValue}>{value}</Text>
+        <AppText style={styles.addressLabel}>{label}</AppText>
+        <AppText style={styles.addressValue}>{value}</AppText>
       </View>
     </View>
   );
 }
 
 function InfoRow({ label, value }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <View style={styles.infoRow}>
-      <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
+      <AppText style={styles.infoLabel}>{label}</AppText>
+      <AppText style={styles.infoValue}>{value}</AppText>
     </View>
   );
 }
 
 function DeliveryDone({ order }) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const isCancelled = ['cancelled', 'rejected'].includes(order.status);
+  const title =
+    order.status === 'delivered'
+      ? 'Order delivered'
+      : order.status === 'rejected'
+      ? 'Order rejected'
+      : 'Order cancelled';
   return (
     <View style={styles.deliveredState}>
       <View style={styles.deliveredIcon}>
-        <Ionicons name="checkmark-circle" size={40} color="#16a34a" />
+        <Ionicons
+          name={isCancelled ? 'close-circle' : 'checkmark-circle'}
+          size={40}
+          color={isCancelled ? colors.danger : colors.success}
+        />
       </View>
-      <Text style={styles.deliveredTitle}>Order delivered</Text>
-      <Text style={styles.deliveredSub}>
-        {order.status === 'cancelled' || order.status === 'rejected'
-          ? 'Order has been cancelled.'
-          : 'Your order has been successfully delivered. Enjoy your meal!'}
-      </Text>
+      <AppText style={styles.deliveredTitle}>{title}</AppText>
+      <AppText style={styles.deliveredSub}>
+        {order.status === 'delivered'
+          ? 'The backend reports that this order was delivered.'
+          : 'The backend reports that this order did not complete.'}
+      </AppText>
     </View>
   );
 }
 
 // ─── Styles ──────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  // ... keep all existing styles (they are unchanged) ...
-  safeArea: { flex: 1, backgroundColor: '#ffffff' },
-  container: { flex: 1, backgroundColor: BACKGROUND },
+const createStyles = colors => {
+  const PRIMARY = colors.primary;
+  const DARK = colors.title;
+  const MUTED = colors.muted;
+  const BACKGROUND = colors.background;
+  return StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.background },
+  container: { flex: 1, backgroundColor: colors.background },
   loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  parentContent: { flexGrow: 1, padding: 18, backgroundColor: BACKGROUND },
+  parentHeader: {
+    marginBottom: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  parentIconButton: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+  },
+  parentTitle: { color: DARK, fontSize: 18, fontWeight: '900' },
+  parentSummary: {
+    padding: 16,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+  },
+  parentOrderNumber: { color: DARK, fontSize: 18, fontWeight: '900' },
+  parentStatus: {
+    marginTop: 4,
+    marginBottom: 12,
+    color: PRIMARY,
+    fontSize: 14,
+    fontWeight: '800',
+    textTransform: 'capitalize',
+  },
+  parentSectionTitle: {
+    marginTop: 22,
+    marginBottom: 10,
+    color: DARK,
+    fontSize: 16,
+    fontWeight: '900',
+  },
+  parentVendorCard: {
+    marginBottom: 12,
+    padding: 17,
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+  },
+  parentVendorHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+  },
+  parentVendorDetails: { flex: 1, marginRight: 10 },
+  parentVendorName: { color: DARK, fontSize: 14, fontWeight: '900' },
+  parentVendorStatus: {
+    marginTop: 4,
+    color: PRIMARY,
+    fontSize: 12,
+    fontWeight: '800',
+    textTransform: 'capitalize',
+  },
+  parentVendorTotal: { color: DARK, fontSize: 13, fontWeight: '900' },
+  parentMeta: { marginTop: 8, color: MUTED, fontSize: 12, lineHeight: 17 },
+  parentItemRow: {
+    marginTop: 10,
+    paddingTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  parentItemImage: { width: 48, height: 48, borderRadius: 12 },
+  parentItemImageFallback: {
+    borderRadius: 12,
+    backgroundColor: colors.primaryLight,
+  },
+  parentItemDetails: { flex: 1, marginHorizontal: 10 },
+  parentItemName: { color: DARK, fontSize: 13, fontWeight: '700' },
+  parentItemQuantity: { marginTop: 3, color: MUTED, fontSize: 11 },
+  parentItemTotal: { color: DARK, fontSize: 13, fontWeight: '700' },
+  parentError: { color: colors.danger, fontSize: 13, lineHeight: 19 },
+  parentCancelButton: {
+    minHeight: 48,
+    marginTop: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    backgroundColor: colors.dangerLight,
+  },
+  parentCancelText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
   mapContainer: {
-    height: '55%',
+    height: '58%',
     overflow: 'hidden',
-    backgroundColor: '#e5e7eb',
+    backgroundColor: colors.elevatedSurface,
+  },
+  mapUnavailable: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  mapUnavailableText: {
+    color: MUTED,
+    fontSize: 14,
+    textAlign: 'center',
   },
   map: { ...StyleSheet.absoluteFillObject },
   mapFade: {
@@ -556,40 +940,47 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: 75,
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: colors.mapFade,
   },
   topHeader: {
     position: 'absolute',
     top: 14,
     left: 14,
     right: 14,
-    height: 64,
-    paddingHorizontal: 10,
+    height: 68,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.97)',
-    shadowColor: '#111827',
-    shadowOffset: { width: 0, height: 7 },
-    shadowOpacity: 0.13,
-    shadowRadius: 15,
-    elevation: 9,
+    backgroundColor: colors.surfaceOverlay,
+    shadowColor: colors.shadowColor,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 14,
+    elevation: 8,
     zIndex: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderOverlay,
   },
   headerButton: {
-    width: 43,
-    height: 43,
-    borderRadius: 15,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f4f4f5',
+    backgroundColor: colors.elevatedSurface,
   },
   headerCenter: { flex: 1, marginHorizontal: 12 },
-  headerTitle: { color: DARK, fontSize: 15, fontWeight: '900' },
+  headerTitle: {
+    color: DARK,
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.2,
+  },
   headerSubtitle: {
-    marginTop: 3,
+    marginTop: 2,
     color: MUTED,
-    fontSize: 9,
+    fontSize: 12,
     fontWeight: '700',
   },
   mapStatus: {
@@ -597,61 +988,78 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     bottom: 18,
-    minHeight: 67,
-    paddingHorizontal: 12,
+    minHeight: 74,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 21,
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    shadowColor: '#111827',
+    borderRadius: 20,
+    backgroundColor: colors.surfaceOverlay,
+    shadowColor: colors.shadowColor,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.13,
-    shadowRadius: 13,
+    shadowOpacity: 0.12,
+    shadowRadius: 14,
     elevation: 8,
     zIndex: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderOverlay,
   },
   mapStatusIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 15,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: PRIMARY,
+    shadowColor: PRIMARY,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    elevation: 3,
   },
-  mapStatusContent: { flex: 1, marginLeft: 10 },
-  mapStatusTitle: { color: DARK, fontSize: 11, fontWeight: '900' },
-  mapStatusSubtitle: { marginTop: 4, color: MUTED, fontSize: 8 },
+  mapStatusContent: { flex: 1, marginLeft: 12 },
+  mapStatusTitle: { color: DARK, fontSize: 14, fontWeight: '800' },
+  mapStatusSubtitle: {
+    marginTop: 2,
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: '500',
+  },
   liveBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 10,
-    backgroundColor: '#ecfdf3',
+    borderRadius: 12,
+    backgroundColor: colors.successLight,
   },
   liveDot: {
-    width: 6,
-    height: 6,
-    marginRight: 5,
-    borderRadius: 3,
-    backgroundColor: '#16a34a',
+    width: 7,
+    height: 7,
+    marginRight: 6,
+    borderRadius: 3.5,
+    backgroundColor: colors.success,
   },
-  liveText: { color: '#15803d', fontSize: 7, fontWeight: '900' },
+  liveText: {
+    color: colors.success,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
   restaurantMarker: {
-    width: 42,
-    height: 42,
-    borderRadius: 15,
+    width: 44,
+    height: 44,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
     borderColor: '#ffffff',
-    backgroundColor: '#7c3aed',
+    backgroundColor: '#7C3AED',
     elevation: 6,
   },
   customerMarker: {
-    width: 42,
-    height: 42,
-    borderRadius: 15,
+    width: 44,
+    height: 44,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
@@ -660,9 +1068,9 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   riderMarker: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3,
@@ -672,190 +1080,247 @@ const styles = StyleSheet.create({
   },
   bottomSheet: {
     flex: 1,
-    marginTop: -12,
+    marginTop: -16,
     overflow: 'hidden',
     borderTopLeftRadius: 30,
     borderTopRightRadius: 30,
-    backgroundColor: '#ffffff',
-    shadowColor: '#111827',
+    backgroundColor: colors.surface,
+    shadowColor: colors.shadowColor,
     shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.08,
     shadowRadius: 18,
-    elevation: 18,
+    elevation: 16,
   },
   sheetHandle: {
     width: 44,
-    height: 5,
+    height: 4,
     marginTop: 10,
     marginBottom: 6,
     alignSelf: 'center',
-    borderRadius: 3,
-    backgroundColor: '#dedede',
+    borderRadius: 2,
+    backgroundColor: colors.border,
   },
-  sheetContent: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 35 },
+  sheetContent: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 40 },
+  trackingItemsCard: {
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  trackingItemRow: {
+    minHeight: 76,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  trackingItemRowLast: { borderBottomWidth: 0 },
+  trackingItemImage: { width: 54, height: 54, borderRadius: 14 },
+  trackingItemImageFallback: {
+    borderRadius: 14,
+    backgroundColor: colors.primaryLight,
+  },
+  trackingItemContent: { flex: 1, marginHorizontal: 12 },
+  trackingItemName: { color: DARK, fontSize: 13, fontWeight: '800' },
+  trackingItemMeta: { marginTop: 4, color: MUTED, fontSize: 11 },
+  trackingItemPrice: { color: DARK, fontSize: 13, fontWeight: '800' },
   deliverySummary: {
-    padding: 17,
+    padding: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: 23,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#ffe1d2',
-    backgroundColor: '#fff7f2',
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primaryLight,
   },
   summaryLabel: {
     color: PRIMARY,
-    fontSize: 8,
-    fontWeight: '900',
-    letterSpacing: 1,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
   },
-  summaryTime: { marginTop: 3, color: DARK, fontSize: 25, fontWeight: '900' },
-  summarySubtitle: { marginTop: 4, color: MUTED, fontSize: 8.5 },
+  summaryTime: {
+    marginTop: 2,
+    color: DARK,
+    fontSize: 26,
+    fontWeight: '900',
+    letterSpacing: -0.5,
+  },
+  summarySubtitle: {
+    marginTop: 3,
+    color: MUTED,
+    fontSize: 12,
+    fontWeight: '500',
+  },
   summaryIcon: {
     width: 52,
     height: 52,
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: colors.surface,
+    shadowColor: PRIMARY,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 2,
   },
   sectionHeader: {
     marginTop: 22,
-    marginBottom: 11,
+    marginBottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  sectionTitle: { color: DARK, fontSize: 13, fontWeight: '900' },
-  sectionAction: { color: PRIMARY, fontSize: 8, fontWeight: '800' },
-  timelineCard: {
-    paddingHorizontal: 15,
-    paddingVertical: 17,
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: '#ece7e4',
-    backgroundColor: '#ffffff',
+  sectionTitle: {
+    color: DARK,
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.2,
   },
-  timelineRow: { minHeight: 67, flexDirection: 'row' },
-  timelineLeft: { width: 39, alignItems: 'center' },
+  sectionAction: { color: PRIMARY, fontSize: 12, fontWeight: '800' },
+  timelineCard: {
+    paddingHorizontal: 16,
+    paddingVertical: 18,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  timelineRow: { minHeight: 64, flexDirection: 'row' },
+  timelineLeft: { width: 40, alignItems: 'center' },
   stepCircle: {
     width: 32,
     height: 32,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f1f1f3',
+    backgroundColor: colors.elevatedSurface,
   },
-  stepCircleCompleted: { backgroundColor: '#16a34a' },
+  stepCircleCompleted: { backgroundColor: colors.success },
   stepCircleActive: { backgroundColor: PRIMARY },
   timelineLine: {
     flex: 1,
     width: 2,
     marginVertical: 4,
-    backgroundColor: '#e5e7eb',
+    backgroundColor: colors.border,
   },
-  timelineLineCompleted: { backgroundColor: '#86efac' },
-  stepContent: { flex: 1, paddingTop: 3, paddingLeft: 9 },
+  timelineLineCompleted: { backgroundColor: colors.successBorder },
+  stepContent: { flex: 1, paddingTop: 4, paddingLeft: 12 },
   stepTitleRow: { flexDirection: 'row', alignItems: 'center' },
-  stepTitle: { color: '#a3a3aa', fontSize: 10.5, fontWeight: '800' },
+  stepTitle: { color: colors.subtle, fontSize: 13, fontWeight: '700' },
   stepTitleActive: { color: DARK, fontWeight: '900' },
   currentBadge: {
     marginLeft: 8,
-    paddingHorizontal: 7,
-    paddingVertical: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 8,
-    backgroundColor: '#fff0e9',
+    backgroundColor: colors.primaryLight,
   },
-  currentBadgeText: { color: PRIMARY, fontSize: 6, fontWeight: '900' },
+  currentBadgeText: { color: PRIMARY, fontSize: 10, fontWeight: '800' },
   riderCard: {
-    padding: 13,
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 21,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#ece7e4',
-    backgroundColor: '#ffffff',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   riderImage: {
     width: 52,
     height: 52,
-    borderRadius: 17,
-    backgroundColor: '#e5e7eb',
+    borderRadius: 16,
+    backgroundColor: colors.elevatedSurface,
   },
-  riderContent: { flex: 1, marginLeft: 11 },
-  riderName: { color: DARK, fontSize: 12, fontWeight: '900' },
-  ratingRow: { marginTop: 6, flexDirection: 'row', alignItems: 'center' },
-  ratingText: { marginLeft: 5, color: MUTED, fontSize: 8.5 },
+  riderImagePlaceholder: {
+    width: 52,
+    height: 52,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: colors.primaryLight,
+  },
+  riderContent: { flex: 1, marginLeft: 12 },
+  riderName: { color: DARK, fontSize: 15, fontWeight: '800' },
+  ratingRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center' },
+  ratingText: { marginLeft: 5, color: MUTED, fontSize: 12, fontWeight: '600' },
   riderAction: {
-    width: 40,
-    height: 40,
-    marginLeft: 7,
+    width: 42,
+    height: 42,
+    marginLeft: 8,
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff0e9',
+    backgroundColor: colors.primaryLight,
   },
   addressCard: {
-    padding: 15,
-    borderRadius: 22,
+    padding: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#ece7e4',
-    backgroundColor: '#ffffff',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
   addressItem: { flexDirection: 'row', alignItems: 'center' },
   addressIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 15,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addressContent: { flex: 1, marginLeft: 11 },
-  addressLabel: { color: MUTED, fontSize: 8, fontWeight: '700' },
+  addressContent: { flex: 1, marginLeft: 12 },
+  addressLabel: { color: MUTED, fontSize: 11, fontWeight: '700' },
   addressValue: {
-    marginTop: 4,
+    marginTop: 3,
     color: DARK,
-    fontSize: 9.5,
-    fontWeight: '800',
-    lineHeight: 14,
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
   },
   addressConnector: {
     width: 2,
-    height: 22,
-    marginLeft: 21,
+    height: 20,
+    marginLeft: 20,
     marginVertical: 4,
-    backgroundColor: '#e5e7eb',
+    backgroundColor: colors.border,
   },
   orderInfoCard: {
     marginTop: 16,
-    padding: 15,
+    padding: 16,
     borderRadius: 20,
-    backgroundColor: '#f8f8f9',
+    backgroundColor: colors.elevatedSurface,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  infoLabel: { color: MUTED, fontSize: 9, fontWeight: '700' },
-  infoValue: { color: DARK, fontSize: 9.5, fontWeight: '900' },
-  divider: { height: 1, marginVertical: 13, backgroundColor: '#e5e7eb' },
+  infoLabel: { color: MUTED, fontSize: 13, fontWeight: '600' },
+  infoValue: { color: DARK, fontSize: 13, fontWeight: '800' },
+  divider: { height: 1, marginVertical: 12, backgroundColor: colors.border },
   cancelButton: {
-    height: 50,
+    height: 48,
     marginTop: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 17,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#fecaca',
-    backgroundColor: '#fff7f7',
+    borderColor: colors.dangerBorder,
+    backgroundColor: colors.dangerLight,
   },
   cancelButtonText: {
     marginLeft: 7,
-    color: '#dc2626',
-    fontSize: 10,
-    fontWeight: '900',
+    color: colors.danger,
+    fontSize: 13,
+    fontWeight: '800',
   },
   deliveredState: { paddingVertical: 40, alignItems: 'center' },
   deliveredIcon: {
@@ -864,20 +1329,21 @@ const styles = StyleSheet.create({
     borderRadius: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#dcfce7',
+    backgroundColor: colors.successLight,
   },
   deliveredTitle: {
     marginTop: 18,
     color: DARK,
-    fontSize: 21,
+    fontSize: 22,
     fontWeight: '900',
   },
   deliveredSub: {
-    maxWidth: 285,
-    marginTop: 9,
+    maxWidth: 290,
+    marginTop: 8,
     color: MUTED,
-    fontSize: 10,
-    lineHeight: 17,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
   },
 });
+};

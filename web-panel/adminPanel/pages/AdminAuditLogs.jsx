@@ -20,6 +20,18 @@ import {
 import { getAuditLogs, getAuditLogStats } from "../../src/api/adminApi";
 
 import { getApiError } from "../../src/api/getApiError";
+import {
+  AdminPageHeader,
+  AdminStatCard,
+  AdminSurface,
+  AdminSearchInput,
+  AdminFilterSelect,
+  AdminTableWrapper,
+  AdminLoadingState,
+  AdminEmptyState,
+  AdminErrorBanner,
+  fmBtnPrimary,
+} from "../components/ui/AdminUI";
 
 export default function AdminAuditLogs() {
   const [logs, setLogs] = useState([]);
@@ -77,17 +89,19 @@ export default function AdminAuditLogs() {
   }, [module, status]);
 
   return (
-    <div className="space-y-6">
-      {/* HEADER */}
-
-      <button
-        type="button"
-        onClick={loadData}
-        className="inline-flex items-center gap-2 px-4 text-sm font-bold text-gray-700 bg-white border border-gray-200 shadow-sm h-11 rounded-xl"
-      >
-        <RefreshCw className="w-4 h-4" />
-        Refresh
-      </button>
+    <div className="mx-auto max-w-[1600px] space-y-5">
+      <AdminPageHeader
+        badge="System"
+        icon={Activity}
+        title="Audit Logs"
+        subtitle="Trace administrative activity, security events, and platform changes."
+        actions={
+          <button type="button" onClick={loadData} className={fmBtnPrimary}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        }
+      />
 
       {/* STATS */}
 

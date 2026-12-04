@@ -1,347 +1,452 @@
-// screens/PaymentMethodScreen.jsx
-import React, { useEffect, useMemo, useState } from 'react';
+import AppText from '../components/common/AppText';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
   Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
   View,
-  Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import Config from 'react-native-config';
+import RazorpayCheckout from 'react-native-razorpay';
 import { useNavigation, useRoute } from '@react-navigation/native';
+
 import ScreenHeader from '../components/ScreenHeader';
 import { useAppUI } from '../context/AppUIContext';
-import { placeOrder } from '../api/customerApi';
+import {
+  createPaymentOrder,
+  getOrderDetails,
+  placeOrder,
+  verifyPayment,
+} from '../api/customerApi';
+import {
+  buildOrderPayload,
+  clearCheckoutAttempt,
+  getOrCreateCheckoutAttempt,
+  saveCheckoutAttempt,
+} from '../payments/checkout';
+import { useAppTheme } from '../theme/ThemeContext';
 
-const WALLETS = [
+const METHODS = [
   {
-    id: 'wallet-phonepe',
-    type: 'wallet',
-    title: 'PhonePe',
-    subtitle: 'Linked mobile account',
+    id: 'razorpay',
+    type: 'online',
+    title: 'UPI / Online Payment',
+    description: 'Pay instantly via GPay, PhonePe, Paytm, or Cards',
     icon: 'phone-portrait-outline',
+    badge: 'RECOMMENDED',
   },
   {
-    id: 'wallet-gpay',
-    type: 'wallet',
-    title: 'Google Pay',
-    subtitle: 'Linked mobile account',
-    icon: 'logo-google',
-  },
-  {
-    id: 'wallet-paytm',
-    type: 'wallet',
-    title: 'Paytm',
-    subtitle: 'Linked mobile account',
-    icon: 'wallet-outline',
+    id: 'cash',
+    type: 'cod',
+    title: 'Cash on Delivery',
+    description: 'Pay cash or UPI directly to rider upon delivery',
+    icon: 'cash-outline',
+    badge: null,
   },
 ];
 
-const COD_METHOD = {
-  id: 'cod',
-  type: 'cod',
-  title: 'Cash on delivery',
-  subtitle: 'Pay when your order arrives',
-  icon: 'cash-outline',
-};
-
 export default function PaymentMethodScreen() {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const navigation = useNavigation();
   const route = useRoute();
-  const { savedPayments = [], cartItems: contextCartItems = [] } = useAppUI();
-
-  // ─── Get params from route ──────────────────────────────
+  const { cartItems = [], clearCart } = useAppUI();
   const {
     amount = 0,
-    itemTotal = 0,
-    deliveryCharge = 0,
-    platformFee = 0,
     items = [],
-    deliveryAddress = null,
-    vendorId = null,
+    deliveryAddress,
+    vendorId,
+    vendorType = 'vendor',
     directOrder = false,
   } = route.params || {};
 
-  const [placingOrder, setPlacingOrder] = useState(false);
-
-  const availableMethods = useMemo(() => {
-    const saved = [...savedPayments]
-      .filter(payment => payment.type !== 'cod')
-      .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
-
-    return [...saved, ...WALLETS, COD_METHOD];
-  }, [savedPayments]);
-
-  const defaultMethodId = useMemo(
-    () =>
-      availableMethods.find(method => method.isPrimary)?.id ||
-      availableMethods[0]?.id ||
-      null,
-    [availableMethods],
-  );
-
-  const [selectedId, setSelectedId] = useState(defaultMethodId);
+  const onlineConfigured = Boolean(Config.RAZORPAY_KEY_ID?.trim());
+  const availableMethods = onlineConfigured ? METHODS : [METHODS[1]];
+  const [selectedId, setSelectedId] = useState(onlineConfigured ? 'razorpay' : 'cash');
+  const [processing, setProcessing] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
-    const selectedStillExists = availableMethods.some(
-      method => method.id === selectedId,
-    );
-    if (!selectedStillExists) {
-      setSelectedId(defaultMethodId);
-    }
-  }, [availableMethods, defaultMethodId, selectedId]);
-
-  const selectedMethod = useMemo(
-    () => availableMethods.find(method => method.id === selectedId),
-    [availableMethods, selectedId],
+    const onBackPress = () => {
+      if (processing || submitting.current) {
+        Alert.alert(
+          'Processing Payment',
+          'Please do not press back or close the app while payment is in progress.',
+        );
+        return true;
+      }
+      return false;
+    };
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
+    return () => sub.remove();
+  }, [processing]);
+  const selectedMethod = availableMethods.find(
+    method => method.id === selectedId,
   );
 
-  const savedMethods = useMemo(
-    () =>
-      availableMethods.filter(method => ['card', 'upi'].includes(method.type)),
-    [availableMethods],
-  );
-
-  const wallets = useMemo(
-    () => availableMethods.filter(method => method.type === 'wallet'),
-    [availableMethods],
-  );
-
-  const cod = useMemo(
-    () => availableMethods.find(method => method.type === 'cod'),
-    [availableMethods],
-  );
-
-  // ─── Handle Continue ──────────────────────────────────────
-  const handleContinue = async () => {
-    if (!selectedMethod) {
-      Alert.alert('Error', 'Please select a payment method');
-      return;
-    }
-
-    if (!vendorId) {
-      Alert.alert(
-        'Error',
-        'Vendor information missing. Please go back and try again.',
-      );
-      return;
-    }
-
+  const continueCheckout = async () => {
+    if (submitting.current || processing) return;
     if (!deliveryAddress) {
-      Alert.alert(
-        'Error',
-        'Delivery address missing. Please go back and try again.',
-      );
+      Alert.alert('Address Required', 'Please select a delivery address.');
       return;
     }
 
-    // ─── Validate address fields ──────────────────────────
-    if (
-      !deliveryAddress.addressLine ||
-      !deliveryAddress.city ||
-      !deliveryAddress.state ||
-      !deliveryAddress.pincode
-    ) {
-      Alert.alert(
-        'Error',
-        'Delivery address is incomplete. Please update your address.',
-      );
+    const orderItems = items.length ? items : cartItems;
+    if (!orderItems.length) {
+      Alert.alert('Cart Empty', 'Add items before placing your order.');
+      return;
+    }
+    if (!selectedMethod) {
+      Alert.alert('Payment Unavailable', 'Select an available payment method.');
       return;
     }
 
-    setPlacingOrder(true);
-
+    submitting.current = true;
+    setProcessing(true);
     try {
-      // ─── Map payment method to valid enum value ──────────
-      let paymentMethodValue;
-      if (selectedMethod.type === 'cod') {
-        paymentMethodValue = 'cash';
-      } else if (selectedMethod.type === 'card') {
-        paymentMethodValue = 'card';
-      } else if (selectedMethod.type === 'upi') {
-        paymentMethodValue = 'upi';
-      } else if (selectedMethod.type === 'wallet') {
-        paymentMethodValue = 'wallet';
-      } else {
-        paymentMethodValue = 'cash'; // fallback
-      }
+      const payload = buildOrderPayload({
+        items: orderItems,
+        fallbackVendorId: vendorId,
+        fallbackVendorType: vendorType,
+        deliveryAddress,
+        paymentMethod: selectedMethod.type === 'cod' ? 'cash' : 'upi',
+        couponCode: route.params?.couponCode || '',
+      });
+      const attempt = await getOrCreateCheckoutAttempt(payload);
 
-      // ─── Build payload ──────────────────────────────────
-      const payload = {
-        vendorId: vendorId,
-        items: items.map(it => ({
-          productId: it.id || it._id,
-          quantity: it.quantity || 1,
-          variant: it.variant || {},
-          addons: it.addons || [],
-        })),
-        deliveryAddress: {
-          name: deliveryAddress.fullName || deliveryAddress.name || 'Customer',
-          addressLine: deliveryAddress.addressLine,
-          city: deliveryAddress.city,
-          state: deliveryAddress.state,
-          pincode: deliveryAddress.pincode,
-          phone: deliveryAddress.phone || '',
-          location: {
-            type: 'Point',
-            coordinates: [
-              deliveryAddress.longitude || 0,
-              deliveryAddress.latitude || 0,
-            ],
-          },
-        },
-        paymentMethod: paymentMethodValue,
-        customerNote: '',
-      };
-
-      // ─── Debug log ───────────────────────────────────────
-      console.log('📦 Order payload:', JSON.stringify(payload, null, 2));
-
-      const response = await placeOrder(payload);
-      console.log('✅ Order response:', response);
-
-      if (response.success) {
-        // Navigate to payment success with order data
-        navigation.navigate('PaymentSuccess', {
-          order: response.data.order,
-          amount: amount,
-          paymentMethod: selectedMethod,
-        });
-      } else {
-        Alert.alert('Error', response.message || 'Failed to place order');
-      }
-    } catch (error) {
-      console.error('❌ Order placement error:', error);
-
-      // ─── Extract meaningful error message ──────────────
-      let errorMsg = 'Could not place order. Please try again.';
-      if (error.response) {
-        // Server responded with error
-        const serverData = error.response.data;
-        console.log('Server response:', serverData);
-        if (serverData.message) {
-          errorMsg = serverData.message;
-        } else if (serverData.errors) {
-          // Mongoose validation errors
-          const errFields = Object.keys(serverData.errors).join(', ');
-          errorMsg = `Missing or invalid fields: ${errFields}`;
-        } else {
-          errorMsg = `Server error: ${error.response.status}`;
+      if (
+        attempt.paymentOrderCreationStarted ||
+        attempt.paymentAttemptStarted ||
+        attempt.verificationPending
+      ) {
+        if (!attempt.orderId) {
+          Alert.alert(
+            'Checkout verification',
+            'A previous request may have reached the server. Check your orders before trying again.',
+          );
+          return;
         }
-      } else if (error.request) {
-        // No response from server
-        errorMsg = 'No response from server. Check your internet connection.';
-      } else {
-        // Request setup error
-        errorMsg = error.message || errorMsg;
+        const existing = await getOrderDetails(attempt.orderId);
+        navigation.navigate('PaymentSuccess', {
+          order: existing.data.order,
+          subOrders: existing.data.subOrders || [],
+          outcome: 'verification_pending',
+          directOrder,
+        });
+        return;
       }
 
-      Alert.alert('Error', errorMsg);
+      attempt.orderCreationStarted = true;
+      await saveCheckoutAttempt(attempt);
+      let response;
+      try {
+        response = await placeOrder(payload, attempt.idempotencyKey);
+      } catch (error) {
+        if (error.response?.status >= 400 && error.response.status < 500) {
+          attempt.orderCreationStarted = false;
+          await saveCheckoutAttempt(attempt);
+        }
+        throw error;
+      }
+      const order = response?.data?.order;
+      if (!response?.success || !order?._id) {
+        throw new Error(
+          response?.message || 'The server did not confirm order creation.',
+        );
+      }
+
+      attempt.orderCreationStarted = false;
+      attempt.orderId = order._id;
+      attempt.paymentMethod = payload.paymentMethod;
+      await saveCheckoutAttempt(attempt);
+      const subOrders = response.data.subOrders || [];
+
+      if (selectedMethod.type === 'cod') {
+        await clearCheckoutAttempt();
+        if (!directOrder) clearCart();
+        navigation.navigate('PaymentSuccess', {
+          order,
+          subOrders,
+          outcome: 'cod_order_created',
+          directOrder,
+        });
+        return;
+      }
+
+      attempt.paymentOrderCreationStarted = true;
+      await saveCheckoutAttempt(attempt);
+      let paymentOrderResponse;
+      try {
+        paymentOrderResponse = await createPaymentOrder(order._id);
+      } catch (error) {
+        const message = error.response?.data?.message || '';
+        if (/razorpay credentials are not configured/i.test(message)) {
+          attempt.paymentOrderCreationStarted = false;
+          await saveCheckoutAttempt(attempt);
+          Alert.alert(
+            'Online Payments Unavailable',
+            'Razorpay credentials are not configured on the server. Please check your orders or choose cash on delivery.',
+          );
+          return;
+        }
+        navigation.navigate('PaymentSuccess', {
+          order,
+          subOrders,
+          outcome: 'verification_pending',
+          message:
+            'Payment setup could not be confirmed. Check order status in My Orders.',
+          directOrder,
+        });
+        return;
+      }
+
+      const gatewayOrder = paymentOrderResponse?.data;
+      if (
+        !paymentOrderResponse?.success ||
+        !gatewayOrder?.razorpayOrderId ||
+        !Number.isSafeInteger(Number(gatewayOrder.amount)) ||
+        Number(gatewayOrder.amount) <= 0 ||
+        gatewayOrder.currency !== 'INR'
+      ) {
+        attempt.paymentOrderCreationStarted = false;
+        await saveCheckoutAttempt(attempt);
+        Alert.alert(
+          'Payment Unavailable',
+          'The server returned incomplete payment details. No charges were made.',
+        );
+        return;
+      }
+
+      attempt.paymentOrderCreationStarted = false;
+      attempt.paymentAttemptStarted = true;
+      attempt.razorpayOrderId = gatewayOrder.razorpayOrderId;
+      await saveCheckoutAttempt(attempt);
+
+      let callback;
+      try {
+        callback = await RazorpayCheckout.open({
+          key: Config.RAZORPAY_KEY_ID,
+          order_id: gatewayOrder.razorpayOrderId,
+          amount: Number(gatewayOrder.amount),
+          currency: gatewayOrder.currency,
+          name: 'FoodMitra',
+          description: `Order ${order.orderNumber || ''}`,
+          prefill: {
+            name: payload.deliveryAddress.name,
+            contact: payload.deliveryAddress.phone,
+          },
+          theme: { color: colors.primary },
+        });
+      } catch (error) {
+        const isCancelled =
+          error?.code === 2 || /cancelled|closed/i.test(error?.description || '');
+        if (isCancelled) {
+          attempt.paymentAttemptStarted = false;
+          await saveCheckoutAttempt(attempt);
+          Alert.alert(
+            'Payment Interrupted',
+            'Payment was cancelled. You can retry paying now or switch to Cash on Delivery.',
+          );
+          return;
+        }
+
+        navigation.navigate('PaymentSuccess', {
+          order,
+          subOrders,
+          outcome: 'verification_pending',
+          message:
+            error?.description ||
+            'Payment was interrupted. Check your order status in My Orders before retrying.',
+          directOrder,
+        });
+        return;
+      }
+
+      attempt.verificationPending = true;
+      await saveCheckoutAttempt(attempt);
+      if (
+        callback?.razorpay_order_id !== gatewayOrder.razorpayOrderId ||
+        !callback?.razorpay_payment_id ||
+        !callback?.razorpay_signature
+      ) {
+        navigation.navigate('PaymentSuccess', {
+          order,
+          subOrders,
+          outcome: 'verification_pending',
+          message:
+            'Payment response was incomplete. FoodMitra will verify status shortly.',
+          directOrder,
+        });
+        return;
+      }
+
+      let verificationMessage = '';
+      try {
+        const verification = await verifyPayment({
+          razorpayOrderId: callback.razorpay_order_id,
+          razorpayPaymentId: callback.razorpay_payment_id,
+          razorpaySignature: callback.razorpay_signature,
+        });
+        if (
+          verification?.success &&
+          verification.data?.payment?.status === 'captured'
+        ) {
+          await clearCheckoutAttempt();
+          if (!directOrder) clearCart();
+          navigation.navigate('PaymentSuccess', {
+            order,
+            subOrders,
+            outcome: 'payment_verified',
+            directOrder,
+          });
+          return;
+        }
+      } catch (error) {
+        verificationMessage =
+          error.response?.data?.message || error.message || '';
+      }
+
+      navigation.navigate('PaymentSuccess', {
+        order,
+        subOrders,
+        outcome: 'verification_pending',
+        message: `Payment verification is pending. Please check order status in My Orders.${
+          verificationMessage ? ` ${verificationMessage}` : ''
+        }`,
+        directOrder,
+      });
+    } catch (error) {
+      Alert.alert(
+        'Checkout failed',
+        error.response?.data?.message ||
+          error.message ||
+          'Could not complete your order.',
+      );
     } finally {
-      setPlacingOrder(false);
+      submitting.current = false;
+      setProcessing(false);
     }
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fffaf7" />
-
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
       <ScreenHeader
         navigation={navigation}
-        title="Payment method"
-        subtitle="Choose how you want to pay"
+        title="Payment"
+        subtitle="Choose how you'd like to pay"
       />
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-      >
-        {savedMethods.length ? (
-          <PaymentSection title="Saved payment methods">
-            {savedMethods.map((method, index) => (
-              <PaymentOption
-                key={method.id}
-                method={method}
-                selected={selectedId === method.id}
-                isLast={index === savedMethods.length - 1}
-                onPress={() => setSelectedId(method.id)}
-              />
-            ))}
-          </PaymentSection>
-        ) : (
-          <View style={styles.emptySavedCard}>
-            <View style={styles.emptySavedIcon}>
-              <Ionicons name="card-outline" size={22} color="#ff5a1f" />
-            </View>
-            <View style={styles.emptySavedContent}>
-              <Text style={styles.emptySavedTitle}>No saved card or UPI</Text>
-              <Text style={styles.emptySavedText}>
-                Payments screen se card ya UPI add kar sakte hain.
-              </Text>
-            </View>
-          </View>
-        )}
-
-        <PaymentSection title="Wallets and linked accounts">
-          {wallets.map((method, index) => (
-            <PaymentOption
-              key={method.id}
-              method={method}
-              selected={selectedId === method.id}
-              isLast={index === wallets.length - 1}
-              onPress={() => setSelectedId(method.id)}
-            />
-          ))}
-        </PaymentSection>
-
-        {cod ? (
-          <PaymentSection title="Pay on delivery">
-            <PaymentOption
-              method={cod}
-              selected={selectedId === cod.id}
-              isLast
-              onPress={() => setSelectedId(cod.id)}
-            />
-          </PaymentSection>
-        ) : null}
-
-        <View style={styles.secureNote}>
-          <Ionicons name="shield-checkmark-outline" size={18} color="#15803d" />
-          <Text style={styles.secureText}>
-            Payment details encrypted aur securely handled hain.
-          </Text>
+      <ScrollView contentContainerStyle={styles.content}>
+        {/* Total to pay banner */}
+        <View style={styles.amountCard}>
+          <AppText style={styles.amountLabel}>AMOUNT TO PAY</AppText>
+          <AppText style={styles.amountValue}>₹{Number(amount).toFixed(2)}</AppText>
+          <AppText style={styles.amountSub}>
+            Includes food total, taxes, and platform fee
+          </AppText>
         </View>
+
+        <AppText style={styles.heading}>Select Payment Method</AppText>
+
+        {availableMethods.map(method => {
+          const selected = method.id === selectedId;
+          return (
+            <Pressable
+              key={method.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              onPress={() => setSelectedId(method.id)}
+              style={[styles.optionCard, selected && styles.optionCardSelected]}
+            >
+              <View
+                style={[
+                  styles.iconCircle,
+                  selected && { backgroundColor: colors.primaryLight },
+                ]}
+              >
+                <Ionicons
+                  name={method.icon}
+                  size={22}
+                  color={selected ? colors.primary : colors.muted}
+                />
+              </View>
+
+              <View style={styles.optionInfo}>
+                <View style={styles.titleRow}>
+                  <AppText style={styles.optionTitle}>{method.title}</AppText>
+                  {method.badge ? (
+                    <View style={styles.badgePill}>
+                      <AppText style={styles.badgeText}>{method.badge}</AppText>
+                    </View>
+                  ) : null}
+                </View>
+                <AppText style={styles.optionDescription}>
+                  {method.description}
+                </AppText>
+              </View>
+
+              <View
+                style={[
+                  styles.radioCircle,
+                  selected && { borderColor: colors.primary },
+                ]}
+              >
+                {selected && (
+                  <View
+                    style={[
+                      styles.radioInner,
+                      { backgroundColor: colors.primary },
+                    ]}
+                  />
+                )}
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {/* Security badge card */}
+        <View style={styles.secureCard}>
+          <Ionicons name="shield-checkmark" size={24} color={colors.success} />
+          <View style={styles.secureInfo}>
+            <AppText style={styles.secureTitle}>100% Safe & Secure</AppText>
+            <AppText style={styles.secureSub}>
+              End-to-end encrypted 256-bit payment gateway security.
+            </AppText>
+          </View>
+        </View>
+
+        <View style={{ height: 100 }} />
       </ScrollView>
 
+      {/* Floating Bottom Pay Button */}
       <View style={styles.footer}>
-        <View>
-          <Text style={styles.amount}>₹{amount.toFixed(0)}</Text>
-          <Text style={styles.amountLabel}>TOTAL PAYABLE</Text>
-        </View>
-
         <Pressable
-          disabled={!selectedMethod || placingOrder}
-          onPress={handleContinue}
-          style={({ pressed }) => [
-            styles.payButton,
-            (!selectedMethod || placingOrder) && styles.payButtonDisabled,
-            pressed && selectedMethod && styles.pressed,
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`Pay ₹${Number(amount).toFixed(0)} now`}
+          onPress={continueCheckout}
+          disabled={processing}
+          style={[styles.payButton, processing && styles.payButtonDisabled]}
         >
-          {placingOrder ? (
-            <ActivityIndicator color="#ffffff" size="small" />
+          {processing ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
             <>
-              <Text style={styles.payButtonText}>
+              <AppText style={styles.payButtonText}>
                 {selectedMethod?.type === 'cod'
-                  ? 'Place COD order'
-                  : `Pay ₹${amount.toFixed(0)}`}
-              </Text>
-              <Ionicons name="arrow-forward" size={19} color="#ffffff" />
+                  ? `Place COD Order • ₹${Number(amount).toFixed(0)}`
+                  : `Pay ₹${Number(amount).toFixed(0)} via Online`}
+              </AppText>
+              <Ionicons name="lock-closed" size={16} color="#FFFFFF" />
             </>
           )}
         </Pressable>
@@ -350,281 +455,171 @@ export default function PaymentMethodScreen() {
   );
 }
 
-// ─── Helper Components ──────────────────────────────────────
-
-function PaymentSection({ title, children }) {
-  return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      <View style={styles.sectionCard}>{children}</View>
-    </View>
-  );
-}
-
-function PaymentOption({ method, selected, isLast = false, onPress }) {
-  const subtitle =
-    method.type === 'card'
-      ? `•••• ${method.cardNumber || '----'}  •  Expires ${
-          method.expiry || '--/--'
-        }`
-      : method.type === 'upi'
-      ? method.upiId || 'UPI ID'
-      : method.subtitle;
-
-  const iconColor = selected
-    ? '#ffffff'
-    : method.type === 'cod'
-    ? '#15803d'
-    : '#ff5a1f';
-
-  return (
-    <Pressable
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.option,
-        isLast && styles.optionLast,
-        selected && styles.optionSelected,
-        pressed && styles.optionPressed,
-      ]}
-    >
-      <View
-        style={[
-          styles.optionIcon,
-          method.type === 'cod' && styles.codIcon,
-          selected && styles.optionIconSelected,
-        ]}
-      >
-        <Ionicons
-          name={method.icon || 'card-outline'}
-          size={21}
-          color={iconColor}
-        />
-      </View>
-
-      <View style={styles.optionContent}>
-        <View style={styles.optionTitleRow}>
-          <Text style={styles.optionTitle}>{method.title}</Text>
-          {method.isPrimary ? (
-            <View style={styles.primaryBadge}>
-              <Text style={styles.primaryText}>PRIMARY</Text>
-            </View>
-          ) : null}
-        </View>
-
-        <Text style={styles.optionSubtitle}>{subtitle}</Text>
-      </View>
-
-      <View style={[styles.radio, selected && styles.radioSelected]}>
-        {selected ? <View style={styles.radioDot} /> : null}
-      </View>
-    </Pressable>
-  );
-}
-
-// ─── Styles ──────────────────────────────────────────────────
-
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#fffaf7',
-  },
-  content: {
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 135,
-  },
-  section: {
-    marginBottom: 18,
-  },
-  sectionTitle: {
-    marginBottom: 10,
-    color: '#171717',
-    fontSize: 12,
-    fontWeight: '900',
-  },
-  sectionCard: {
-    overflow: 'hidden',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#eee5df',
-    backgroundColor: '#ffffff',
-  },
-  option: {
-    minHeight: 78,
-    paddingHorizontal: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#eee5df',
-  },
-  optionLast: {
-    borderBottomWidth: 0,
-  },
-  optionSelected: {
-    backgroundColor: '#fff5ef',
-  },
-  optionPressed: {
-    opacity: 0.82,
-  },
-  optionIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#fff0e9',
-  },
-  optionIconSelected: {
-    backgroundColor: '#ff5a1f',
-  },
-  codIcon: {
-    backgroundColor: '#ecfdf3',
-  },
-  optionContent: {
-    flex: 1,
-    marginLeft: 11,
-  },
-  optionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  optionTitle: {
-    color: '#171717',
-    fontSize: 11.5,
-    fontWeight: '900',
-  },
-  optionSubtitle: {
-    marginTop: 5,
-    color: '#8f8f98',
-    fontSize: 8.8,
-    lineHeight: 13,
-  },
-  primaryBadge: {
-    marginLeft: 7,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 7,
-    backgroundColor: '#ecfdf3',
-  },
-  primaryText: {
-    color: '#15803d',
-    fontSize: 6.8,
-    fontWeight: '900',
-  },
-  radio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: '#d6d3d1',
-  },
-  radioSelected: {
-    borderColor: '#ff5a1f',
-  },
-  radioDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: '#ff5a1f',
-  },
-  emptySavedCard: {
-    marginBottom: 18,
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#ffd6c4',
-    backgroundColor: '#fff5ef',
-  },
-  emptySavedIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#ffffff',
-  },
-  emptySavedContent: {
-    flex: 1,
-    marginLeft: 11,
-  },
-  emptySavedTitle: {
-    color: '#171717',
-    fontSize: 11,
-    fontWeight: '900',
-  },
-  emptySavedText: {
-    marginTop: 4,
-    color: '#8f8f98',
-    fontSize: 8.5,
-    lineHeight: 13,
-  },
-  secureNote: {
-    padding: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: '#bbf7d0',
-    backgroundColor: '#f0fdf4',
-  },
-  secureText: {
-    flex: 1,
-    marginLeft: 8,
-    color: '#477051',
-    fontSize: 8.5,
-    lineHeight: 13,
-  },
-  footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    minHeight: 92,
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#eee5df',
-    backgroundColor: '#ffffff',
-  },
-  amount: {
-    color: '#171717',
-    fontSize: 17,
-    fontWeight: '900',
-  },
-  amountLabel: {
-    marginTop: 3,
-    color: '#8f8f98',
-    fontSize: 7,
-    fontWeight: '800',
-  },
-  payButton: {
-    flex: 1,
-    height: 58,
-    marginLeft: 18,
-    paddingHorizontal: 17,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 19,
-    backgroundColor: '#ff5a1f',
-  },
-  payButtonDisabled: {
-    opacity: 0.45,
-  },
-  payButtonText: {
-    color: '#ffffff',
-    fontSize: 11.5,
-    fontWeight: '900',
-  },
-  pressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.985 }],
-  },
-});
+const createStyles = (colors, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    content: {
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 16,
+    },
+    amountCard: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: 24,
+      padding: 22,
+      alignItems: 'center',
+      marginBottom: 24,
+    },
+    amountLabel: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.primary,
+      letterSpacing: 0.8,
+    },
+    amountValue: {
+      fontSize: 34,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.5,
+      marginTop: 2,
+    },
+    amountSub: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 4,
+    },
+    heading: {
+      fontSize: 17,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.2,
+      marginBottom: 12,
+    },
+    optionCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      padding: 18,
+      marginBottom: 14,
+    },
+    optionCardSelected: {
+      borderColor: colors.primary,
+      backgroundColor: isDark ? colors.elevatedSurface : '#FFF9F4',
+    },
+    iconCircle: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.elevatedSurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    optionInfo: {
+      flex: 1,
+      marginLeft: 14,
+      marginRight: 10,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    optionTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    badgePill: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 4,
+    },
+    badgeText: {
+      fontSize: 9,
+      fontWeight: '900',
+      color: colors.primary,
+    },
+    optionDescription: {
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 3,
+      lineHeight: 16,
+    },
+    radioCircle: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      borderWidth: 2,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    radioInner: {
+      width: 11,
+      height: 11,
+      borderRadius: 5.5,
+    },
+    secureCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.elevatedSurface,
+      borderRadius: 16,
+      padding: 14,
+      marginTop: 8,
+    },
+    secureInfo: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    secureTitle: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    secureSub: {
+      fontSize: 11,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 1,
+    },
+    footer: {
+      paddingHorizontal: 16,
+      paddingBottom: 16,
+      paddingTop: 10,
+      backgroundColor: colors.surface,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.borderLight,
+    },
+    payButton: {
+      height: 52,
+      backgroundColor: colors.primary,
+      borderRadius: 18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 5,
+    },
+    payButtonDisabled: {
+      opacity: 0.6,
+    },
+    payButtonText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+      letterSpacing: 0.2,
+    },
+  });

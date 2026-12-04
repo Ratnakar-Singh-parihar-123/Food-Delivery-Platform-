@@ -1,0 +1,31 @@
+import mongoose from "mongoose";
+
+const riderCashCollectionSchema = new mongoose.Schema(
+  {
+    orderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Order",
+      required: true,
+      unique: true,
+    },
+    riderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Rider",
+      required: true,
+      index: true,
+    },
+    amountPaise: { type: Number, min: 1, required: true },
+    status: {
+      type: String,
+      enum: ["reserved", "processing", "collected", "remitted", "released"],
+      default: "reserved",
+      index: true,
+    },
+    collectedAt: { type: Date },
+    remittedAt: { type: Date },
+  },
+  { timestamps: true },
+);
+
+export default mongoose.models.RiderCashCollection ||
+  mongoose.model("RiderCashCollection", riderCashCollectionSchema);

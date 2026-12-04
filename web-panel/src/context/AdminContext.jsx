@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { getAdminProfile, loginAdmin } from "../api/adminApi";
+import { loginAdmin } from "../api/adminApi";
 
 const AdminContext = createContext(null);
 
@@ -32,7 +32,6 @@ export function AdminProvider({ children }) {
       setAuthError("");
 
       const response = await loginAdmin(credentials);
-      console.log("LOGIN RESPONSE:", response);
 
       const adminData = response?.data?.admin;
       const token = response?.data?.token;
@@ -69,7 +68,6 @@ export function AdminProvider({ children }) {
 
   // ✅ Logout –
   const logout = () => {
-    console.log("Logout clicked");
     setAdmin(null);
     localStorage.removeItem("admin");
     localStorage.removeItem("adminToken");

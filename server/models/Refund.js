@@ -7,6 +7,12 @@ const refundSchema = new mongoose.Schema({
     required: true,
     index: true,
   },
+  parentOrderId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "ParentOrder",
+    default: null,
+    index: true,
+  },
   paymentId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Payment",
@@ -14,7 +20,11 @@ const refundSchema = new mongoose.Schema({
   },
 
   amount: { type: Number, required: true },
+  vendorDeductionPaise: { type: Number, min: 0, default: 0 },
+  platformReversalPaise: { type: Number, min: 0, default: 0 },
   reason: { type: String, required: true },
+  idempotencyKey: { type: String, unique: true, sparse: true, index: true },
+  activePaymentKey: { type: String, unique: true, sparse: true, index: true },
 
   // Status: requested | processing | completed | failed
   status: {

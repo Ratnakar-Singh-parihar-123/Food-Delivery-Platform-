@@ -1,31 +1,47 @@
 // src/services/socket.js
 import io from 'socket.io-client';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SOCKET_BASE } from '../config/api';
+import { getCustomerToken } from '../utils/authStorage';
 
-const SOCKET_URL = 'https://food-delivery-platform-ypx6.onrender.com';
-
-export const socket = io(SOCKET_URL, {
-  transports: ['websocket'],
-  autoConnect: true,
+export const socket = io(SOCKET_BASE, {
+  transports: ['websocket', 'polling'],
+  tryAllTransports: true,
+  autoConnect: false,
   reconnection: true,
-  reconnectionAttempts: 5,
   reconnectionDelay: 1000,
-  // ✅ Pass token via auth
-  auth: async cb => {
-    try {
-      const token = await AsyncStorage.getItem('token');
-      cb({ token });
-    } catch (error) {
-      console.error('Error getting token:', error);
-      cb({ token: null });
-    }
-  },
+  reconnectionAttempts: 5,
 });
 
-socket.on('connect', () => console.log('✅ Socket connected'));
-socket.on('disconnect', reason =>
-  console.log('❌ Socket disconnected:', reason),
-);
-socket.on('connect_error', error =>
-  console.error('❌ Socket connection error:', error),
-);
+export const connectCustomerSocket = async token => {
+  const customerToken = token || (await getCustomerToken());
+  if (!customerToken) return false;
+
+  if (socket.auth?.token !== customerToken) {
+    socket.disconnect();
+    socket.auth = { token: customerToken };
+  }
+
+  if (!socket.connected) socket.connect();
+  return true;
+};
+
+export const disconnectCustomerSocket = () => {
+  socket.disconnect();
+  socket.auth = { token: null };
+};
+
+socket.on('connect', () => {
+  if (process.env.NODE_ENV !== 'test') {
+    console.log('✅ Socket connected');
+  }
+});
+socket.on('disconnect', reason => {
+  if (process.env.NODE_ENV !== 'test') {
+    console.log('❌ Socket disconnected:', reason);
+  }
+});
+socket.on('connect_error', error => {
+  if (process.env.NODE_ENV !== 'test') {
+    console.error('❌ Socket connection error:', error?.message || error);
+  }
+});

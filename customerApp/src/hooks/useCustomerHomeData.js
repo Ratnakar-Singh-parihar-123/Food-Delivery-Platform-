@@ -1,0 +1,431 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import {
+  getCustomerOrders,
+  getCustomerProfile,
+  getFoodCategories,
+  getNearbyPopularFoods,
+} from '../api/customerApi';
+import {
+  getNearbyTiffinHouses,
+  getNearbyVendors,
+  TIFFIN_HOUSE_SEARCH_RADIUS_KM,
+} from '../api/vendorApi';
+import { buildImageUrl } from '../utils/foodImageHelper';
+import { getFormattedDistance } from '../utils/distanceUtils';
+
+const isCanceled = error =>
+  error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
+
+const formatVendor = (vendor, userCoords = null) => ({
+  id: vendor._id || vendor.id,
+  name: vendor.businessName,
+  cuisine: vendor.businessType || 'Multi-Cuisine',
+  image: vendor.profileImage ? buildImageUrl(vendor.profileImage) : null,
+  rating:
+    Number.isFinite(vendor.rating) && vendor.rating > 0 ? vendor.rating : null,
+  ratingCount: Number.isFinite(vendor.totalRatings)
+    ? vendor.totalRatings
+    : null,
+  distance: getFormattedDistance(vendor, userCoords),
+  address: vendor.address,
+  location: vendor.location,
+  minimumOrder:
+    Number.isFinite(vendor.minimumOrderAmount) &&
+    vendor.minimumOrderAmount > 0
+      ? `₹${vendor.minimumOrderAmount}`
+      : null,
+  time:
+    Number.isFinite(vendor.averagePreparationTime) &&
+    vendor.averagePreparationTime > 0
+      ? `${vendor.averagePreparationTime} min prep`
+      : null,
+  availability:
+    typeof vendor.isOnline === 'boolean'
+      ? vendor.isOnline
+        ? 'Online'
+        : 'Offline'
+      : null,
+  deliveryFee: vendor.deliveryFee != null ? String(vendor.deliveryFee) : null,
+  promoted: vendor.isPromoted === true,
+  badge: vendor.badge || null,
+});
+
+export default function useCustomerHomeData(locationCoords) {
+  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState({ name: 'Customer', avatar: null });
+  const [activeOrder, setActiveOrder] = useState(null);
+  const [foodCategories, setFoodCategories] = useState([]);
+  const [nearbyVendors, setNearbyVendors] = useState([]);
+  const [nearbyPopularFoods, setNearbyPopularFoods] = useState([]);
+  const [tiffinHouses, setTiffinHouses] = useState([]);
+  const [tiffinLoading, setTiffinLoading] = useState(false);
+  const [tiffinError, setTiffinError] = useState('');
+  const [fastDeliveryVendors, setFastDeliveryVendors] = useState([]);
+  const [filteredVendors, setFilteredVendors] = useState([]);
+  const [appliedFilter, setAppliedFilter] = useState(null);
+
+  const mountedRef = useRef(true);
+  const locationRequestId = useRef(0);
+  const locationController = useRef(null);
+  const filterController = useRef(null);
+  const initialLoadController = useRef(null);
+  const activeOrderController = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      locationRequestId.current += 1;
+      locationController.current?.abort();
+      filterController.current?.abort();
+      initialLoadController.current?.abort();
+      activeOrderController.current?.abort();
+    };
+  }, []);
+
+  const fetchActiveOrder = useCallback(async () => {
+    activeOrderController.current?.abort();
+    const controller = new AbortController();
+    activeOrderController.current = controller;
+
+    try {
+      const response = await getCustomerOrders(
+        { type: 'current', page: 1, limit: 10 },
+        { signal: controller.signal },
+      );
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const orderList = response?.data?.orders || [];
+      const current = orderList.find(
+        order =>
+          !['delivered', 'cancelled', 'rejected'].includes(
+            order.status?.toLowerCase(),
+          ),
+      );
+      setActiveOrder(current || null);
+    } catch (error) {
+      if (!isCanceled(error)) {
+        console.warn('Failed to fetch active order on home screen:', error);
+      }
+    }
+  }, []);
+
+  const cancelActiveOrder = useCallback(() => {
+    activeOrderController.current?.abort();
+  }, []);
+
+  const fetchFoodCategories = useCallback(async signal => {
+    try {
+      const response = await getFoodCategories({ signal });
+      if (mountedRef.current && !signal?.aborted && response.success) {
+        setFoodCategories(Array.isArray(response.data) ? response.data : []);
+      }
+    } catch (error) {
+      if (!isCanceled(error)) {
+        console.warn('Food categories error:', error);
+      }
+    }
+  }, []);
+
+  const fetchNearbyVendors = useCallback(async (lat, lng, requestId, signal) => {
+    try {
+      const response = await getNearbyVendors(
+        {
+          lat,
+          lng,
+          radius: 10,
+          sortBy: 'distance',
+          limit: 10,
+        },
+        { signal },
+      );
+      if (
+        signal.aborted ||
+        requestId !== locationRequestId.current ||
+        !mountedRef.current
+      ) {
+        return;
+      }
+      const vendors =
+        response.data?.vendors || response.data?.data?.vendors || [];
+      const userCoords = { lat, lng };
+      setNearbyVendors(vendors.map(v => formatVendor(v, userCoords)));
+    } catch (error) {
+      if (!isCanceled(error)) console.error('Nearby vendors error:', error);
+    }
+  }, []);
+
+  const fetchNearbyPopularFood = useCallback(
+    async (lat, lng, requestId, signal) => {
+      try {
+        const response = await getNearbyPopularFoods(
+          { lat, lng, radius: 10, limit: 12 },
+          { signal },
+        );
+        if (
+          signal.aborted ||
+          requestId !== locationRequestId.current ||
+          !mountedRef.current
+        ) {
+          return;
+        }
+        const foods =
+          response.data?.popularFoods ||
+          response.data?.data?.popularFoods ||
+          response.data?.foods ||
+          [];
+        setNearbyPopularFoods(foods);
+      } catch (error) {
+        if (!isCanceled(error)) {
+          console.error('Failed to fetch popular foods:', error);
+        }
+      }
+    },
+    [],
+  );
+
+  const fetchTiffinHouses = useCallback(
+    async (lat, lng, requestId, signal) => {
+      if (requestId === locationRequestId.current && mountedRef.current) {
+        setTiffinError('');
+        setTiffinLoading(true);
+      }
+      try {
+        const response = await getNearbyTiffinHouses(
+          {
+            lat,
+            lng,
+            radius: TIFFIN_HOUSE_SEARCH_RADIUS_KM,
+            page: 1,
+            limit: 6,
+            sortBy: 'distance',
+          },
+          { signal },
+        );
+        if (
+          signal.aborted ||
+          requestId !== locationRequestId.current ||
+          !mountedRef.current
+        ) {
+          return;
+        }
+        const userCoords = { lat, lng };
+        setTiffinHouses(
+          (response?.data?.vendors || []).map(vendor => ({
+            id: vendor._id,
+            name: vendor.businessName,
+            cuisine: vendor.businessType || 'Tiffin House',
+            image: vendor.profileImage
+              ? buildImageUrl(vendor.profileImage)
+              : null,
+            rating:
+              Number.isFinite(vendor.rating) && vendor.rating > 0
+                ? vendor.rating
+                : null,
+            distance: getFormattedDistance(vendor, userCoords),
+            availableMeals: Number(vendor.availableMeals) || 0,
+            address: vendor.address,
+            location: vendor.location,
+          })),
+        );
+      } catch (error) {
+        if (!isCanceled(error) && requestId === locationRequestId.current) {
+          console.warn('Tiffin houses error:', error);
+          setTiffinError(
+            error?.response
+              ? 'Could not load Tiffin Houses for this location.'
+              : 'Connection problem. Check your internet and try again.',
+          );
+        }
+      } finally {
+        if (requestId === locationRequestId.current && mountedRef.current) {
+          setTiffinLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const fetchFastDelivery = useCallback(
+    async (lat, lng, requestId, signal) => {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        setFastDeliveryVendors([]);
+        return;
+      }
+      try {
+        const response = await getNearbyVendors(
+          {
+            lat,
+            lng,
+            radius: 10,
+            sortBy: 'distance',
+            limit: 10,
+            maxTime: 30,
+            onlineOnly: true,
+          },
+          { signal },
+        );
+        if (
+          signal.aborted ||
+          requestId !== locationRequestId.current ||
+          !mountedRef.current
+        ) {
+          return;
+        }
+        const vendors =
+          response.data?.vendors || response.data?.data?.vendors || [];
+        const userCoords = { lat, lng };
+        setFastDeliveryVendors(
+          vendors.map(vendor => ({
+            id: vendor._id,
+            name: vendor.businessName,
+            distance: getFormattedDistance(vendor, userCoords),
+            address: vendor.address,
+            location: vendor.location,
+            time:
+              Number.isFinite(vendor.averagePreparationTime) &&
+              vendor.averagePreparationTime > 0
+                ? `${vendor.averagePreparationTime} min prep`
+                : null,
+            rating:
+              Number.isFinite(vendor.rating) && vendor.rating > 0
+                ? vendor.rating
+                : null,
+            image: vendor.profileImage
+              ? buildImageUrl(vendor.profileImage)
+              : null,
+          })),
+        );
+      } catch (error) {
+        if (!isCanceled(error)) console.warn('Fast delivery error:', error);
+      }
+    },
+    [],
+  );
+
+  const loadLocationDependentData = useCallback(
+    async (lat, lng) => {
+      locationController.current?.abort();
+      filterController.current?.abort();
+      const controller = new AbortController();
+      locationController.current = controller;
+      const requestId = ++locationRequestId.current;
+
+      setNearbyVendors([]);
+      setNearbyPopularFoods([]);
+      setTiffinHouses([]);
+      setFastDeliveryVendors([]);
+      setTiffinError('');
+      setTiffinLoading(false);
+
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      await Promise.allSettled([
+        fetchNearbyVendors(lat, lng, requestId, controller.signal),
+        fetchNearbyPopularFood(lat, lng, requestId, controller.signal),
+        fetchTiffinHouses(lat, lng, requestId, controller.signal),
+        fetchFastDelivery(lat, lng, requestId, controller.signal),
+      ]);
+    },
+    [
+      fetchFastDelivery,
+      fetchNearbyPopularFood,
+      fetchNearbyVendors,
+      fetchTiffinHouses,
+    ],
+  );
+
+  const applyFilter = useCallback(
+    async (filterType, foodType) => {
+      setAppliedFilter(filterType);
+      if (!locationCoords) return false;
+
+      filterController.current?.abort();
+      const controller = new AbortController();
+      filterController.current = controller;
+      const params = {
+        lat: locationCoords.lat,
+        lng: locationCoords.lng,
+        radius: 10,
+        sortBy: 'distance',
+        limit: 10,
+      };
+      if (foodType === 'veg') params.isVeg = true;
+      else if (foodType === 'nonveg') params.isVeg = false;
+      if (filterType === 'fast') params.maxTime = 30;
+      if (filterType === 'top') params.minRating = 4;
+
+      try {
+        const response = await getNearbyVendors(params, {
+          signal: controller.signal,
+        });
+        if (!mountedRef.current || controller.signal.aborted) return false;
+        const vendors =
+          response.data?.vendors || response.data?.data?.vendors || [];
+        setFilteredVendors(vendors.map(v => formatVendor(v, locationCoords)));
+        return true;
+      } catch (error) {
+        if (!isCanceled(error)) console.warn('Filter error:', error);
+        return false;
+      }
+    },
+    [locationCoords],
+  );
+
+  const loadInitialData = useCallback(async ({ showLoading = true } = {}) => {
+    initialLoadController.current?.abort();
+    const controller = new AbortController();
+    initialLoadController.current = controller;
+    if (showLoading) setLoading(true);
+    try {
+      const [profileResult] = await Promise.allSettled([
+        getCustomerProfile({ signal: controller.signal }),
+        fetchFoodCategories(controller.signal),
+      ]);
+      if (profileResult.status === 'rejected' && !isCanceled(profileResult.reason)) {
+        console.warn('Customer profile error:', profileResult.reason);
+      }
+      if (
+        profileResult.status === 'fulfilled' &&
+        profileResult.value?.success &&
+        mountedRef.current &&
+        !controller.signal.aborted
+      ) {
+        const data = profileResult.value.data;
+        const user = data?.customer || data?.user || data;
+        const image = user?.profileImage
+          ? buildImageUrl(user.profileImage)
+          : null;
+        setProfile({
+          name: user?.fullName || user?.name || 'Foodie',
+          avatar: image,
+        });
+      }
+    } catch (error) {
+      if (!isCanceled(error)) console.warn('Initial load error:', error);
+    } finally {
+      if (showLoading && mountedRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, [fetchFoodCategories]);
+
+  return {
+    activeOrder,
+    appliedFilter,
+    applyFilter,
+    cancelActiveOrder,
+    fastDeliveryVendors,
+    fetchActiveOrder,
+    filteredVendors,
+    foodCategories,
+    loadInitialData,
+    loadLocationDependentData,
+    loading,
+    nearbyPopularFoods,
+    nearbyVendors,
+    profile,
+    tiffinError,
+    tiffinHouses,
+    tiffinLoading,
+  };
+}

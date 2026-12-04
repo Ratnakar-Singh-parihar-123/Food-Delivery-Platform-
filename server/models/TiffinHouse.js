@@ -10,6 +10,11 @@ const locationSchema = new mongoose.Schema({
 // ─── Address Schema ──────────────────────────────────────────
 const addressSchema = new mongoose.Schema({
   addressLine: { type: String, required: true },
+  houseNumber: String,
+  street: String,
+  area: String,
+  locality: String,
+  fullAddress: String,
   landmark: String,
   city: String,
   state: String,
@@ -45,19 +50,54 @@ const bankSchema = new mongoose.Schema({
   isVerified: { type: Boolean, default: false },
 });
 
+const commissionOverrideRuleSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: null },
+    type: { type: String, enum: ["percentage", "fixed"], default: null },
+    rateBps: { type: Number, min: 0, max: 10000, default: null },
+    fixedPaise: { type: Number, min: 0, default: null },
+  },
+  { _id: false },
+);
+
+const commissionOverridesSchema = new mongoose.Schema(
+  {
+    foodOrders: {
+      type: commissionOverrideRuleSchema,
+      default: undefined,
+    },
+  },
+  { _id: false },
+);
+
 // ─── TiffinHouse Main Schema ────────────────────────────────
 const tiffinHouseSchema = new mongoose.Schema({
   // Basic info
-  ownerFirstName: { type: String, required: true },
-  ownerLastName: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
-  phone: { type: String, required: true, unique: true },
-  password: { type: String, required: true }, // hashed
+  ownerFirstName: { type: String, default: "" },
+  ownerLastName: { type: String, default: "" },
+  email: { type: String, unique: true, sparse: true, trim: true, lowercase: true },
+  phone: { type: String, unique: true, sparse: true, trim: true },
+  isPhoneVerified: { type: Boolean, default: false },
+  password: { type: String, select: false },
   role: { type: String, default: "tiffinHouse" },
   profileImage: String,
+  approvalStatus: {
+    type: String,
+    enum: ["pending", "approved", "rejected"],
+    default: "pending",
+    index: true,
+  },
+  rejectionReason: { type: String, default: "" },
+  approvedAt: { type: Date, default: null },
+  approvedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Admin",
+    default: null,
+  },
+  isActive: { type: Boolean, default: true },
 
   // Business
-  businessName: { type: String, required: true },
+  businessName: { type: String, default: "" },
   businessType: { type: String, default: "tiffin" },
   description: String,
   isOnline: { type: Boolean, default: false },
@@ -65,12 +105,28 @@ const tiffinHouseSchema = new mongoose.Schema({
   // Location & Address
   location: locationSchema,
   address: addressSchema,
+  latitude: { type: Number, default: null, index: false },
+  longitude: { type: Number, default: null, index: false },
+  locationStatus: {
+    type: String,
+    enum: ["pending", "submitted", "verified", "needs_correction"],
+    default: "pending",
+    index: true,
+  },
+  locationUpdatedAt: { type: Date, default: null },
+  locationUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+  locationCorrection: {
+    reason: { type: String, default: "" },
+    updatedAt: { type: Date, default: null },
+  },
 
   // KYC
   kyc: kycSchema,
 
   // Bank details
   bankDetails: bankSchema,
+  razorpayLinkedAccountId: { type: String, default: "", select: false },
+  razorpayLinkedAccountVerified: { type: Boolean, default: false },
 
   // Settings
   mealTimings: {
@@ -92,6 +148,8 @@ const tiffinHouseSchema = new mongoose.Schema({
   rating: { type: Number, default: 0 },
   totalOrders: { type: Number, default: 0 },
   totalEarnings: { type: Number, default: 0 },
+  commissionOverrideBps: { type: Number, min: 0, max: 10000, default: null },
+  commissionOverrides: { type: commissionOverridesSchema, default: undefined },
 
   // Subscription
   subscriptionPlan: {
@@ -112,6 +170,7 @@ const tiffinHouseSchema = new mongoose.Schema({
 
 // Index for location queries
 tiffinHouseSchema.index({ location: "2dsphere" });
+tiffinHouseSchema.index({ approvalStatus: 1, createdAt: -1 });
 
 // ─── Model ────────────────────────────────────────────────────
 const TiffinHouse = mongoose.model("TiffinHouse", tiffinHouseSchema);

@@ -250,6 +250,9 @@ const riderSchema = new mongoose.Schema(
       pendingPayout: { type: Number, default: 0, min: 0 },
       paidOut: { type: Number, default: 0, min: 0 },
     },
+    cashOutstandingPaise: { type: Number, min: 0, default: 0 },
+    cashCollectedPaise: { type: Number, min: 0, default: 0 },
+    cashRemittancePendingPaise: { type: Number, min: 0, default: 0 },
 
     /* =================================================
        DELIVERY STATS
@@ -281,7 +284,7 @@ const riderSchema = new mongoose.Schema(
 riderSchema.index({ currentLocation: "2dsphere" });
 riderSchema.index({ approvalStatus: 1, createdAt: -1 });
 riderSchema.index({ isOnline: 1, isAvailable: 1, isActive: 1 });
-riderSchema.index({ city: 1, approvalStatus: 1 });
+riderSchema.index({ "address.city": 1, approvalStatus: 1 });
 
 // ─── Password hashing ───────────────────────────────────────
 riderSchema.pre("save", async function () {

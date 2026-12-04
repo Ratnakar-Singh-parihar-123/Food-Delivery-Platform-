@@ -3,6 +3,12 @@ import Order from "../models/order.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { getIO } from "../socket/socket.js";
+import { requestRefundForOrder } from "../services/orderFinancialService.js";
+import {
+  mayVendorAcceptOrder,
+  mayVendorRejectOrder,
+} from "../services/orderLifecyclePolicy.js";
+import { transitionParentedSubOrder } from "../services/multiVendorOrderService.js";
 
 // ─── DASHBOARD ─────────────────────────────────────────────
 export const getVendorDashboard = asyncHandler(async (req, res) => {
@@ -120,18 +126,53 @@ export const getVendorOrderById = asyncHandler(async (req, res) => {
    ACCEPT ORDER
 ===================================================== */
 export const acceptVendorOrder = asyncHandler(async (req, res) => {
-  const order = await Order.findOne({
+  const now = new Date();
+  const prior = await Order.findOne({
     _id: req.params.orderId,
     vendor: req.vendor._id,
-  });
-
-  if (!order) throw new ApiError(404, "Order not found");
-  if (order.status !== "placed") {
-    throw new ApiError(400, "Only new orders can be accepted");
+  }).select("parentOrderId");
+  if (!prior) throw new ApiError(404, "Order not found");
+  const order = prior.parentOrderId
+    ? await transitionParentedSubOrder({
+        orderId: prior._id,
+        parentOrderId: prior.parentOrderId,
+        vendorId: req.vendor._id,
+        vendorType: "vendor",
+        expectedStatus: "placed",
+        status: "preparing",
+        deadlineAfter: now,
+        update: { "timeline.preparationStartedAt": now },
+      })
+    : await Order.findOneAndUpdate(
+        {
+          _id: req.params.orderId,
+          vendor: req.vendor._id,
+          status: "placed",
+          $or: [
+            { vendorAcceptanceDeadlineAt: null },
+            { vendorAcceptanceDeadlineAt: { $gt: now } },
+          ],
+        },
+        { $set: { status: "preparing", "timeline.preparationStartedAt": now } },
+        { new: true, runValidators: true },
+      );
+  if (!order) {
+    const current = await Order.findOne({
+      _id: req.params.orderId,
+      vendor: req.vendor._id,
+    }).select("status vendorAcceptanceDeadlineAt");
+    if (!current) throw new ApiError(404, "Order not found");
+    throw new ApiError(
+      409,
+      mayVendorAcceptOrder(
+        current.status,
+        current.vendorAcceptanceDeadlineAt,
+        now,
+      )
+        ? "Order changed during acceptance; refresh and retry"
+        : "Order is no longer available for acceptance",
+    );
   }
-
-  order.status = "preparing";
-  await order.save();
 
   const io = getIO();
   if (io) {
@@ -156,24 +197,49 @@ export const rejectVendorOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Rejection reason required");
   }
 
-  const order = await Order.findOne({
+  const prior = await Order.findOne({
     _id: req.params.orderId,
     vendor: req.vendor._id,
-  });
-
-  if (!order) throw new ApiError(404, "Order not found");
-  if (order.status !== "placed") {
-    throw new ApiError(400, "This order cannot be rejected");
-  }
-
-  order.status = "rejected";
-  order.cancellation = {
+  }).select("parentOrderId");
+  if (!prior) throw new ApiError(404, "Order not found");
+  const cancellation = {
     cancelledBy: "vendor",
     reason: reason.trim(),
     cancelledAt: new Date(),
   };
+  const order = prior.parentOrderId
+    ? await transitionParentedSubOrder({
+        orderId: prior._id,
+        parentOrderId: prior.parentOrderId,
+        vendorId: req.vendor._id,
+        vendorType: "vendor",
+        expectedStatus: "placed",
+        status: "rejected",
+        update: { cancellation },
+      })
+    : await Order.findOneAndUpdate(
+        { _id: req.params.orderId, vendor: req.vendor._id, status: "placed" },
+        { $set: { status: "rejected", cancellation } },
+        { new: true, runValidators: true },
+      );
+  if (!order) {
+    const current = await Order.findOne({
+      _id: req.params.orderId,
+      vendor: req.vendor._id,
+    }).select("status");
+    if (!current) throw new ApiError(404, "Order not found");
+    throw new ApiError(
+      409,
+      mayVendorRejectOrder(current.status)
+        ? "Order changed during rejection; refresh and retry"
+        : "This order can no longer be rejected",
+    );
+  }
 
-  await order.save();
+  const refund = await requestRefundForOrder(order, {
+    reason: reason.trim(),
+    initiatedBy: "system",
+  });
 
   const io = getIO();
   if (io) {
@@ -184,7 +250,10 @@ export const rejectVendorOrder = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-    message: "Order rejected",
+    message: refund
+      ? "Order rejected; any online refund is pending provider confirmation"
+      : "Order rejected",
+    data: { order, refund },
   });
 });
 
@@ -219,14 +288,30 @@ export const updateVendorOrderStatus = asyncHandler(async (req, res) => {
   console.log(`📦 Before vendor update: ${order.status} → ${status}`);
 
   // Update status
-  order.status = status;
-
-  // When order becomes ready, clear rider so it appears for new riders
-  if (status === "ready_for_pickup") {
-    order.rider = null;
+  if (order.parentOrderId) {
+    const timelineKey = {
+      ready_for_pickup: "readyAt",
+      picked_up: "pickedUpAt",
+    }[status];
+    const updated = await transitionParentedSubOrder({
+      orderId: order._id,
+      parentOrderId: order.parentOrderId,
+      vendorId: req.vendor._id,
+      vendorType: "vendor",
+      expectedStatus: order.status,
+      status,
+      update: {
+        ...(timelineKey ? { [`timeline.${timelineKey}`]: new Date() } : {}),
+        ...(status === "ready_for_pickup" ? { rider: null } : {}),
+      },
+    });
+    if (!updated) throw new ApiError(409, "Order changed; refresh and retry");
+    order.set(updated.toObject());
+  } else {
+    order.status = status;
+    if (status === "ready_for_pickup") order.rider = null;
+    await order.save();
   }
-
-  await order.save();
 
   const io = getIO();
 

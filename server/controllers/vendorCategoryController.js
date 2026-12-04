@@ -1,271 +1,318 @@
-import mongoose from "mongoose";
+// controllers/vendorCategoryController.js
+import asyncHandler from "../utils/asyncHandler.js";
+import { ApiError } from "../utils/ApiError.js";
+import FoodCategory from "../models/FoodCategory.js";
 import Category from "../models/VendorCategory.js";
 import MenuItem from "../models/MenuItem.js";
 
-// ─── Helper: build image URL (optional) ─────────────────────
-// const buildImageUrl = (imagePath) => { ... } // not needed here
+/**
+ * GET /vendor/global-categories
+ * Returns active Global Categories that can be assigned to the vendor store
+ */
+export const getVendorAvailableGlobalCategories = asyncHandler(
+  async (req, res) => {
+    const vendorId = req.vendor?._id || req.vendor?.id;
+    const { search = "", type = "" } = req.query;
 
-export const addCategory = async (req, res) => {
-  try {
-    const vendorId = req.vendor._id;
-    const { name, description, sortOrder } = req.body;
-
-    // ─── Debug log ──────────────────────────────────────────
-    console.log("📸 AddCategory - req.file:", req.file);
-    console.log("📸 AddCategory - req.body:", req.body);
-
-    if (!name) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Category name is required" });
-    }
-
-    let iconPath = null;
-    if (req.file) {
-      iconPath = `/uploads/categories/${req.file.filename}`;
-      console.log("✅ Icon saved at:", iconPath);
-    } else {
-      console.log("⚠️ No file uploaded");
-    }
-
-    const category = new Category({
-      vendorId,
-      name: name.trim(),
-      description: description?.trim() || "",
-      icon: iconPath,
-      sortOrder: sortOrder || 0,
-    });
-
-    await category.save();
-    console.log("✅ Category saved with icon:", category.icon);
-
-    res.status(201).json({
-      success: true,
-      data: { category },
-    });
-  } catch (error) {
-    console.error("❌ Add category error:", error);
-    if (error.code === 11000) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Category name already exists" });
-    }
-    res.status(500).json({ success: false, message: "Server error" });
-  }
-};
-
-// Similarly add logs to updateCategory
-export const updateCategory = async (req, res) => {
-  try {
-    const { categoryId } = req.params;
-    const { name, description, sortOrder } = req.body;
-
-    console.log("📸 UpdateCategory - req.file:", req.file);
-    console.log("📸 UpdateCategory - req.body:", req.body);
-
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
-
-    if (req.vendor._id.toString() !== category.vendorId.toString()) {
-      return res.status(403).json({ success: false, message: "Unauthorized" });
-    }
-
-    if (name !== undefined) category.name = name.trim();
-    if (description !== undefined) category.description = description.trim();
-    if (sortOrder !== undefined) category.sortOrder = sortOrder;
-
-    if (req.file) {
-      category.icon = `/uploads/categories/${req.file.filename}`;
-      console.log("✅ Icon updated to:", category.icon);
-    }
-
-    await category.save();
-    console.log("✅ Category updated with icon:", category.icon);
-
-    res.status(200).json({
-      success: true,
-      data: { category },
-    });
-  } catch (error) {
-    console.error("❌ Update category error:", error);
-    res.status(500).json({ success: false, message: "Server error" });
-  }
-};
-
-// ... deleteCategory, getCategories, getCategoryById remain the same
-
-// ─── Delete category (and its items) ─────────────────────────
-export const deleteCategory = async (req, res) => {
-  try {
-    const { categoryId } = req.params;
-
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
-
-    if (req.vendor._id.toString() !== category.vendorId.toString()) {
-      return res.status(403).json({ success: false, message: "Unauthorized" });
-    }
-
-    // Delete all menu items in this category
-    await MenuItem.deleteMany({ categoryId });
-    // Optionally delete the icon image file from disk (implement if needed)
-    await category.deleteOne();
-
-    res.status(200).json({
-      success: true,
-      message: "Category and its items deleted successfully",
-    });
-  } catch (error) {
-    console.error("❌ Delete category error:", error);
-    res.status(500).json({ success: false, message: "Server error" });
-  }
-};
-
-// ─── Get all categories for a vendor (public) ────────────────
-// export const getCategories = async (req, res) => {
-//   try {
-//     const { vendorId } = req.params;
-//     const { includeItems = "false" } = req.query;
-
-//     const filter = { vendorId, isActive: true };
-
-//     const categories = await Category.find(filter).sort("sortOrder");
-
-//     // If includeItems=true, populate items inside each category
-//     if (includeItems === "true") {
-//       const categoriesWithItems = await Promise.all(
-//         categories.map(async (cat) => {
-//           const items = await MenuItem.find({
-//             categoryId: cat._id,
-//             isAvailable: true,
-//           }).sort("sortOrder");
-//           return { ...cat.toObject(), items };
-//         }),
-//       );
-//       return res.status(200).json({
-//         success: true,
-//         data: { categories: categoriesWithItems },
-//       });
-//     }
-
-//     res.status(200).json({
-//       success: true,
-//       data: { categories },
-//     });
-//   } catch (error) {
-//     console.error("❌ Get categories error:", error);
-//     res.status(500).json({ success: false, message: "Server error" });
-//   }
-// };
-export const getCategories = async (req, res) => {
-  try {
-    const { vendorId } = req.params;
-    const { includeItems = "false" } = req.query;
-
-    let filter;
-
-    if (vendorId === "global") {
-      // Global categories must be stored with vendorId: null.
-      filter = {
-        vendorId: null,
-        isActive: true,
-      };
-    } else {
-      // Validate the vendor ID before querying MongoDB.
-      if (!mongoose.Types.ObjectId.isValid(vendorId)) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid vendor ID",
-        });
-      }
-
-      filter = {
-        vendorId,
-        isActive: true,
-      };
-    }
-
-    const categories = await Category.find(filter).sort({
-      sortOrder: 1,
-    });
-
-    if (includeItems === "true") {
-      const categoriesWithItems = await Promise.all(
-        categories.map(async (cat) => {
-          const items = await MenuItem.find({
-            categoryId: cat._id,
-            isAvailable: true,
-          }).sort({ sortOrder: 1 });
-
-          return {
-            ...cat.toObject(),
-            items,
-          };
-        }),
-      );
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          categories: categoriesWithItems,
+    const query = {
+      $and: [
+        {
+          $or: [
+            { status: "Active" },
+            { isActive: true },
+          ],
         },
+        { status: { $ne: "Inactive" } },
+        { isActive: { $ne: false } },
+      ],
+    };
+
+    if (search && search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.$and.push({
+        $or: [
+          { name: { $regex: escaped, $options: "i" } },
+          { description: { $regex: escaped, $options: "i" } },
+        ],
       });
     }
 
-    return res.status(200).json({
+    if (type && type !== "all") {
+      query.$and.push({ type });
+    }
+
+    const globalCategories = await FoodCategory.find(query)
+      .sort({ displayOrder: 1, name: 1 })
+      .lean();
+
+    // Check which ones are already assigned to this vendor
+    const assignedCategories = await Category.find({ vendorId }).lean();
+
+    const assignedMap = new Map();
+    assignedCategories.forEach((cat) => {
+      const key = (cat.globalCategoryId || cat.globalCategory)?.toString();
+      if (key) {
+        assignedMap.set(key, cat);
+      }
+    });
+
+    const result = globalCategories.map((gc) => {
+      const assigned = assignedMap.get(gc._id.toString());
+      return {
+        ...gc,
+        isAssigned: Boolean(assigned),
+        vendorCategoryId: assigned?._id || null,
+        vendorCategoryActive: assigned?.isActive ?? null,
+      };
+    });
+
+    res.json({
       success: true,
-      data: {
-        categories,
+      data: result,
+      categories: result,
+      total: result.length,
+    });
+  },
+);
+
+/**
+ * GET /vendor/my-categories
+ * Returns all categories assigned to this vendor's store
+ */
+export const getVendorMyCategories = asyncHandler(async (req, res) => {
+  const vendorId = req.vendor?._id || req.vendor?.id;
+  const { search = "" } = req.query;
+
+  const categories = await Category.find({ vendorId })
+    .populate("globalCategoryId")
+    .populate("globalCategory")
+    .sort({ sortOrder: 1, name: 1 })
+    .lean();
+
+  // Aggregate menu item count per category for this vendor
+  const categoryIds = categories.map((c) => c._id);
+  const itemCounts = categoryIds.length
+    ? await MenuItem.aggregate([
+        { $match: { vendorId: req.vendor._id, categoryId: { $in: categoryIds } } },
+        { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+      ])
+    : [];
+
+  const countMap = new Map(
+    itemCounts.map((ic) => [ic._id.toString(), ic.count]),
+  );
+
+  let result = categories.map((cat) => {
+    const globalCat = cat.globalCategoryId || cat.globalCategory;
+    const isAdminInactive =
+      globalCat?.status === "Inactive" || globalCat?.isActive === false;
+
+    return {
+      ...cat,
+      globalCategory: globalCat || null,
+      globalCategoryId: globalCat?._id || cat.globalCategoryId || null,
+      name: cat.name || globalCat?.name || "Unnamed Category",
+      image: globalCat?.image || cat.icon || "",
+      type: globalCat?.type || "Food",
+      itemCount: countMap.get(cat._id.toString()) || 0,
+      isAdminInactive,
+    };
+  });
+
+  if (search && search.trim()) {
+    const q = search.trim().toLowerCase();
+    result = result.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.description || "").toLowerCase().includes(q),
+    );
+  }
+
+  res.json({
+    success: true,
+    data: { categories: result },
+    categories: result,
+    total: result.length,
+  });
+});
+
+/**
+ * POST /vendor/my-categories
+ * Assigns one or more active Global Categories to this vendor's store
+ */
+export const addVendorMyCategories = asyncHandler(async (req, res) => {
+  const vendorId = req.vendor?._id || req.vendor?.id;
+  const rawIds = req.body.globalCategoryIds || req.body.globalCategoryId;
+
+  const ids = (Array.isArray(rawIds) ? rawIds : [rawIds]).filter(Boolean);
+
+  if (ids.length === 0) {
+    throw new ApiError(400, "Please select at least one global category to add");
+  }
+
+  // 1. Verify global categories exist and are ACTIVE
+  const globalCats = await FoodCategory.find({
+    _id: { $in: ids },
+    $and: [
+      {
+        $or: [
+          { status: "Active" },
+          { isActive: true },
+        ],
       },
-    });
-  } catch (error) {
-    console.error("❌ Get categories error:", error);
+      { status: { $ne: "Inactive" } },
+      { isActive: { $ne: false } },
+    ],
+  });
 
-    return res.status(500).json({
-      success: false,
-      message: "Server error",
-    });
+  if (globalCats.length === 0) {
+    throw new ApiError(
+      400,
+      "None of the selected categories are active or available for assignment",
+    );
   }
-};
 
-// ─── Get a single category by ID (public) ────────────────────
-export const getCategoryById = async (req, res) => {
-  try {
-    const { categoryId } = req.params;
-    const { includeItems = "false" } = req.query;
+  // 2. Check which categories are already added to this vendor store
+  const existingAssigned = await Category.find({
+    vendorId,
+    $or: [
+      { globalCategoryId: { $in: ids } },
+      { globalCategory: { $in: ids } },
+    ],
+  });
 
-    const category = await Category.findById(categoryId);
-    if (!category) {
-      return res
-        .status(404)
-        .json({ success: false, message: "Category not found" });
-    }
+  const existingGlobalIds = new Set(
+    existingAssigned.map((c) =>
+      (c.globalCategoryId || c.globalCategory)?.toString(),
+    ),
+  );
 
-    if (includeItems === "true") {
-      const items = await MenuItem.find({
-        categoryId: category._id,
-        isAvailable: true,
-      }).sort("sortOrder");
-      return res.status(200).json({
-        success: true,
-        data: { category: { ...category.toObject(), items } },
-      });
-    }
+  const categoriesToAdd = globalCats.filter(
+    (gc) => !existingGlobalIds.has(gc._id.toString()),
+  );
 
-    res.status(200).json({
-      success: true,
-      data: { category },
-    });
-  } catch (error) {
-    console.error("❌ Get category by ID error:", error);
-    res.status(500).json({ success: false, message: "Server error" });
+  if (categoriesToAdd.length === 0) {
+    throw new ApiError(
+      409,
+      "All selected categories have already been added to your store",
+    );
   }
-};
+
+  // 3. Create VendorCategory records
+  const newDocs = categoriesToAdd.map((gc) => ({
+    vendorId,
+    globalCategoryId: gc._id,
+    globalCategory: gc._id,
+    name: gc.name,
+    description: gc.description || "",
+    icon: gc.image || gc.icon || null,
+    isActive: true,
+    sortOrder: gc.displayOrder || 0,
+  }));
+
+  const createdCategories = await Category.insertMany(newDocs);
+
+  res.status(201).json({
+    success: true,
+    data: createdCategories,
+    message: `Successfully added ${createdCategories.length} category(s) to your store`,
+  });
+});
+
+/**
+ * PATCH /vendor/my-categories/:id/status
+ * Toggles or updates store category status (Active / Inactive)
+ */
+export const patchVendorMyCategoryStatus = asyncHandler(async (req, res) => {
+  const vendorId = req.vendor?._id || req.vendor?.id;
+  const { id } = req.params;
+
+  const category = await Category.findOne({ _id: id, vendorId });
+  if (!category) {
+    throw new ApiError(
+      404,
+      "Category not found or does not belong to your store",
+    );
+  }
+
+  if (req.body.isActive !== undefined) {
+    category.isActive =
+      req.body.isActive === "true" || req.body.isActive === true;
+  } else {
+    category.isActive = !category.isActive;
+  }
+
+  await category.save();
+
+  res.json({
+    success: true,
+    data: category,
+    message: `Category "${category.name}" is now ${
+      category.isActive ? "active" : "inactive"
+    }`,
+  });
+});
+
+/**
+ * DELETE /vendor/my-categories/:id
+ * Removes category from store if no dependent food items exist
+ */
+export const deleteVendorMyCategory = asyncHandler(async (req, res) => {
+  const vendorId = req.vendor?._id || req.vendor?.id;
+  const { id } = req.params;
+
+  const category = await Category.findOne({ _id: id, vendorId });
+  if (!category) {
+    throw new ApiError(
+      404,
+      "Category not found or does not belong to your store",
+    );
+  }
+
+  // Check dependent menu items
+  const itemCount = await MenuItem.countDocuments({
+    vendorId,
+    categoryId: id,
+  });
+
+  if (itemCount > 0) {
+    throw new ApiError(
+      400,
+      `Cannot remove "${category.name}": you have ${itemCount} food item(s) in this category. Please delete or reassign them first.`,
+    );
+  }
+
+  await Category.findByIdAndDelete(id);
+
+  res.json({
+    success: true,
+    message: `Category "${category.name}" removed from your store`,
+  });
+});
+
+/**
+ * PUT /vendor/my-categories/reorder
+ * Reorder vendor store categories
+ */
+export const reorderVendorCategories = asyncHandler(async (req, res) => {
+  const vendorId = req.vendor?._id || req.vendor?.id;
+  const { categoryIds } = req.body;
+
+  if (!Array.isArray(categoryIds) || categoryIds.length === 0) {
+    throw new ApiError(400, "categoryIds array is required for reordering");
+  }
+
+  const bulkOps = categoryIds.map((id, index) => ({
+    updateOne: {
+      filter: { _id: id, vendorId },
+      update: { $set: { sortOrder: index } },
+    },
+  }));
+
+  await Category.bulkWrite(bulkOps);
+
+  res.json({
+    success: true,
+    message: "Store categories reordered successfully",
+  });
+});

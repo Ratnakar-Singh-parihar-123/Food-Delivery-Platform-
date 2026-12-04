@@ -48,24 +48,65 @@
 
 
 
-import React from "react";
-import { NavigationContainer } from "@react-navigation/native";
+import React from 'react';
+import { StatusBar, View } from 'react-native';
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+} from '@react-navigation/native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from "./src/navigation/AppNavigator";
 import { AppUIProvider } from './src/context/AppUIContext';
 import '@react-native-firebase/app';
 import { OrderBadgeProvider } from './src/context/OrderBadgeContext';
+import { NotificationBadgeProvider } from './src/context/NotificationBadgeContext';
+import { ThemeProvider, useAppTheme } from './src/theme/ThemeContext';
+import { VegFilterProvider } from './src/context/VegFilterContext';
 
+function AppContent() {
+  const { colors, isDark, ready } = useAppTheme();
+  if (!ready) {
+    return <View style={{ flex: 1, backgroundColor: colors.background }} />;
+  }
+  const baseNavigationTheme = isDark ? DarkTheme : DefaultTheme;
+  const navigationTheme = {
+    ...baseNavigationTheme,
+    colors: {
+      ...baseNavigationTheme.colors,
+      background: colors.background,
+      card: colors.surface,
+      text: colors.title,
+      border: colors.border,
+      primary: colors.primary,
+      notification: colors.secondary,
+    },
+  };
+  return (
+    <SafeAreaProvider>
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <OrderBadgeProvider>
+        <VegFilterProvider>
+          <AppUIProvider>
+            <NotificationBadgeProvider>
+              <NavigationContainer theme={navigationTheme}>
+                <AppNavigator />
+              </NavigationContainer>
+            </NotificationBadgeProvider>
+          </AppUIProvider>
+        </VegFilterProvider>
+      </OrderBadgeProvider>
+    </SafeAreaProvider>
+  );
+}
 
 export default function App() {
   return (
-     <OrderBadgeProvider>
- <AppUIProvider>
-<NavigationContainer>
-      <AppNavigator />
-    </NavigationContainer>
-     </AppUIProvider>
-    
-     </OrderBadgeProvider>
-    
+    <ThemeProvider>
+      <AppContent />
+    </ThemeProvider>
   );
 }

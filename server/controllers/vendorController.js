@@ -1,8 +1,7 @@
-// controllers/vendorAuthController.js
-
 import fs from "fs";
 import path from "path";
 import axios from "axios";
+import mongoose from "mongoose";
 
 import Vendor from "../models/vendor.js";
 import MenuItem from "../models/MenuItem.js";
@@ -12,6 +11,11 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { generateVendorToken } from "../utils/generateToken.js";
 import { sendEmailOtp } from "../services/email.js";
+import { createAdminEventNotification } from "../services/notificationService.js";
+import {
+  getCustomerCoverImage,
+  getCustomerVisibleGallery,
+} from "../services/vendorGalleryService.js";
 
 // ─── Cookie options ──────────────────────────────────────
 const cookieOptions = {
@@ -25,6 +29,10 @@ const cookieOptions = {
 const formatVendor = (vendor) => {
   const address = vendor.address || {};
   const bankDetails = vendor.bankDetails || {};
+  const accountNumber = String(bankDetails.accountNumber || "");
+  const maskedAccountNumber = accountNumber
+    ? `${"*".repeat(Math.max(accountNumber.length - 4, 0))}${accountNumber.slice(-4)}`
+    : "";
   return {
     id: vendor._id,
     ownerFirstName: vendor.ownerFirstName || "",
@@ -37,6 +45,22 @@ const formatVendor = (vendor) => {
     description: vendor.description || "",
     profileImage: vendor.profileImage || "",
     coverImage: vendor.coverImage || "",
+    gallery: Array.isArray(vendor.gallery)
+      ? vendor.gallery.map((image, index) => ({
+          _id: image._id,
+          url: image.url,
+          category: image.category || "additional",
+          altText: image.altText || "",
+          mimeType: image.mimeType || "",
+          sizeBytes: image.sizeBytes || 0,
+          sortOrder: image.sortOrder ?? index,
+          isCover: Boolean(image.isCover),
+          moderationStatus: image.moderationStatus || "approved",
+          moderationReason: image.moderationReason || "",
+          reviewedAt: image.reviewedAt || null,
+          uploadedAt: image.uploadedAt || null,
+        }))
+      : [],
     address: {
       addressLine: address.addressLine || "",
       landmark: address.landmark || "",
@@ -53,6 +77,22 @@ const formatVendor = (vendor) => {
     isBlocked: vendor.isBlocked || false,
     isOnline: vendor.isOnline || false,
     acceptingOrders: vendor.acceptingOrders || false,
+    tableBookingEnabled: Boolean(
+      vendor.tableBooking?.enabled &&
+        vendor.tableBooking?.startsAt &&
+        vendor.tableBooking?.expiresAt &&
+        new Date(vendor.tableBooking.startsAt).getTime() <= Date.now() &&
+        new Date(vendor.tableBooking.expiresAt).getTime() > Date.now() &&
+        vendor.tableBooking.days?.length &&
+        vendor.tableBooking.slots?.length,
+    ),
+    eventBookingEnabled: Boolean(
+      vendor.eventBooking?.enabled &&
+        vendor.eventBooking?.startsAt &&
+        vendor.eventBooking?.expiresAt &&
+        new Date(vendor.eventBooking.startsAt).getTime() <= Date.now() &&
+        new Date(vendor.eventBooking.expiresAt).getTime() > Date.now(),
+    ),
     commissionPercentage: vendor.commissionPercentage || 15,
     minimumOrderAmount: vendor.minimumOrderAmount || 0,
     averagePreparationTime: vendor.averagePreparationTime || 30,
@@ -66,11 +106,17 @@ const formatVendor = (vendor) => {
     updatedAt: vendor.updatedAt || null,
     bankDetails: {
       accountHolderName: bankDetails.accountHolderName || "",
-      accountNumber: bankDetails.accountNumber || "",
+      accountNumber: maskedAccountNumber,
+      accountNumberLast4: accountNumber ? accountNumber.slice(-4) : "",
       ifscCode: bankDetails.ifscCode || "",
       bankName: bankDetails.bankName || "",
+      branchName: bankDetails.branchName || "",
       upiId: bankDetails.upiId || "",
       isVerified: bankDetails.isVerified || false,
+      verificationStatus: bankDetails.verificationStatus || "not_submitted",
+      submittedAt: bankDetails.submittedAt || null,
+      verificationRemarks: bankDetails.verificationRemarks || "",
+      verifiedAt: bankDetails.verifiedAt || null,
     },
   };
 };
@@ -300,6 +346,17 @@ export const registerVendor = asyncHandler(async (req, res) => {
   // ─── Create and send OTP ──────────────────────────────────
   const otp = vendor.createEmailOtp();
   await vendor.save({ validateBeforeSave: false });
+  await createAdminEventNotification({
+    dedupeKey: `vendor-registration:${vendor._id}`,
+    senderId: vendor._id,
+    senderType: "vendor",
+    senderName: vendor.businessName,
+    title: "New vendor registration",
+    message: `${vendor.businessName} is waiting for approval.`,
+    type: "vendor",
+    relatedEntityId: vendor._id,
+    relatedEntityType: "vendor",
+  });
 
   await sendEmailOtp({
     email: vendor.email,
@@ -373,7 +430,6 @@ export const verifyVendorEmail = asyncHandler(async (req, res) => {
 
 // ─── LOGIN ──────────────────────────────────────────────────
 export const loginVendor = asyncHandler(async (req, res) => {
-  console.log("BODY =>", req.body);
   const { email, password } = req.body;
   if (!email || !password) {
     throw new ApiError(400, "Email and password required");
@@ -628,6 +684,219 @@ export const updateVendorProfileImage = asyncHandler(async (req, res) => {
   });
 });
 
+const galleryCategories = new Set([
+  "cover",
+  "exterior",
+  "interior",
+  "dining",
+  "food",
+  "additional",
+]);
+const galleryDirectory = path.resolve("uploads/vendors/gallery");
+
+const isValidGalleryImage = (file) => {
+  const descriptor = {
+    "image/jpeg": (buffer) => buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff,
+    "image/png": (buffer) =>
+      buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
+    "image/webp": (buffer) =>
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP",
+  }[file.mimetype];
+  if (!descriptor || file.size > 8 * 1024 * 1024) return false;
+
+  const fd = fs.openSync(file.path, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
+    return descriptor(header.subarray(0, bytesRead));
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+const galleryFilePath = (url) => {
+  const prefix = "/uploads/vendors/gallery/";
+  if (typeof url !== "string" || !url.startsWith(prefix)) return null;
+  const filename = url.slice(prefix.length);
+  if (!filename || path.basename(filename) !== filename) return null;
+  return path.join(galleryDirectory, filename);
+};
+
+const removeUploadedGalleryFiles = async (files) => {
+  await Promise.all(
+    files.map((file) =>
+      fs.promises.unlink(file.path).catch((error) => {
+        if (error.code !== "ENOENT") {
+          console.error("Failed to remove an uncommitted gallery image:", error);
+        }
+      }),
+    ),
+  );
+};
+
+export const updateVendorGallery = asyncHandler(async (req, res) => {
+  const files = Array.isArray(req.files) ? req.files : [];
+  let saved = false;
+  let vendor;
+
+  try {
+    vendor = await Vendor.findById(req.vendor._id);
+    if (!vendor) throw new ApiError(404, "Vendor not found");
+    if (typeof req.body.gallery !== "string") {
+      throw new ApiError(400, "Gallery details are required");
+    }
+
+    let entries;
+    try {
+      entries = JSON.parse(req.body.gallery);
+    } catch {
+      throw new ApiError(400, "Gallery details are invalid");
+    }
+
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 20) {
+      throw new ApiError(400, "Add between 1 and 20 restaurant images");
+    }
+    if (files.some((file) => !isValidGalleryImage(file))) {
+      throw new ApiError(400, "One or more uploaded images are invalid");
+    }
+
+    const currentImages = vendor.gallery || [];
+    const existingById = new Map(
+      currentImages.map((image) => [String(image._id), image]),
+    );
+    const usedFileIndexes = new Set();
+    const usedImageIds = new Set();
+    let coverCount = 0;
+
+    const gallery = entries.map((entry, sortOrder) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new ApiError(400, "Gallery image details are invalid");
+      }
+      if (!galleryCategories.has(entry.category)) {
+        throw new ApiError(400, "Gallery image category is invalid");
+      }
+      if (typeof entry.isCover !== "boolean") {
+        throw new ApiError(400, "Select one primary cover image");
+      }
+      if (entry.isCover) coverCount += 1;
+      const altText =
+        typeof entry.altText === "string" ? entry.altText.trim() : "";
+      if (altText.length > 120) {
+        throw new ApiError(400, "Image description must be 120 characters or fewer");
+      }
+
+      if (Number.isInteger(entry.uploadIndex)) {
+        const { uploadIndex } = entry;
+        const file = files[uploadIndex];
+        if (!file || usedFileIndexes.has(uploadIndex)) {
+          throw new ApiError(400, "Uploaded gallery image references are invalid");
+        }
+        usedFileIndexes.add(uploadIndex);
+        return {
+          url: `/uploads/vendors/gallery/${file.filename}`,
+          category: entry.category,
+          altText,
+          mimeType: file.mimetype,
+          sizeBytes: file.size,
+          sortOrder,
+          isCover: entry.isCover,
+          moderationStatus: "pending",
+          moderationReason: "",
+          reviewedAt: null,
+          reviewedBy: null,
+          uploadedAt: new Date(),
+        };
+      }
+
+      if (typeof entry._id === "string") {
+        const id = entry._id;
+        const image = existingById.get(id);
+        if (!image || usedImageIds.has(id)) {
+          throw new ApiError(400, "Gallery image references are invalid");
+        }
+        usedImageIds.add(id);
+        return {
+          _id: image._id,
+          url: image.url,
+          category: entry.category,
+          altText,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          sortOrder,
+          isCover: entry.isCover,
+          moderationStatus: image.moderationStatus || "approved",
+          moderationReason: image.moderationReason || "",
+          reviewedAt: image.reviewedAt || null,
+          reviewedBy: image.reviewedBy || null,
+          uploadedAt: image.uploadedAt,
+        };
+      }
+
+      if (
+        entry.legacy === true &&
+        vendor.coverImage &&
+        entry.url === vendor.coverImage
+      ) {
+        return {
+          url: vendor.coverImage,
+          category: entry.category,
+          altText,
+          sortOrder,
+          isCover: entry.isCover,
+          moderationStatus: "approved",
+        };
+      }
+
+      throw new ApiError(400, "Gallery image references are invalid");
+    });
+
+    if (usedFileIndexes.size !== files.length) {
+      throw new ApiError(400, "Every uploaded image must be included in the gallery");
+    }
+    if (coverCount !== 1) {
+      throw new ApiError(400, "Select exactly one primary cover image");
+    }
+
+    const previousGalleryUrls = currentImages.map((image) => image.url);
+    const coverImage = gallery.find((image) => image.isCover);
+    const approvedImages = getCustomerVisibleGallery(gallery);
+    vendor.gallery = gallery;
+    vendor.coverImage =
+      coverImage.moderationStatus === "approved"
+        ? coverImage.url
+        : approvedImages.find((image) => image.isCover)?.url ||
+          approvedImages[0]?.url ||
+          (gallery.length ? "" : vendor.coverImage || "");
+    await vendor.save();
+    saved = true;
+
+    const retainedUrls = new Set(gallery.map((image) => image.url));
+    const removedPaths = [...new Set(previousGalleryUrls)]
+      .filter((url) => !retainedUrls.has(url))
+      .map(galleryFilePath)
+      .filter(Boolean);
+    await Promise.all(
+      removedPaths.map((filePath) =>
+        fs.promises.unlink(filePath).catch((error) => {
+          if (error.code !== "ENOENT") {
+            console.error("Failed to remove a replaced gallery image:", error);
+          }
+        }),
+      ),
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Restaurant gallery updated",
+      data: { vendor: formatVendor(vendor) },
+    });
+  } catch (error) {
+    if (!saved) await removeUploadedGalleryFiles(files);
+    throw error;
+  }
+});
+
 // ─── DELETE PROFILE IMAGE ───────────────────────────────────
 export const deleteVendorProfileImage = asyncHandler(async (req, res) => {
   const vendor = await Vendor.findById(req.vendor._id);
@@ -642,21 +911,46 @@ export const deleteVendorProfileImage = asyncHandler(async (req, res) => {
 
 // ─── UPDATE BANK DETAILS ────────────────────────────────────
 export const updateVendorBank = asyncHandler(async (req, res) => {
-  const { accountHolderName, accountNumber, ifscCode, bankName, upiId } =
+  const { accountHolderName, accountNumber, ifscCode, bankName, branchName, upiId } =
     req.body;
-  if (!accountHolderName || !accountNumber || !ifscCode)
+  if (
+    typeof accountHolderName !== "string" ||
+    typeof accountNumber !== "string" ||
+    typeof ifscCode !== "string" ||
+    !accountHolderName.trim() ||
+    !/^\d{6,18}$/.test(accountNumber.trim()) ||
+    !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(ifscCode.trim())
+  )
     throw new ApiError(400, "Required bank details missing");
   const vendor = await Vendor.findById(req.vendor._id);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
   vendor.bankDetails = {
-    accountHolderName,
-    accountNumber,
-    ifscCode,
-    bankName: bankName || "",
-    upiId: upiId || "",
+    accountHolderName: accountHolderName.trim(),
+    accountNumber: accountNumber.trim(),
+    ifscCode: ifscCode.trim().toUpperCase(),
+    bankName: typeof bankName === "string" ? bankName.trim() : "",
+    branchName: typeof branchName === "string" ? branchName.trim() : "",
+    upiId: typeof upiId === "string" ? upiId.trim() : "",
     isVerified: false,
+    verificationStatus: "pending",
+    submittedAt: new Date(),
+    verificationRemarks: "",
+    verifiedAt: null,
+    verifiedBy: null,
+    verificationHistory: [
+      ...(vendor.bankDetails?.verificationHistory || []),
+      {
+        status: "pending",
+        remarks: "Bank details submitted for verification",
+        createdAt: new Date(),
+      },
+    ],
   };
   await vendor.save();
-  res.status(200).json({ success: true, message: "Bank details updated" });
+  res.status(200).json({
+    success: true,
+    message: "Bank details submitted for verification",
+  });
 });
 
 // ─── CHANGE PASSWORD ────────────────────────────────────────
@@ -812,6 +1106,10 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
     businessType,
     sortBy = "distance",
     onlyTop = false, // new: if true, return only top vendors
+    maxTime,
+    minRating,
+    isVeg,
+    onlineOnly = false,
     page = 1,
     limit = 10,
   } = req.query;
@@ -834,6 +1132,15 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
   };
   if (businessType) match.businessType = businessType;
   if (onlyTop === "true" || onlyTop === true) match.isTop = true; // filter only top
+  if (maxTime !== undefined && Number.isFinite(Number(maxTime))) {
+    match.averagePreparationTime = { $lte: Number(maxTime) };
+  }
+  if (minRating !== undefined && Number.isFinite(Number(minRating))) {
+    match.rating = { $gte: Number(minRating) };
+  }
+  if (isVeg === "true" || isVeg === true) match.isVeg = true;
+  if (isVeg === "false" || isVeg === false) match.isVeg = false;
+  if (onlineOnly === "true" || onlineOnly === true) match.isOnline = true;
 
   const pipeline = [
     {
@@ -1103,19 +1410,107 @@ export const getVendorById = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
   const vendor = await Vendor.findById(vendorId).select("-password");
   if (!vendor) throw new ApiError(404, "Vendor not found");
-  const categories = await Category.find({ vendorId, isActive: true }).sort(
-    "sortOrder",
-  );
-  const categoriesWithItems = await Promise.all(
-    categories.map(async (cat) => {
-      const items = await MenuItem.find({
-        categoryId: cat._id,
-        isAvailable: true,
-      }).sort("sortOrder");
-      return { ...cat.toObject(), items };
-    }),
-  );
+
+  let categoryQuery = Category.find({ vendorId, isActive: true });
+  if (typeof categoryQuery.populate === "function") {
+    categoryQuery = categoryQuery
+      .populate("globalCategoryId", "name status isActive image icon")
+      .populate("globalCategory", "name status isActive image icon");
+  }
+  const categories = await categoryQuery.sort("sortOrder");
+
+  // Filter out any categories whose underlying global category is Inactive on platform level
+  const activeCategories = categories.filter((category) => {
+    const gc = category.globalCategoryId || category.globalCategory;
+    if (gc && (gc.status === "Inactive" || gc.isActive === false)) {
+      return false;
+    }
+    return true;
+  });
+
+  let categoriesWithItems;
+  if (req.query.includeMenuItems === "false") {
+    const categoryIds = activeCategories.map((category) => category._id);
+    const counts = categoryIds.length
+      ? await MenuItem.aggregate([
+          {
+            $match: {
+              categoryId: { $in: categoryIds },
+              isAvailable: true,
+            },
+          },
+          { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+        ])
+      : [];
+    const itemCounts = new Map(
+      counts.map((entry) => [entry._id.toString(), entry.count]),
+    );
+    categoriesWithItems = activeCategories
+      .map((category) => ({
+        ...category.toObject(),
+        items: [],
+        itemCount: itemCounts.get(category._id.toString()) || 0,
+      }))
+      .filter((cat) => cat.itemCount > 0);
+  } else {
+    const results = await Promise.all(
+      activeCategories.map(async (category) => {
+        const items = await MenuItem.find({
+          categoryId: category._id,
+          isAvailable: true,
+        }).sort("sortOrder");
+        return {
+          ...category.toObject(),
+          items,
+          itemCount: items.length,
+        };
+      }),
+    );
+    categoriesWithItems = results.filter((cat) => cat.items.length > 0);
+  }
+
   const vendorData = vendor.toObject();
+  const storedGallery = vendorData.gallery;
+  vendorData.gallery = getCustomerVisibleGallery(storedGallery);
+  vendorData.coverImage = getCustomerCoverImage(
+    storedGallery,
+    vendor.coverImage,
+  );
+  const tableBooking = vendor.tableBooking;
+  const startsAt = tableBooking?.startsAt
+    ? new Date(tableBooking.startsAt).getTime()
+    : Number.NaN;
+  const expiresAt = tableBooking?.expiresAt
+    ? new Date(tableBooking.expiresAt).getTime()
+    : Number.NaN;
+  vendorData.tableBooking = {
+    enabled: Boolean(
+      tableBooking?.enabled &&
+        Number.isFinite(startsAt) &&
+        Number.isFinite(expiresAt) &&
+        startsAt <= Date.now() &&
+        expiresAt > Date.now() &&
+        tableBooking.days?.length &&
+        tableBooking.slots?.length,
+    ),
+  };
+  vendorData.tableBookingEnabled = vendorData.tableBooking.enabled;
+  delete vendorData.tableBooking;
+  const eventBooking = vendor.eventBooking;
+  const eventStartsAt = eventBooking?.startsAt
+    ? new Date(eventBooking.startsAt).getTime()
+    : Number.NaN;
+  const eventExpiresAt = eventBooking?.expiresAt
+    ? new Date(eventBooking.expiresAt).getTime()
+    : Number.NaN;
+  vendorData.eventBookingEnabled = Boolean(
+    eventBooking?.enabled &&
+      Number.isFinite(eventStartsAt) &&
+      Number.isFinite(eventExpiresAt) &&
+      eventStartsAt <= Date.now() &&
+      eventExpiresAt > Date.now(),
+  );
+  delete vendorData.eventBooking;
   vendorData.categories = categoriesWithItems;
   res.status(200).json({ success: true, data: { vendor: vendorData } });
 });
@@ -1127,9 +1522,31 @@ export const getVendorById = asyncHandler(async (req, res) => {
 export const getVendorCategories = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
   const categories = await Category.find({ vendorId, isActive: true })
-    .populate("globalCategory", "name icon image")
-    .sort({ sortOrder: 1, name: 1 });
-  res.json({ success: true, data: { categories } });
+    .populate("globalCategoryId")
+    .populate("globalCategory")
+    .sort({ sortOrder: 1, name: 1 })
+    .lean();
+
+  const categoryIds = categories.map((c) => c._id);
+  const counts = categoryIds.length
+    ? await MenuItem.aggregate([
+        { $match: { categoryId: { $in: categoryIds } } },
+        { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+      ])
+    : [];
+  const countMap = new Map(counts.map((c) => [c._id.toString(), c.count]));
+
+  const enriched = categories.map((cat) => ({
+    ...cat,
+    itemCount: countMap.get(cat._id.toString()) || 0,
+    globalCategory: cat.globalCategoryId || cat.globalCategory,
+  }));
+
+  res.json({
+    success: true,
+    data: { categories: enriched },
+    categories: enriched,
+  });
 });
 
 export const addVendorCategory = asyncHandler(async (req, res) => {
@@ -1204,14 +1621,66 @@ export const getGlobalCategories = asyncHandler(async (req, res) => {
    VENDOR MENU ITEM MANAGEMENT
 ============================================================ */
 
+const parseOptionalDietaryValue = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  throw new ApiError(400, "Dietary classification must be true or false");
+};
+
 export const getVendorMenuItems = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
-  const items = await MenuItem.find({
+  const filter = {
     $or: [{ vendor: vendorId }, { vendorId: vendorId }],
-  })
-    .populate("categoryId", "name")
-    .populate("foodCategory", "name icon")
+  };
+  if (req.query.categoryId) filter.categoryId = req.query.categoryId;
+  if (req.query.isVeg === "true") filter.isVeg = true;
+  const search = String(req.query.search || "")
+    .trim()
+    .slice(0, 80);
+  if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.$and = [
+      {
+        $or: [
+          { name: { $regex: escapedSearch, $options: "i" } },
+          { description: { $regex: escapedSearch, $options: "i" } },
+        ],
+      },
+    ];
+  }
+
+  const query = MenuItem.find(filter)
+    .populate("categoryId", "name description icon isActive")
+    .populate("category", "name description icon isActive")
+    .populate("foodCategory", "name icon image type status isActive")
     .sort({ createdAt: -1 });
+  if (req.query.page !== undefined || req.query.limit !== undefined) {
+    const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+      Math.max(Number.parseInt(req.query.limit, 10) || 24, 1),
+      50,
+    );
+    const skip = (page - 1) * limit;
+    const [items, total] = await Promise.all([
+      query.skip(skip).limit(limit),
+      MenuItem.countDocuments(filter),
+    ]);
+    return res.json({
+      success: true,
+      data: {
+        items,
+        pagination: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit),
+        },
+      },
+    });
+  }
+
+  const items = await query;
   res.json({ success: true, data: { items } });
 });
 
@@ -1225,6 +1694,7 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
     preparationTime,
     isAvailable,
     foodCategory,
+    isVeg,
   } = req.body;
 
   if (!name?.trim()) {
@@ -1233,11 +1703,80 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
   if (!price || isNaN(parseFloat(price)) || parseFloat(price) < 0) {
     throw new ApiError(400, "Valid price is required");
   }
-  if (!categoryId) {
-    throw new ApiError(400, "Please select a vendor category");
+  if (!categoryId && !foodCategory) {
+    throw new ApiError(400, "Please select a category");
   }
-  if (!foodCategory) {
-    throw new ApiError(400, "Please select a global category");
+
+  // Ownership & Active validation
+  let vendorCat = null;
+  if (categoryId) {
+    vendorCat = await Category.findOne({
+      _id: categoryId,
+      vendorId,
+    });
+    if (!vendorCat) {
+      vendorCat = await Category.findOne({
+        vendorId,
+        $or: [
+          { globalCategoryId: categoryId },
+          { globalCategory: categoryId },
+        ],
+      });
+    }
+  }
+
+  // If vendor dragged a global category into Add Menu and passed foodCategory:
+  if (!vendorCat && foodCategory) {
+    const globalCat = await FoodCategory.findById(foodCategory);
+    if (
+      globalCat &&
+      (globalCat.status === "Active" || globalCat.isActive !== false) &&
+      globalCat.status !== "Inactive"
+    ) {
+      vendorCat = await Category.findOne({
+        vendorId,
+        $or: [
+          { globalCategoryId: globalCat._id },
+          { globalCategory: globalCat._id },
+        ],
+      });
+      if (!vendorCat) {
+        vendorCat = new Category({
+          vendorId,
+          globalCategoryId: globalCat._id,
+          globalCategory: globalCat._id,
+          name: globalCat.name,
+          description: globalCat.description || "",
+          icon: globalCat.image || globalCat.icon || null,
+          isActive: true,
+          sortOrder: globalCat.displayOrder || 0,
+        });
+        await vendorCat.save();
+      }
+    }
+  }
+
+  if (!vendorCat) {
+    throw new ApiError(400, "Selected category does not belong to your store");
+  }
+  if (!vendorCat.isActive) {
+    throw new ApiError(400, "Cannot add items to an inactive store category");
+  }
+
+  const resolvedGlobalCatId =
+    vendorCat.globalCategoryId || vendorCat.globalCategory || foodCategory;
+  if (resolvedGlobalCatId) {
+    const globalCat = await FoodCategory.findById(resolvedGlobalCatId);
+    if (
+      !globalCat ||
+      globalCat.status === "Inactive" ||
+      globalCat.isActive === false
+    ) {
+      throw new ApiError(
+        400,
+        "Cannot add item: this category is currently deactivated by the platform admin",
+      );
+    }
   }
 
   const menuItemData = {
@@ -1245,10 +1784,12 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
     name: name.trim(),
     description: description?.trim() || "",
     price: parseFloat(price),
-    categoryId: categoryId || null,
-    preparationTime: parseInt(preparationTime) || 15,
+    categoryId: vendorCat._id,
+    category: vendorCat._id,
+    preparationTime: parseInt(preparationTime, 10) || 15,
     isAvailable: isAvailable === "true" || isAvailable === true,
-    foodCategory: foodCategory || null,
+    foodCategory: resolvedGlobalCatId || null,
+    isVeg: parseOptionalDietaryValue(isVeg),
   };
 
   if (req.file) {
@@ -1275,6 +1816,7 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     preparationTime,
     isAvailable,
     foodCategory,
+    isVeg,
   } = req.body;
 
   const item = await MenuItem.findOne({
@@ -1291,12 +1833,97 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     }
     item.price = parseFloat(price);
   }
-  if (categoryId !== undefined) item.categoryId = categoryId || null;
+
+  // If category changed, validate ownership & active status
+  if (
+    (categoryId !== undefined && categoryId !== null && categoryId !== "") ||
+    (foodCategory !== undefined && foodCategory !== null && foodCategory !== "")
+  ) {
+    let vendorCat = null;
+    if (categoryId) {
+      vendorCat = await Category.findOne({
+        _id: categoryId,
+        vendorId,
+      });
+      if (!vendorCat) {
+        vendorCat = await Category.findOne({
+          vendorId,
+          $or: [
+            { globalCategoryId: categoryId },
+            { globalCategory: categoryId },
+          ],
+        });
+      }
+    }
+
+    if (!vendorCat && foodCategory) {
+      const globalCat = await FoodCategory.findById(foodCategory);
+      if (
+        globalCat &&
+        (globalCat.status === "Active" || globalCat.isActive !== false) &&
+        globalCat.status !== "Inactive"
+      ) {
+        vendorCat = await Category.findOne({
+          vendorId,
+          $or: [
+            { globalCategoryId: globalCat._id },
+            { globalCategory: globalCat._id },
+          ],
+        });
+        if (!vendorCat) {
+          vendorCat = new Category({
+            vendorId,
+            globalCategoryId: globalCat._id,
+            globalCategory: globalCat._id,
+            name: globalCat.name,
+            description: globalCat.description || "",
+            icon: globalCat.image || globalCat.icon || null,
+            isActive: true,
+            sortOrder: globalCat.displayOrder || 0,
+          });
+          await vendorCat.save();
+        }
+      }
+    }
+
+    if (!vendorCat) {
+      throw new ApiError(
+        400,
+        "Selected category does not belong to your store",
+      );
+    }
+    if (!vendorCat.isActive) {
+      throw new ApiError(
+        400,
+        "Cannot assign item to an inactive store category",
+      );
+    }
+
+    const resolvedGlobalCatId =
+      vendorCat.globalCategoryId || vendorCat.globalCategory || foodCategory;
+    if (resolvedGlobalCatId) {
+      const globalCat = await FoodCategory.findById(resolvedGlobalCatId);
+      if (
+        !globalCat ||
+        globalCat.status === "Inactive" ||
+        globalCat.isActive === false
+      ) {
+        throw new ApiError(
+          400,
+          "Cannot assign item: this category is currently deactivated by the platform admin",
+        );
+      }
+      item.foodCategory = resolvedGlobalCatId;
+    }
+    item.categoryId = vendorCat._id;
+    item.category = vendorCat._id;
+  }
+
   if (preparationTime !== undefined)
-    item.preparationTime = parseInt(preparationTime) || 15;
+    item.preparationTime = parseInt(preparationTime, 10) || 15;
   if (isAvailable !== undefined)
     item.isAvailable = isAvailable === "true" || isAvailable === true;
-  if (foodCategory !== undefined) item.foodCategory = foodCategory || null;
+  if (isVeg !== undefined) item.isVeg = parseOptionalDietaryValue(isVeg);
   if (req.file) item.image = `/uploads/vendors/menu/${req.file.filename}`;
 
   await item.save();

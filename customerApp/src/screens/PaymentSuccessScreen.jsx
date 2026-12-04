@@ -1,319 +1,479 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-
-import {
-  Animated,
-  Easing,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-
-import Ionicons from '@react-native-vector-icons/ionicons';
+import AppText from '../components/common/AppText';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
-
+import Ionicons from '@react-native-vector-icons/ionicons';
 import { useAppUI } from '../context/AppUIContext';
+import { getOrderDetails } from '../api/customerApi';
+import { clearCheckoutAttempt } from '../payments/checkout';
+import { useAppTheme } from '../theme/ThemeContext';
+
+const isTerminalPayment = status =>
+  ['paid', 'failed', 'refunded', 'partially_refunded'].includes(status);
 
 export default function PaymentSuccessScreen({ navigation, route }) {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const { clearCart } = useAppUI();
+  const [order, setOrder] = useState(route.params?.order || null);
+  const [subOrders, setSubOrders] = useState(route.params?.subOrders || []);
+  const [outcome, setOutcome] = useState(
+    route.params?.outcome || 'verification_pending',
+  );
+  const [message, setMessage] = useState(route.params?.message || '');
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState('');
+  const checkingRef = useRef(false);
 
-  // ─── Get real order data from route ──────────────────────
-  const order = route.params?.order;
-  const amount = route.params?.amount || 0;
-  const paymentMethod = route.params?.paymentMethod;
+  const scaleAnim = useRef(new Animated.Value(0.4)).current;
+  const opacityAnim = useRef(new Animated.Value(0)).current;
 
-  const [completed, setCompleted] = useState(false);
+  const orderId = order?._id || order?.id;
+  const isCod = outcome === 'cod_order_created';
+  const isVerified = outcome === 'payment_verified';
+  const isFailure = outcome === 'payment_failed' || outcome === 'failed';
+  const isTerminalOutcome = [
+    'payment_failed',
+    'failed',
+    'refunded',
+    'partially_refunded',
+  ].includes(outcome);
 
-  const rotateValue = useRef(new Animated.Value(0)).current;
-  const loaderOpacity = useRef(new Animated.Value(1)).current;
-  const tickScale = useRef(new Animated.Value(0)).current;
-  const contentOpacity = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        tension: 100,
+        friction: 6,
+        useNativeDriver: true,
+      }),
+      Animated.timing(opacityAnim, {
+        toValue: 1,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [opacityAnim, scaleAnim]);
 
-  // Use real order number if available, otherwise generate fallback
-  const orderId =
-    order?.orderNumber || order?._id || `KJ${Date.now().toString().slice(-8)}`;
+  const refreshStatus = useCallback(async () => {
+    if (
+      !orderId ||
+      isCod ||
+      isVerified ||
+      isTerminalOutcome ||
+      checkingRef.current
+    ) {
+      return;
+    }
+    checkingRef.current = true;
+    setChecking(true);
+    setCheckError('');
+    try {
+      const response = await getOrderDetails(orderId);
+      const latestOrder = response?.data?.order;
+      if (!latestOrder) {
+        throw new Error('Order status was missing from the server response.');
+      }
+      setOrder(latestOrder);
+      setSubOrders(response.data.subOrders || []);
+      const paymentStatus = latestOrder.payment?.status;
+      if (paymentStatus === 'paid') {
+        setOutcome('payment_verified');
+        setMessage('');
+        await clearCheckoutAttempt();
+      } else if (paymentStatus === 'failed') {
+        setOutcome('payment_failed');
+        setMessage('The backend reports that this payment failed.');
+        await clearCheckoutAttempt();
+      } else if (isTerminalPayment(paymentStatus)) {
+        setOutcome(paymentStatus);
+        setMessage(`Backend payment status: ${paymentStatus}.`);
+        if (paymentStatus === 'failed') await clearCheckoutAttempt();
+      }
+    } catch (error) {
+      setCheckError(
+        error.response?.data?.message ||
+          error.message ||
+          'Unable to refresh order status.',
+      );
+    } finally {
+      checkingRef.current = false;
+      setChecking(false);
+    }
+  }, [isCod, isTerminalOutcome, isVerified, orderId]);
 
-  // ─── If no order data, something went wrong ─────────────
+  useEffect(() => {
+    if (isCod || isVerified) {
+      if (!route.params?.directOrder) clearCart();
+      return undefined;
+    }
+    if (isTerminalOutcome) return undefined;
+    refreshStatus();
+    const timer = setInterval(refreshStatus, 7000);
+    return () => clearInterval(timer);
+  }, [
+    clearCart,
+    isCod,
+    isTerminalOutcome,
+    isVerified,
+    refreshStatus,
+    route.params?.directOrder,
+  ]);
+
   if (!order) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.container}>
-          <Text style={styles.title}>Something went wrong</Text>
-          <Text style={styles.subtitle}>Order details not found.</Text>
+        <View style={styles.center}>
+          <AppText style={styles.title}>Order details unavailable</AppText>
+          <AppText style={styles.body}>
+            No order was confirmed by the server. Your cart has not been cleared.
+          </AppText>
         </View>
       </SafeAreaView>
     );
   }
 
-  useEffect(() => {
-    const rotation = Animated.loop(
-      Animated.timing(rotateValue, {
-        toValue: 1,
-        duration: 850,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    );
+  const isSuccess = isVerified || isCod;
+  const title = isVerified
+    ? 'Order Placed & Paid!'
+    : isCod
+    ? 'Order Placed Successfully!'
+    : isFailure
+    ? 'Payment Failed'
+    : 'Verifying Payment...';
 
-    rotation.start();
+  const subtitle = isVerified
+    ? 'Your payment has been verified. The kitchen will begin preparing your food soon!'
+    : isCod
+    ? 'Your order has been sent to the kitchen. Please pay cash or UPI to the delivery rider.'
+    : message || 'Please wait while we confirm your payment status.';
 
-    const processingTimer = setTimeout(
-      () => {
-        rotation.stop();
-
-        Animated.sequence([
-          Animated.timing(loaderOpacity, {
-            toValue: 0,
-            duration: 180,
-            useNativeDriver: true,
-          }),
-          Animated.spring(tickScale, {
-            toValue: 1,
-            damping: 8,
-            stiffness: 180,
-            mass: 0.7,
-            useNativeDriver: true,
-          }),
-          Animated.timing(contentOpacity, {
-            toValue: 1,
-            duration: 350,
-            useNativeDriver: true,
-          }),
-        ]).start(() => {
-          setCompleted(true);
-          // ─── Clear cart only if this was a cart order ────
-          // The cart is cleared in PaymentMethodScreen after API success.
-          // We'll clear it here just in case.
-          clearCart?.();
-        });
-      },
-      paymentMethod?.type === 'cod' ? 1100 : 2200,
-    );
-
-    const navigationTimer = setTimeout(
-      () => {
-        // ─── Navigate to TrackOrder with the real order ───
-        navigation.reset({
-          index: 0,
-          routes: [
-            {
-              name: 'MainTabs',
-              params: {
-                screen: 'TrackOrder',
-                params: {
-                  order: order,
-                },
-              },
-            },
-          ],
-        });
-      },
-      paymentMethod?.type === 'cod' ? 3600 : 4700,
-    );
-
-    return () => {
-      rotation.stop();
-      clearTimeout(processingTimer);
-      clearTimeout(navigationTimer);
-    };
-  }, []);
-
-  const spin = rotateValue.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-
-  const isCod = paymentMethod?.type === 'cod';
+  const grandTotal = Number(order.pricing?.grandTotal || order.totalAmount);
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fffaf7" />
+      <StatusBar
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
+      />
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Animated Celebration Icon */}
+        <Animated.View
+          style={[
+            styles.iconCircle,
+            {
+              backgroundColor: isSuccess ? colors.success : colors.warning,
+              transform: [{ scale: scaleAnim }],
+              opacity: opacityAnim,
+            },
+          ]}
+        >
+          <Ionicons
+            name={
+              isSuccess
+                ? 'checkmark'
+                : isFailure
+                ? 'close'
+                : 'hourglass-outline'
+            }
+            size={52}
+            color="#FFFFFF"
+          />
+        </Animated.View>
 
-      <View style={styles.container}>
-        <View style={styles.animationArea}>
-          <Animated.View
-            style={[
-              styles.loader,
-              {
-                opacity: loaderOpacity,
-                transform: [{ rotate: spin }],
-              },
-            ]}
-          >
-            <View style={styles.loaderGap} />
-          </Animated.View>
+        <AppText style={styles.title}>{title}</AppText>
+        <AppText style={styles.body}>{subtitle}</AppText>
 
-          <Animated.View
-            style={[
-              styles.successCircle,
-              {
-                transform: [{ scale: tickScale }],
-              },
-            ]}
-          >
-            <Ionicons name="checkmark" size={48} color="#ffffff" />
-          </Animated.View>
-        </View>
+        {/* Order Details Card */}
+        <View style={styles.card}>
+          <View style={styles.cardRow}>
+            <AppText style={styles.rowLabel}>Order ID</AppText>
+            <AppText style={styles.rowValue}>
+              #{order.orderNumber || String(orderId).slice(-6).toUpperCase()}
+            </AppText>
+          </View>
 
-        <Animated.View style={{ opacity: contentOpacity }}>
-          <Text style={styles.title}>
-            {isCod ? 'Order confirmed' : 'Payment successful'}
-          </Text>
-
-          <Text style={styles.subtitle}>
-            {isCod
-              ? 'Cash on delivery order successfully place ho gaya.'
-              : `${
-                  paymentMethod?.title || 'Selected method'
-                } se ₹${amount.toFixed(0)} payment complete ho gaya.`}
-          </Text>
-
-          <View style={styles.orderCard}>
-            <View style={styles.orderRow}>
-              <Text style={styles.orderLabel}>Order ID</Text>
-              <Text style={styles.orderValue}>{orderId}</Text>
-            </View>
-
-            <View style={styles.divider} />
-
-            <View style={styles.orderRow}>
-              <Text style={styles.orderLabel}>Status</Text>
-
-              <View style={styles.statusBadge}>
-                <View style={styles.statusDot} />
-                <Text style={styles.statusText}>Confirmed</Text>
-              </View>
+          <View style={styles.cardRow}>
+            <AppText style={styles.rowLabel}>Order Status</AppText>
+            <View style={styles.statusBadge}>
+              <AppText style={styles.statusBadgeText}>
+                {order.status?.toUpperCase() || 'PLACED'}
+              </AppText>
             </View>
           </View>
 
-          <Text style={styles.redirectText}>
-            {completed
-              ? 'Taking you to the tracking screen...'
-              : 'Confirming your order...'}
-          </Text>
-        </Animated.View>
-      </View>
+          <View style={styles.cardRow}>
+            <AppText style={styles.rowLabel}>Payment Method</AppText>
+            <AppText style={styles.rowValue}>
+              {isCod ? 'Cash on Delivery (Pending Collection)' : 'Online / UPI'}
+            </AppText>
+          </View>
+
+          {order.deliveryAddress ? (
+            <View style={styles.cardRow}>
+              <AppText style={styles.rowLabel}>Deliver To</AppText>
+              <AppText numberOfLines={1} style={[styles.rowValue, { maxWidth: '60%' }]}>
+                {order.deliveryAddress.addressLine || order.deliveryAddress.city}
+              </AppText>
+            </View>
+          ) : null}
+
+          <View style={styles.cardRow}>
+            <AppText style={styles.rowLabel}>Amount</AppText>
+            <AppText style={styles.rowPrice}>
+              ₹{Number.isFinite(grandTotal) ? grandTotal.toFixed(2) : '0.00'}
+            </AppText>
+          </View>
+
+          {subOrders.map((subOrder, index) => {
+            const vendorName =
+              order.vendors?.find(
+                v => String(v.vendorId) === String(subOrder.vendor),
+              )?.businessName ||
+              subOrder.vendor?.businessName ||
+              `Kitchen ${index + 1}`;
+
+            return (
+              <View key={subOrder._id || index} style={styles.cardRow}>
+                <AppText style={styles.rowLabel}>{vendorName}</AppText>
+                <AppText style={styles.rowValue}>
+                  {subOrder.status || 'Received'}
+                </AppText>
+              </View>
+            );
+          })}
+        </View>
+
+        {/* Verification Pending notice */}
+        {!isVerified && !isCod && !isFailure && (
+          <View style={styles.pendingCard}>
+            {checking ? (
+              <ActivityIndicator color={colors.warning} style={{ marginBottom: 6 }} />
+            ) : null}
+            <AppText style={styles.pendingText}>
+              FoodMitra is checking your payment with the banking gateway.
+            </AppText>
+            {checkError ? (
+              <AppText style={styles.errorText}>{checkError}</AppText>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              onPress={refreshStatus}
+              disabled={checking}
+              style={styles.refreshBtn}
+            >
+              <AppText style={styles.refreshBtnText}>
+                {checking ? 'Checking...' : 'Refresh Status'}
+              </AppText>
+            </Pressable>
+          </View>
+        )}
+
+        {/* Action Buttons */}
+        <View style={styles.actionsWrap}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('TrackOrder', { order })}
+            style={styles.trackBtn}
+          >
+            <AppText style={styles.trackBtnText}>Track Order</AppText>
+            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('Home')}
+            style={styles.homeBtn}
+          >
+            <AppText style={styles.homeBtnText}>Back to Home</AppText>
+          </Pressable>
+        </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#fffaf7',
-  },
-  container: {
-    flex: 1,
-    paddingHorizontal: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  animationArea: {
-    width: 130,
-    height: 130,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  loader: {
-    position: 'absolute',
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    borderWidth: 9,
-    borderColor: '#ffd6c4',
-    borderTopColor: '#ff5a1f',
-    borderRightColor: '#ff5a1f',
-  },
-  loaderGap: {
-    width: 1,
-    height: 1,
-  },
-  successCircle: {
-    position: 'absolute',
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#16a34a',
-    shadowColor: '#16a34a',
-    shadowOffset: {
-      width: 0,
-      height: 12,
+const createStyles = (colors, isDark) =>
+  StyleSheet.create({
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
     },
-    shadowOpacity: 0.24,
-    shadowRadius: 18,
-    elevation: 10,
-  },
-  title: {
-    marginTop: 22,
-    color: '#171717',
-    fontSize: 24,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-  subtitle: {
-    maxWidth: 310,
-    marginTop: 10,
-    color: '#8f8f98',
-    fontSize: 11,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-  orderCard: {
-    width: '100%',
-    minWidth: 310,
-    marginTop: 28,
-    padding: 16,
-    borderRadius: 21,
-    borderWidth: 1,
-    borderColor: '#eee5df',
-    backgroundColor: '#ffffff',
-  },
-  orderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  orderLabel: {
-    color: '#8f8f98',
-    fontSize: 9,
-    fontWeight: '700',
-  },
-  orderValue: {
-    color: '#171717',
-    fontSize: 10,
-    fontWeight: '900',
-  },
-  divider: {
-    height: 1,
-    marginVertical: 14,
-    backgroundColor: '#eee5df',
-  },
-  statusBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 10,
-    backgroundColor: '#ecfdf3',
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    marginRight: 5,
-    borderRadius: 4,
-    backgroundColor: '#16a34a',
-  },
-  statusText: {
-    color: '#15803d',
-    fontSize: 8,
-    fontWeight: '900',
-  },
-  redirectText: {
-    marginTop: 18,
-    color: '#a8a29e',
-    fontSize: 8.5,
-    textAlign: 'center',
-  },
-});
+    content: {
+      paddingHorizontal: 20,
+      paddingTop: 44,
+      paddingBottom: 40,
+      alignItems: 'center',
+    },
+    iconCircle: {
+      width: 104,
+      height: 104,
+      borderRadius: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 20,
+      shadowColor: colors.success,
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.35,
+      shadowRadius: 16,
+      elevation: 10,
+    },
+    title: {
+      fontSize: 25,
+      fontWeight: '900',
+      color: colors.title,
+      textAlign: 'center',
+      letterSpacing: -0.4,
+    },
+    body: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.muted,
+      textAlign: 'center',
+      lineHeight: 19,
+      marginTop: 8,
+      paddingHorizontal: 12,
+    },
+    etaPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 20,
+      marginTop: 18,
+      gap: 6,
+    },
+    etaText: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    card: {
+      width: '100%',
+      backgroundColor: colors.surface,
+      borderRadius: 24,
+      padding: 20,
+      marginTop: 24,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.2 : 0.05,
+      shadowRadius: 12,
+      elevation: 2,
+    },
+    cardRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 8,
+    },
+    rowLabel: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.muted,
+    },
+    rowValue: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.title,
+    },
+    rowPrice: {
+      fontSize: 16,
+      fontWeight: '900',
+      color: colors.title,
+    },
+    statusBadge: {
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 6,
+    },
+    statusBadgeText: {
+      fontSize: 11,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    pendingCard: {
+      width: '100%',
+      backgroundColor: colors.warningLight,
+      borderWidth: 1,
+      borderColor: colors.warning,
+      borderRadius: 16,
+      padding: 16,
+      marginTop: 16,
+      alignItems: 'center',
+    },
+    pendingText: {
+      fontSize: 12,
+      color: colors.text,
+      textAlign: 'center',
+      lineHeight: 17,
+      fontWeight: '500',
+    },
+    errorText: {
+      fontSize: 12,
+      color: colors.danger,
+      marginTop: 4,
+    },
+    refreshBtn: {
+      marginTop: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 7,
+      borderRadius: 10,
+      backgroundColor: '#F59E0B',
+    },
+    refreshBtnText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    actionsWrap: {
+      width: '100%',
+      marginTop: 26,
+      gap: 12,
+    },
+    trackBtn: {
+      height: 52,
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      shadowColor: colors.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 5,
+    },
+    trackBtnText: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    homeBtn: {
+      height: 48,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1.5,
+      borderColor: colors.borderLight,
+      backgroundColor: colors.surface,
+    },
+    homeBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.text,
+    },
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 24,
+    },
+  });

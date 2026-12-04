@@ -15,13 +15,21 @@ import {
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { COLORS } from '../../constants/colors';
-import { getApproved, setApproved, clearAll } from '../../utils/storage';
+import { setApproved, storeUserData, clearAll } from '../../utils/storage';
+import { tiffinHouseApi } from '../../api/tiffinHouseApi';
 
 const { width, height } = Dimensions.get('window');
 
-const PendingApprovalScreen = ({ navigation }) => {
+const PendingApprovalScreen = ({ navigation, route }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [approvalStatus, setApprovalStatus] = useState(
+    route?.params?.approvalStatus || 'pending',
+  );
+  const [rejectionReason, setRejectionReason] = useState(
+    route?.params?.rejectionReason || '',
+  );
+  const [checkError, setCheckError] = useState('');
 
   // Animation for pulsing icon
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -52,7 +60,7 @@ const PendingApprovalScreen = ({ navigation }) => {
         useNativeDriver: true,
       }),
     ).start();
-  }, []);
+  }, [pulseAnim, rotateAnim]);
 
   const rotate = rotateAnim.interpolate({
     inputRange: [0, 1],
@@ -61,15 +69,24 @@ const PendingApprovalScreen = ({ navigation }) => {
 
   const checkApproval = async () => {
     setLoading(true);
+    setCheckError('');
     try {
-      const approved = await getApproved();
+      const response = await tiffinHouseApi.getProfile();
+      const profile = response.data?.data;
+      const status = profile?.approvalStatus || 'pending';
+      setApprovalStatus(status);
+      setRejectionReason(profile?.rejectionReason || '');
+      await storeUserData({
+        ...profile,
+        hasProfile: Boolean(profile?.ownerFirstName && profile?.businessName),
+      });
+      const approved = status === 'approved';
+      await setApproved(approved);
       if (approved) {
         navigation.replace('PartnerTabs');
-      } else {
-        // still pending
       }
     } catch (error) {
-      console.warn('Check approval error:', error);
+      setCheckError(error.message || 'Unable to check approval status.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -79,12 +96,6 @@ const PendingApprovalScreen = ({ navigation }) => {
   const onRefresh = () => {
     setRefreshing(true);
     checkApproval();
-  };
-
-  // For demo: simulate approval
-  const simulateApproval = async () => {
-    await setApproved(true);
-    navigation.replace('PartnerTabs');
   };
 
   const handleLogout = async () => {
@@ -147,11 +158,19 @@ const PendingApprovalScreen = ({ navigation }) => {
             </LinearGradient>
           </Animated.View>
 
-          <Text style={styles.title}>Awaiting Approval</Text>
-          <Text style={styles.subtitle}>
-            Your tiffin house profile is under review by our team.
-            {'\n'}You will be notified once approved.
+          <Text style={styles.title}>
+            {approvalStatus === 'rejected'
+              ? 'Application Rejected'
+              : 'Awaiting Approval'}
           </Text>
+          <Text style={styles.subtitle}>
+            {approvalStatus === 'rejected'
+              ? `Your application was rejected.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`
+              : 'Your tiffin house profile is under review. Refresh to check its status.'}
+          </Text>
+          {checkError ? (
+            <Text style={styles.errorText}>{checkError}</Text>
+          ) : null}
 
           {/* Status Steps */}
           <View style={styles.stepsContainer}>
@@ -164,9 +183,15 @@ const PendingApprovalScreen = ({ navigation }) => {
             <View style={styles.stepLine} />
             <View style={styles.step}>
               <View style={[styles.stepDot, styles.stepActive]}>
-                <ActivityIndicator size="small" color={COLORS.white} />
+                {approvalStatus === 'rejected' ? (
+                  <Ionicons name="close" size={14} color={COLORS.white} />
+                ) : (
+                  <ActivityIndicator size="small" color={COLORS.white} />
+                )}
               </View>
-              <Text style={styles.stepTextActive}>Under Review</Text>
+              <Text style={styles.stepTextActive}>
+                {approvalStatus === 'rejected' ? 'Rejected' : 'Under Review'}
+              </Text>
             </View>
             <View style={styles.stepLine} />
             <View style={styles.step}>
@@ -212,10 +237,6 @@ const PendingApprovalScreen = ({ navigation }) => {
             <Text style={styles.logoutText}>Logout</Text>
           </Pressable>
 
-          {/* Demo Simulate Button (hidden in production) */}
-          <Pressable style={styles.simulateBtn} onPress={simulateApproval}>
-            <Text style={styles.simulateText}>🔓 Simulate Approval (Demo)</Text>
-          </Pressable>
         </View>
       </ScrollView>
     </View>
@@ -392,20 +413,10 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // ─── DEMO ──────────────────────────────────────────────────
-  simulateBtn: {
-    marginTop: 20,
-    paddingVertical: 6,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    backgroundColor: '#f3f4f6',
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-  },
-  simulateText: {
-    color: '#3b82f6',
-    fontSize: 12,
-    fontWeight: '600',
+  errorText: {
+    color: '#b91c1c',
+    textAlign: 'center',
+    marginTop: 10,
   },
 });
 

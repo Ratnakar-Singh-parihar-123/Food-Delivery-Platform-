@@ -27,23 +27,26 @@ const steps = [
 
 export default function HowItWorks() {
   return (
-    <section id="how-it-works" className="py-20 bg-brand-light">
+    <section id="how-it-works" className="overflow-hidden py-20 bg-[#fdf8f2]">
       <div className="px-4 mx-auto max-w-7xl sm:px-6 lg:px-8">
         <SectionHeading
           title="Good food is just a few taps away."
           subtitle="Simple, fast, and reliable – from order to delivery."
         />
-        <div className="relative grid gap-8 mt-16 md:grid-cols-4">
+        <div className="relative mt-16 grid rounded-[28px] border border-[#eee5dc] bg-white px-4 py-8 shadow-[0_18px_50px_rgba(69,47,32,0.055)] md:grid-cols-4 md:px-2">
           {steps.map((step, idx) => (
             <motion.div
               key={idx}
               initial={{ opacity: 0, y: 30 }}
               whileInView={{ opacity: 1, y: 0 }}
               transition={{ delay: idx * 0.15 }}
-              className="relative flex flex-col items-center text-center"
+              className="relative flex flex-col items-center px-4 text-center"
             >
-              <div className="flex items-center justify-center w-20 h-20 text-3xl rounded-full bg-brand-primary/10 text-brand-primary">
-                <step.icon className="w-10 h-10" />
+              <div className="relative flex h-16 w-16 items-center justify-center rounded-[20px] bg-[#fff1e7] text-[#e85d3a] ring-1 ring-[#e85d3a]/10">
+                <step.icon className="h-7 w-7" />
+                <span className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-[#20272f] text-[9px] font-bold text-white">
+                  {idx + 1}
+                </span>
               </div>
               <h3 className="mt-4 text-xl font-bold text-brand-dark">
                 {step.label}
