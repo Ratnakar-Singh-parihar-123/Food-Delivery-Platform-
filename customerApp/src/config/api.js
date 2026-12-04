@@ -1,6 +1,7 @@
 import Config from 'react-native-config';
 
-const DEFAULT_API_BASE_URL = 'http://10.234.209.211:9000/api/2026';
+const DEFAULT_API_BASE_URL =
+  'https://food-delivery-platform-ypx6.onrender.com/api/2026';
 const configuredApiBaseUrl = Config.API_BASE_URL?.trim();
 const configuredSocketUrl = Config.SOCKET_URL?.trim();
 

@@ -1,7 +1,8 @@
 import axios from 'axios';
 import { getToken } from '../utils/storage';
 
-const DEFAULT_BASE_URL = 'http://192.168.1.10:9000/api/2026';
+const DEFAULT_BASE_URL =
+  'https://food-delivery-platform-ypx6.onrender.com/api/2026';
 export const API_BASE_URL =
   (typeof process !== 'undefined' && process.env && process.env.API_BASE_URL) ||
   DEFAULT_BASE_URL;

@@ -32,16 +32,15 @@ import EmptyState from '../../components/EmptyState';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { useVegFilter } from '../../context/VegFilterContext';
-import VegFilterToggle from '../../components/VegFilterToggle';
 
 const DISHES_PAGE_SIZE = 24;
 
 export default function CategoryItemsScreen() {
   const { colors, isDark } = useAppTheme();
-  const { applyVegFilter, vegFilterEnabled, toggleVegFilter, setVegFilter } =
+  const { applyVegFilter, vegFilterEnabled, setVegFilter } =
     useVegFilter();
   const { width } = useWindowDimensions();
-  const cardWidth = Math.min((width - 44) / 2, 220);
+  const cardWidth = Math.min((width - 48) / 2, 220);
   const styles = useMemo(
     () => createStyles(colors, isDark, cardWidth),
     [colors, isDark, cardWidth],
@@ -318,7 +317,6 @@ export default function CategoryItemsScreen() {
       <View style={styles.filterRow}>
         {[
           { id: 'all', label: 'All' },
-          { id: 'veg', label: 'Pure Veg', isVeg: true },
           { id: 'nonveg', label: 'Non-Veg', isNonVeg: true },
         ].map(chip => {
           const active = filterType === chip.id;
@@ -326,12 +324,8 @@ export default function CategoryItemsScreen() {
             <Pressable
               key={chip.id}
               onPress={() => {
-                if (chip.id === 'veg') {
-                  toggleVegFilter();
-                } else {
-                  if (vegFilterEnabled) setVegFilter(false);
-                  setFilterType(chip.id);
-                }
+                if (vegFilterEnabled) setVegFilter(false);
+                setFilterType(chip.id);
               }}
               style={[styles.filterPill, active && styles.filterPillActive]}
             >
@@ -359,7 +353,6 @@ export default function CategoryItemsScreen() {
             </Pressable>
           );
         })}
-        <VegFilterToggle />
       </View>
 
       {loading ? (
@@ -454,7 +447,7 @@ const createStyles = (colors, isDark, cardWidth) =>
       color: '#FFFFFF',
     },
     list: {
-      paddingHorizontal: 16,
+      paddingHorizontal: 12,
       paddingTop: 6,
       paddingBottom: 100,
       alignItems: 'center',
@@ -471,10 +464,11 @@ const createStyles = (colors, isDark, cardWidth) =>
     },
     columnWrapper: {
       width: '100%',
-      maxWidth: 480,
+      maxWidth: 520,
       alignSelf: 'center',
       justifyContent: 'space-between',
-      marginBottom: 14,
+      gap: 12,
+      marginBottom: 12,
     },
     loadingGrid: {
       width: '100%',
@@ -526,7 +520,9 @@ const createStyles = (colors, isDark, cardWidth) =>
     card: {
       width: cardWidth,
       backgroundColor: colors.surface,
-      borderRadius: 20,
+      borderRadius: 18,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.borderLight,
       overflow: 'hidden',
       shadowColor: colors.shadowColor,
       shadowOffset: { width: 0, height: 2 },
@@ -536,7 +532,7 @@ const createStyles = (colors, isDark, cardWidth) =>
     },
     imageWrapper: {
       width: '100%',
-      height: Math.min(Math.max(cardWidth * 0.78, 112), 172),
+      height: Math.min(Math.max(cardWidth * 0.72, 124), 168),
       backgroundColor: colors.elevatedSurface,
     },
     image: {

@@ -464,6 +464,7 @@ export const updateRiderLocation = asyncHandler(async (req, res) => {
       const orderId = activeDelivery.orderId?._id || activeDelivery.orderId;
       if (orderId) {
         io.to(`order:${orderId}`).emit("rider:location", {
+          orderId: String(orderId),
           latitude,
           longitude,
           riderId: rider._id,

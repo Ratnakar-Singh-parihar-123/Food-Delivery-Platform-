@@ -4,16 +4,82 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getAddresses, getCustomerProfile } from '../api/customerApi';
+import {
+  getCustomerToken,
+  subscribeToCustomerSession,
+} from '../utils/authStorage';
 
 const CART_VISIBILITY_KEY = '@khaoji/show-floating-cart';
 const CART_KEY = '@khaoji/cart'; // new
 const SAVED_PAYMENTS_KEY = '@khaoji/saved-payments';
 const ORDERS_KEY = '@khaoji/orders';
 const FAVOURITES_KEY = '@foodmitra/favourites';
+const SELECTED_ADDRESS_KEY = '@foodmitra/selected-delivery-address';
+const LOCATION_COORDS_KEY = '@foodmitra/location-coordinates';
+const getUserStorageKey = (key, customerId) => `${key}:${customerId}`;
+
+const getAddressCoordinates = address => {
+  const latitude = Number(
+    address?.latitude ??
+      address?.lat ??
+      address?.coordinates?.latitude ??
+      address?.location?.coordinates?.[1],
+  );
+  const longitude = Number(
+    address?.longitude ??
+      address?.lng ??
+      address?.coordinates?.longitude ??
+      address?.location?.coordinates?.[0],
+  );
+  return Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180 &&
+    !(latitude === 0 && longitude === 0)
+    ? { lat: latitude, lng: longitude }
+    : null;
+};
+
+export const normalizeDeliveryAddress = address => {
+  if (!address || typeof address !== 'object') return null;
+  const coordinates = getAddressCoordinates(address);
+  return {
+    ...address,
+    _id: address._id || address.id || '',
+    id: address.id || address._id || '',
+    label: address.label || 'Home',
+    fullName:
+      address.fullName || address.name || address.customerName || '',
+    name: address.name || address.fullName || address.customerName || '',
+    phone: address.phone || address.phoneNumber || '',
+    addressLine:
+      address.addressLine ||
+      address.address ||
+      address.house ||
+      address.line1 ||
+      '',
+    landmark: address.landmark || address.area || '',
+    city: address.city || '',
+    state: address.state || '',
+    pincode: address.pincode || address.postalCode || '',
+    latitude: coordinates?.lat ?? null,
+    longitude: coordinates?.lng ?? null,
+    location: coordinates
+      ? {
+          type: 'Point',
+          coordinates: [coordinates.lng, coordinates.lat],
+        }
+      : address.location,
+  };
+};
 
 const sanitizePayment = payment => {
   if (!payment || typeof payment !== 'object') {
@@ -75,9 +141,14 @@ export function AppUIProvider({ children }) {
   const [savedPayments, setSavedPaymentsState] = useState([]);
   const [orders, setOrdersState] = useState([]);
   const [favourites, setFavouritesState] = useState([]);
-  const [locationCoords, setLocationCoords] = useState(null);
+  const [locationCoords, setLocationCoordsState] = useState(null);
+  const [selectedAddress, setSelectedAddressState] = useState(null);
+  const [customerId, setCustomerId] = useState(null);
   const [isReady, setIsReady] = useState(false);
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+  const customerIdRef = useRef(null);
+  const sessionRequestId = useRef(0);
+  const pendingAddressRef = useRef(null);
 
   // ─── Load all persisted data ──────────────────────────────
   useEffect(() => {
@@ -97,6 +168,14 @@ export function AppUIProvider({ children }) {
           AsyncStorage.getItem(SAVED_PAYMENTS_KEY),
           AsyncStorage.getItem(ORDERS_KEY),
           AsyncStorage.getItem(FAVOURITES_KEY),
+        ]);
+        await Promise.all([
+          AsyncStorage.removeItem(SELECTED_ADDRESS_KEY).catch(error =>
+            console.warn('Unable to remove legacy selected address:', error),
+          ),
+          AsyncStorage.removeItem(LOCATION_COORDS_KEY).catch(error =>
+            console.warn('Unable to remove legacy location:', error),
+          ),
         ]);
 
         if (!mounted) return;
@@ -172,6 +251,113 @@ export function AppUIProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    let mounted = true;
+
+    const activateCustomer = async token => {
+      const requestId = ++sessionRequestId.current;
+      customerIdRef.current = null;
+      setCustomerId(null);
+      setSelectedAddressState(null);
+      setLocationCoordsState(null);
+
+      if (!token) return;
+
+      try {
+        const profileResponse = await getCustomerProfile();
+        const customer =
+          profileResponse?.data?.customer || profileResponse?.customer;
+        const id = customer?._id || customer?.id;
+        if (!id) {
+          throw new Error('Authenticated customer profile has no customer ID.');
+        }
+
+        const addressesResponse = await getAddresses();
+        const addresses = Array.isArray(addressesResponse?.data)
+          ? addressesResponse.data
+          : [];
+        const [storedAddress, storedCoords, currentToken] = await Promise.all([
+          AsyncStorage.getItem(getUserStorageKey(SELECTED_ADDRESS_KEY, id)),
+          AsyncStorage.getItem(getUserStorageKey(LOCATION_COORDS_KEY, id)),
+          getCustomerToken(),
+        ]);
+        if (
+          !mounted ||
+          requestId !== sessionRequestId.current ||
+          currentToken !== token
+        ) {
+          return;
+        }
+
+        customerIdRef.current = String(id);
+        setCustomerId(String(id));
+
+        const savedAddress = storedAddress
+          ? normalizeDeliveryAddress(JSON.parse(storedAddress))
+          : null;
+        const savedAddressId = savedAddress?._id || savedAddress?.id;
+        const pendingAddress = pendingAddressRef.current;
+        const pendingAddressId = pendingAddress?._id || pendingAddress?.id;
+        const addressId = pendingAddressId || savedAddressId;
+        const address = addressId
+          ? addresses.find(
+              item =>
+                String(item._id || item.id) === String(addressId),
+            )
+          : null;
+        const selected =
+          address ||
+          addresses.find(item => item.isDefault || item.default) ||
+          addresses[0] ||
+          null;
+        pendingAddressRef.current = null;
+        if (selected) {
+          const normalizedAddress = normalizeDeliveryAddress(selected);
+          setSelectedAddressState(normalizedAddress);
+          const coords = getAddressCoordinates(normalizedAddress);
+          if (coords) {
+            setLocationCoordsState(coords);
+          }
+          await AsyncStorage.setItem(
+            getUserStorageKey(SELECTED_ADDRESS_KEY, id),
+            JSON.stringify(normalizedAddress),
+          );
+        } else if (storedCoords) {
+          const parsedCoords = JSON.parse(storedCoords);
+          if (
+            Number.isFinite(Number(parsedCoords?.lat)) &&
+            Number.isFinite(Number(parsedCoords?.lng))
+          ) {
+            setLocationCoordsState({
+              lat: Number(parsedCoords.lat),
+              lng: Number(parsedCoords.lng),
+            });
+          }
+        }
+      } catch (error) {
+        if (mounted && requestId === sessionRequestId.current) {
+          console.warn('Unable to load this customer’s saved address:', error);
+        }
+      }
+    };
+
+    const unsubscribe = subscribeToCustomerSession(token => {
+      pendingAddressRef.current = null;
+      activateCustomer(token);
+    });
+    getCustomerToken()
+      .then(activateCustomer)
+      .catch(error =>
+        console.warn('Unable to read customer session for address loading:', error),
+      );
+
+    return () => {
+      mounted = false;
+      sessionRequestId.current += 1;
+      unsubscribe();
+    };
+  }, []);
+
   // ─── Persist cart items whenever they change ──────────────
   useEffect(() => {
     if (!isStorageHydrated) return;
@@ -186,6 +372,65 @@ export function AppUIProvider({ children }) {
       error => console.warn('Unable to save favourites:', error),
     );
   }, [favourites, isStorageHydrated]);
+
+  const setLocationCoords = useCallback(value => {
+    setLocationCoordsState(value);
+    const activeCustomerId = customerIdRef.current;
+    if (!activeCustomerId) return;
+    const storageKey = getUserStorageKey(LOCATION_COORDS_KEY, activeCustomerId);
+    if (value?.lat !== undefined && value?.lng !== undefined) {
+      AsyncStorage.setItem(
+        storageKey,
+        JSON.stringify({ lat: value.lat, lng: value.lng }),
+      ).catch(error => console.warn('Unable to save location:', error));
+    } else {
+      AsyncStorage.removeItem(storageKey).catch(error =>
+        console.warn('Unable to clear saved location:', error),
+      );
+    }
+  }, []);
+
+  const setSelectedAddress = useCallback(address => {
+    const normalizedAddress = normalizeDeliveryAddress(address);
+    setSelectedAddressState(normalizedAddress);
+    const activeCustomerId = customerIdRef.current;
+    if (!activeCustomerId) {
+      pendingAddressRef.current = normalizedAddress;
+      return;
+    }
+    const addressStorageKey = getUserStorageKey(
+      SELECTED_ADDRESS_KEY,
+      activeCustomerId,
+    );
+    const locationStorageKey = getUserStorageKey(
+      LOCATION_COORDS_KEY,
+      activeCustomerId,
+    );
+    if (normalizedAddress) {
+      AsyncStorage.setItem(
+        addressStorageKey,
+        JSON.stringify(normalizedAddress),
+      ).catch(error =>
+        console.warn('Unable to save selected address:', error),
+      );
+      const coordinates = getAddressCoordinates(normalizedAddress);
+      if (coordinates) {
+        setLocationCoordsState(coordinates);
+        AsyncStorage.setItem(
+          locationStorageKey,
+          JSON.stringify(coordinates),
+        ).catch(error => console.warn('Unable to save location:', error));
+      }
+    } else {
+      setLocationCoordsState(null);
+      AsyncStorage.removeItem(addressStorageKey).catch(error =>
+        console.warn('Unable to clear selected address:', error),
+      );
+      AsyncStorage.removeItem(locationStorageKey).catch(error =>
+        console.warn('Unable to clear saved location:', error),
+      );
+    }
+  }, []);
 
   // ─── Cart actions ──────────────────────────────────────────
 
@@ -483,8 +728,11 @@ export function AppUIProvider({ children }) {
   const value = useMemo(
     () => ({
       isReady,
+      customerId,
       locationCoords,
       setLocationCoords,
+      selectedAddress,
+      setSelectedAddress,
 
       showFloatingCart,
       setShowFloatingCart,
@@ -518,8 +766,11 @@ export function AppUIProvider({ children }) {
     }),
     [
       isReady,
+      customerId,
       locationCoords,
       setLocationCoords,
+      selectedAddress,
+      setSelectedAddress,
       showFloatingCart,
       setShowFloatingCart,
       cartItems,

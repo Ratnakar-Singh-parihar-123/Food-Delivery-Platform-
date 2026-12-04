@@ -7,6 +7,7 @@ import { format } from 'date-fns';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { getOrderDetails } from '../api/customerApi';
 import { useAppTheme } from '../theme/ThemeContext';
+import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
 
 const formatMoney = value => {
@@ -163,6 +164,7 @@ export default function OrderDetailsModal({
     order.payment?.method === 'cash' && paymentStatus === 'pending'
       ? 'Due on delivery'
       : paymentStatus.replace(/_/g, ' ');
+  const paymentMethodLabel = getPaymentMethodLabel(order.payment?.method);
 
   const handleCancelOrder = async () => {
     if (!cancelReason.trim()) {
@@ -422,6 +424,11 @@ export default function OrderDetailsModal({
                 label="Server total"
                 value={formatMoney(order.pricing?.grandTotal)}
                 strong
+              />
+              <BillRow
+                styles={styles}
+                label="Payment method"
+                value={paymentMethodLabel}
               />
               <BillRow
                 styles={styles}

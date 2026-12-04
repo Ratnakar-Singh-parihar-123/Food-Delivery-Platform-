@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
-  BackHandler,
   Pressable,
   ScrollView,
   StatusBar,
@@ -39,25 +38,6 @@ import {
 } from '../payments/checkout';
 import { calculateItemSubtotal } from '../utils/orderSummary';
 
-const PAYMENT_METHODS = [
-  {
-    id: 'razorpay',
-    type: 'online',
-    title: 'UPI / Online Payment',
-    description: 'Instant & secure via GPay, PhonePe, Paytm, or Cards',
-    icon: 'phone-portrait-outline',
-    badge: 'RECOMMENDED',
-  },
-  {
-    id: 'cash',
-    type: 'cod',
-    title: 'Cash on Delivery',
-    description: 'Pay cash or UPI directly to rider upon delivery',
-    icon: 'cash-outline',
-    badge: null,
-  },
-];
-
 const hasPricingValue = value =>
   value !== null &&
   value !== undefined &&
@@ -72,7 +52,12 @@ export default function OrderSummaryScreen() {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const navigation = useNavigation();
   const route = useRoute();
-  const { cartItems = [], clearCart } = useAppUI();
+  const {
+    cartItems = [],
+    clearCart,
+    selectedAddress: contextSelectedAddress,
+    setSelectedAddress,
+  } = useAppUI();
 
   const {
     items,
@@ -83,10 +68,8 @@ export default function OrderSummaryScreen() {
   } = route.params || {};
 
   const orderItems = items && items.length ? items : cartItems;
-  const [selectedAddress, setSelectedAddress] = useState(initialAddress || null);
-  const onlineConfigured = Boolean(Config.RAZORPAY_KEY_ID?.trim());
-  const [selectedPayment, setSelectedPayment] = useState(
-    onlineConfigured ? 'razorpay' : 'cash',
+  const [selectedAddress, setSelectedAddressState] = useState(
+    initialAddress || contextSelectedAddress || null,
   );
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState('');
@@ -96,6 +79,7 @@ export default function OrderSummaryScreen() {
   const [quoting, setQuoting] = useState(false);
   const [quoteData, setQuoteData] = useState(null);
   const [pricingError, setPricingError] = useState('');
+  const selectedPayment = 'razorpay';
   const [processing, setProcessing] = useState(false);
   const submitting = useRef(false);
 
@@ -103,28 +87,20 @@ export default function OrderSummaryScreen() {
   useFocusEffect(
     useCallback(() => {
       if (route.params?.selectedAddress) {
+        setSelectedAddressState(route.params.selectedAddress);
         setSelectedAddress(route.params.selectedAddress);
         navigation.setParams({ selectedAddress: undefined });
+      } else if (!selectedAddress && contextSelectedAddress) {
+        setSelectedAddressState(contextSelectedAddress);
       }
-    }, [navigation, route.params?.selectedAddress]),
+    }, [
+      contextSelectedAddress,
+      navigation,
+      route.params?.selectedAddress,
+      selectedAddress,
+      setSelectedAddress,
+    ]),
   );
-
-  // Android back-button protection during active payment processing
-  useEffect(() => {
-    const onBackPress = () => {
-      if (processing || submitting.current) {
-        Alert.alert(
-          'Processing Payment',
-          'Please do not press back or close the app while payment is in progress.',
-        );
-        return true;
-      }
-      return false;
-    };
-
-    const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
-    return () => sub.remove();
-  }, [processing]);
 
   // Group items by vendor / Tiffin house
   const vendorGroups = useMemo(() => {
@@ -266,6 +242,49 @@ export default function OrderSummaryScreen() {
     });
   };
 
+  const handleContinueToPayment = () => {
+    if (quoting) {
+      Alert.alert(
+        'Calculating Total',
+        'Please wait for the server to confirm your order total.',
+      );
+      return;
+    }
+    if (!quoteData?.pricing || !hasFinalTotal) {
+      Alert.alert(
+        'Pricing Unavailable',
+        'The server could not calculate this order. Please retry or check your connection.',
+      );
+      return;
+    }
+    if (!selectedAddress) {
+      Alert.alert('Delivery Address Required', 'Please select a delivery address.');
+      handleChangeAddress();
+      return;
+    }
+    if (!orderItems.length) {
+      Alert.alert('Cart is Empty', 'Please add items to your cart.');
+      return;
+    }
+    navigation.navigate('PaymentMethod', {
+      amount: Number(pricing.grandTotal),
+      items: orderItems,
+      deliveryAddress: selectedAddress,
+      vendorId,
+      vendorType,
+      directOrder,
+      couponCode: appliedCoupon,
+      subTotal: pricing.itemTotal,
+      deliveryFee: pricing.deliveryCharge,
+      tax: pricing.tax,
+      discount: pricing.discount,
+      platformFee: pricing.platformFee,
+    });
+  };
+
+  // Legacy in-app payment flow retained as a compatibility reference.
+  // The active flow is handled by the dedicated PaymentMethod screen.
+  // eslint-disable-next-line no-unused-vars
   const handlePlaceOrder = async () => {
     if (submitting.current || processing) return;
 
@@ -850,60 +869,6 @@ export default function OrderSummaryScreen() {
           </View>
         </View>
 
-        {/* 5. PAYMENT METHOD SELECTION */}
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.cardTitleWrap}>
-              <View style={styles.iconCircle}>
-                <Ionicons name="card-outline" size={18} color={colors.primary} />
-              </View>
-              <AppText style={styles.cardTitle}>Payment Method</AppText>
-            </View>
-          </View>
-
-          {PAYMENT_METHODS.map(method => {
-            const isSelected = selectedPayment === method.id;
-            return (
-              <Pressable
-                key={method.id}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: isSelected }}
-                onPress={() => setSelectedPayment(method.id)}
-                style={[
-                  styles.paymentOption,
-                  isSelected && styles.paymentOptionSelected,
-                ]}
-              >
-                <View style={styles.paymentRadioCircle}>
-                  {isSelected && <View style={styles.paymentRadioInner} />}
-                </View>
-
-                <View style={styles.paymentIconWrap}>
-                  <Ionicons
-                    name={method.icon}
-                    size={22}
-                    color={isSelected ? colors.primary : colors.muted || '#6B7280'}
-                  />
-                </View>
-
-                <View style={styles.paymentTextWrap}>
-                  <View style={styles.paymentTitleRow}>
-                    <AppText style={styles.paymentTitle}>{method.title}</AppText>
-                    {method.badge ? (
-                      <View style={styles.badgePill}>
-                        <AppText style={styles.badgeText}>{method.badge}</AppText>
-                      </View>
-                    ) : null}
-                  </View>
-                  <AppText style={styles.paymentDesc}>
-                    {method.description}
-                  </AppText>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-
         {/* 6. POLICY & SAFETY NOTE */}
         <View style={styles.safetyCard}>
           <Ionicons
@@ -938,35 +903,16 @@ export default function OrderSummaryScreen() {
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            selectedPayment === 'cash' ? 'Place Order (COD)' : 'Pay Now'
-          }
-          onPress={handlePlaceOrder}
-          disabled={
-            processing ||
-            submitting.current ||
-            quoting ||
-            !hasFinalTotal
-          }
+          accessibilityLabel="Continue to payment methods"
+          onPress={handleContinueToPayment}
+          disabled={quoting || !hasFinalTotal}
           style={[
             styles.actionBtn,
-            (processing ||
-              submitting.current ||
-              quoting ||
-              !hasFinalTotal) &&
-              styles.actionBtnDisabled,
+            (quoting || !hasFinalTotal) && styles.actionBtnDisabled,
           ]}
         >
-          {processing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <>
-              <AppText style={styles.actionBtnText}>
-                {selectedPayment === 'cash' ? 'Place Order' : 'Pay Now'}
-              </AppText>
-              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-            </>
-          )}
+          <AppText style={styles.actionBtnText}>Continue to Payment</AppText>
+          <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
         </Pressable>
       </View>
     </SafeAreaView>

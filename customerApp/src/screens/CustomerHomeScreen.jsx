@@ -61,7 +61,6 @@ import SectionHeader from '../components/SectionHeader';
 import voiceSearchService from '../services/voiceSearchService';
 import { buildImageUrl } from '../utils/foodImageHelper';
 import { createCustomerHomeStyles } from './CustomerHomeScreen.styles';
-import VegFilterToggle from '../components/VegFilterToggle';
 
 // ─── Location permission helper ──────────────────────────────
 const requestLocationPermission = async () => {
@@ -114,6 +113,8 @@ export default function CustomerHomeScreen({ navigation }) {
     removeFromCart,
     locationCoords,
     setLocationCoords,
+    selectedAddress,
+    setSelectedAddress,
     showFloatingCart,
     favourites,
     isFavourite,
@@ -585,18 +586,52 @@ export default function CustomerHomeScreen({ navigation }) {
         .join(', ');
       setLocationError('');
       setDeliveryLocation(label || 'Saved delivery address');
+      setSelectedAddress(address);
       addressLookupId.current += 1;
       setLocationCoords({ lat, lng });
       closeLocationPicker();
       loadLocationDependentData(lat, lng);
     },
-    [closeLocationPicker, loadLocationDependentData, setLocationCoords],
+    [
+      closeLocationPicker,
+      loadLocationDependentData,
+      setLocationCoords,
+      setSelectedAddress,
+    ],
   );
 
   useEffect(() => {
+    if (!selectedAddress) {
+      setDeliveryLocation('Choose delivery location');
+      return;
+    }
+    const coordinates =
+      selectedAddress.location?.coordinates ||
+      (Number.isFinite(Number(selectedAddress.longitude)) &&
+      Number.isFinite(Number(selectedAddress.latitude))
+        ? [Number(selectedAddress.longitude), Number(selectedAddress.latitude)]
+        : null);
+    if (!Array.isArray(coordinates) || coordinates.length !== 2) return;
+    const [lng, lat] = coordinates.map(Number);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const label = [
+      selectedAddress.label,
+      selectedAddress.addressLine || selectedAddress.address,
+      selectedAddress.area || selectedAddress.landmark,
+      selectedAddress.city,
+      selectedAddress.state,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    setDeliveryLocation(label || 'Saved delivery address');
+    setLocationCoords({ lat, lng });
+  }, [selectedAddress, setLocationCoords]);
+
+  useEffect(() => {
     loadInitialData();
-    handleUpdateLocation();
-  }, [handleUpdateLocation, loadInitialData]);
+  }, [
+    loadInitialData,
+  ]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -820,10 +855,6 @@ export default function CustomerHomeScreen({ navigation }) {
                   {greeting}
                   {firstName ? `, ${firstName}!` : '!'}
                 </AppText>
-                <VegFilterToggle
-                  style={styles.headerVegToggle}
-                  labelStyle={styles.headerVegToggleLabel}
-                />
               </View>
             ) : null}
             <View style={styles.topHeaderRow}>
@@ -1317,21 +1348,11 @@ export default function CustomerHomeScreen({ navigation }) {
                 contentContainerStyle={styles.quickFiltersList}
               >
                 {quickFilters.map(filter => {
-                  const active =
-                    filter.id === 'veg'
-                      ? vendorFoodType === 'veg'
-                      : selectedFilter === filter.id;
+                  const active = selectedFilter === filter.id;
                   return (
                     <Pressable
                       key={filter.id}
                       onPress={() => {
-                        if (filter.id === 'veg') {
-                          const nextFoodType = active ? 'all' : 'veg';
-                          if (handleDataFilter(selectedFilter, nextFoodType)) {
-                            setVendorFoodType(nextFoodType);
-                          }
-                          return;
-                        }
                         handleDataFilter(active ? null : filter.id);
                       }}
                       style={[

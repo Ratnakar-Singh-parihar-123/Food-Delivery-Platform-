@@ -1,7 +1,22 @@
 import AppText from '../../components/common/AppText';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
-import { View, Image, TouchableOpacity, StyleSheet, StatusBar, ActivityIndicator, ScrollView, Alert, Linking, RefreshControl, Share, useWindowDimensions } from "react-native";
+import {
+  View,
+  Image,
+  Modal,
+  TouchableOpacity,
+  StyleSheet,
+  StatusBar,
+  ActivityIndicator,
+  ScrollView,
+  Alert,
+  Linking,
+  RefreshControl,
+  Share,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import {
@@ -101,12 +116,16 @@ const formatMealTimings = mealTimings =>
     )
     .join(' • ');
 
+const GALLERY_AUTOPLAY_INTERVAL = 4500;
+const GALLERY_RESUME_DELAY = 6000;
+
 export default function VendorDetailScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const isFocused = useIsFocused();
   const { vendorId, vendorType = 'vendor' } = route.params || {};
   const { isFavourite, locationCoords, toggleFavourite } = useAppUI();
 
@@ -114,9 +133,17 @@ export default function VendorDetailScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [failedImages, setFailedImages] = useState({});
+  const [loadingImages, setLoadingImages] = useState({});
   const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
+  const [galleryViewerVisible, setGalleryViewerVisible] = useState(false);
+  const [autoSlidePaused, setAutoSlidePaused] = useState(false);
   const requestSequence = useRef(0);
   const requestController = useRef(null);
+  const galleryScrollRef = useRef(null);
+  const viewerScrollRef = useRef(null);
+  const activeGalleryIndexRef = useRef(0);
+  const autoSlideIntervalRef = useRef(null);
+  const resumeAutoSlideTimeout = useRef(null);
 
   const isTiffinHouse = vendorType === 'tiffinHouse';
   const favouriteVendor = useMemo(() => {
@@ -211,11 +238,12 @@ export default function VendorDetailScreen({ navigation, route }) {
     };
   }, [fetchVendor]);
 
-  const handleVisitMenu = () => {
+  const handleVisitMenu = categoryId => {
     navigation.navigate('VendorMenuScreen', {
       vendorId,
       vendorName: vendor?.businessName || (isTiffinHouse ? 'Tiffin House' : 'Restaurant Menu'),
       vendorType,
+      categoryId,
     });
   };
 
@@ -253,9 +281,10 @@ export default function VendorDetailScreen({ navigation, route }) {
       return heroImage ? [{ uri: heroImage, altText: businessName }] : [];
     }
 
+    const galleryUris = new Set();
     const savedImages = Array.isArray(vendor?.gallery)
       ? [...vendor.gallery]
-          .filter(image => image?.url)
+          .filter(image => typeof image?.url === 'string' && image.url.trim())
           .sort((left, right) => {
             if (left.isCover !== right.isCover) return left.isCover ? -1 : 1;
             return (left.sortOrder || 0) - (right.sortOrder || 0);
@@ -264,6 +293,11 @@ export default function VendorDetailScreen({ navigation, route }) {
             uri: buildImageUrl(image.url),
             altText: image.altText || businessName,
           }))
+          .filter(image => {
+            if (!image.uri || galleryUris.has(image.uri)) return false;
+            galleryUris.add(image.uri);
+            return true;
+          })
       : [];
     const legacyCover = buildImageUrl(vendor?.coverImage || vendor?.image);
     if (
@@ -285,8 +319,163 @@ export default function VendorDetailScreen({ navigation, route }) {
     vendor?.image,
   ]);
   useEffect(() => {
+    activeGalleryIndexRef.current = 0;
     setActiveGalleryIndex(0);
-  }, [vendorId, galleryImages.length]);
+    setFailedImages({});
+    setLoadingImages({});
+  }, [vendorId, galleryImages]);
+
+  const galleryWidth = Math.max(screenWidth - 28, 1);
+  const galleryHeight = Math.min(400, Math.max(280, galleryWidth * 0.78));
+  useEffect(() => {
+    galleryScrollRef.current?.scrollTo({
+      x: activeGalleryIndexRef.current * galleryWidth,
+      animated: false,
+    });
+    if (galleryViewerVisible) {
+      viewerScrollRef.current?.scrollTo({
+        x: activeGalleryIndexRef.current * screenWidth,
+        animated: false,
+      });
+    }
+  }, [galleryImages, galleryViewerVisible, galleryWidth, screenWidth]);
+  const setGalleryIndex = useCallback(
+    index => {
+      const boundedIndex = Math.min(
+        Math.max(index, 0),
+        Math.max(galleryImages.length - 1, 0),
+      );
+      activeGalleryIndexRef.current = boundedIndex;
+      setActiveGalleryIndex(boundedIndex);
+    },
+    [galleryImages.length],
+  );
+
+  const goToGalleryImage = useCallback(
+    (index, animated = true) => {
+      const boundedIndex = Math.min(
+        Math.max(index, 0),
+        Math.max(galleryImages.length - 1, 0),
+      );
+      setGalleryIndex(boundedIndex);
+      if (galleryViewerVisible) {
+        viewerScrollRef.current?.scrollTo({
+          x: boundedIndex * screenWidth,
+          animated,
+        });
+      } else {
+        galleryScrollRef.current?.scrollTo({
+          x: boundedIndex * galleryWidth,
+          animated,
+        });
+      }
+    },
+    [
+      galleryImages.length,
+      galleryViewerVisible,
+      galleryWidth,
+      screenWidth,
+      setGalleryIndex,
+    ],
+  );
+
+  const pauseAutoSlide = useCallback(() => {
+    if (autoSlideIntervalRef.current) {
+      clearInterval(autoSlideIntervalRef.current);
+      autoSlideIntervalRef.current = null;
+    }
+    setAutoSlidePaused(true);
+    if (resumeAutoSlideTimeout.current) {
+      clearTimeout(resumeAutoSlideTimeout.current);
+    }
+    resumeAutoSlideTimeout.current = setTimeout(() => {
+      resumeAutoSlideTimeout.current = null;
+      setAutoSlidePaused(false);
+    }, GALLERY_RESUME_DELAY);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !isFocused ||
+      galleryViewerVisible ||
+      autoSlidePaused ||
+      galleryImages.length < 2
+    ) {
+      return undefined;
+    }
+    const interval = setInterval(() => {
+      goToGalleryImage(
+        (activeGalleryIndexRef.current + 1) % galleryImages.length,
+      );
+    }, GALLERY_AUTOPLAY_INTERVAL);
+    autoSlideIntervalRef.current = interval;
+    return () => {
+      clearInterval(interval);
+      if (autoSlideIntervalRef.current === interval) {
+        autoSlideIntervalRef.current = null;
+      }
+    };
+  }, [
+    autoSlidePaused,
+    galleryImages.length,
+    galleryViewerVisible,
+    goToGalleryImage,
+    isFocused,
+  ]);
+
+  useEffect(() => {
+    if (isFocused) return undefined;
+    if (autoSlideIntervalRef.current) {
+      clearInterval(autoSlideIntervalRef.current);
+      autoSlideIntervalRef.current = null;
+    }
+    if (resumeAutoSlideTimeout.current) {
+      clearTimeout(resumeAutoSlideTimeout.current);
+      resumeAutoSlideTimeout.current = null;
+    }
+    setAutoSlidePaused(false);
+    return undefined;
+  }, [isFocused]);
+
+  useEffect(
+    () => () => {
+      if (resumeAutoSlideTimeout.current) {
+        clearTimeout(resumeAutoSlideTimeout.current);
+      }
+    },
+    [],
+  );
+
+  const openGalleryViewer = useCallback(() => {
+    pauseAutoSlide();
+    setGalleryViewerVisible(true);
+  }, [pauseAutoSlide]);
+
+  const closeGalleryViewer = useCallback(() => {
+    setGalleryViewerVisible(false);
+    pauseAutoSlide();
+  }, [pauseAutoSlide]);
+
+  const resolveGalleryImageUri = useCallback(
+    index => {
+      const image = galleryImages[index];
+      if (!image) return null;
+      const imageKey = `gallery:${image.uri}`;
+      if (failedImages[imageKey]) {
+        if (
+          index === 0 &&
+          avatarImage &&
+          avatarImage !== image.uri &&
+          !failedImages[avatarImageKey]
+        ) {
+          return avatarImage;
+        }
+        return null;
+      }
+      return image.uri;
+    },
+    [avatarImage, avatarImageKey, failedImages, galleryImages],
+  );
   const description =
     vendor?.description ||
     (isTiffinHouse
@@ -307,6 +496,10 @@ export default function VendorDetailScreen({ navigation, route }) {
     ? formatMealTimings(vendor?.mealTimings) || 'Meal times not provided'
     : vendor?.openingHours || '';
   const reviewsCount = vendor?.reviewsCount || vendor?.totalRatings || 0;
+  const isAcceptingOrders =
+    vendor?.isOnline === true &&
+    vendor?.isActive !== false &&
+    vendor?.acceptingOrders !== false;
   const distanceFormatted = getFormattedDistance(vendor, locationCoords);
   const metrics = isTiffinHouse
     ? [
@@ -361,7 +554,18 @@ export default function VendorDetailScreen({ navigation, route }) {
           <View style={{ width: 40 }} />
         </View>
         <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
+          <View style={styles.skeletonContent}>
+            <View style={styles.skeletonHero} />
+            <View style={styles.skeletonTitle} />
+            <View style={styles.skeletonSubtitle} />
+            <View style={styles.skeletonMetrics}>
+              <View style={styles.skeletonMetric} />
+              <View style={styles.skeletonMetric} />
+              <View style={styles.skeletonMetric} />
+            </View>
+            <View style={styles.skeletonCard} />
+          </View>
+          <ActivityIndicator size="small" color={COLORS.primary} />
           <AppText style={styles.loadingText}>
             Loading {isTiffinHouse ? 'Tiffin House' : 'restaurant'} details...
           </AppText>
@@ -426,114 +630,223 @@ export default function VendorDetailScreen({ navigation, route }) {
         }
       >
         {/* Hero Cover Image */}
-        <View style={styles.heroSection}>
+        <View
+          style={[
+            styles.heroSection,
+            { width: galleryWidth, height: galleryHeight },
+          ]}
+        >
+          <View style={styles.galleryClip}>
+            {galleryImages.length ? (
+              <ScrollView
+                ref={galleryScrollRef}
+                horizontal
+                pagingEnabled
+                nestedScrollEnabled
+                directionalLockEnabled
+                showsHorizontalScrollIndicator={false}
+                scrollEnabled={galleryImages.length > 1}
+                style={StyleSheet.absoluteFillObject}
+                onScrollBeginDrag={pauseAutoSlide}
+                onMomentumScrollEnd={event => {
+                  const nextIndex = Math.round(
+                    event.nativeEvent.contentOffset.x / galleryWidth,
+                  );
+                  setGalleryIndex(nextIndex);
+                }}
+              >
+                {galleryImages.map((image, index) => {
+                  const imageKey = `gallery:${image.uri}`;
+                  const imageUri = resolveGalleryImageUri(index);
+                  const imageSourceKey =
+                    imageUri === image.uri ? imageKey : avatarImageKey;
+                  return (
+                    <View
+                      key={`${image.uri}-${index}`}
+                      style={[
+                        styles.gallerySlide,
+                        { width: galleryWidth, height: galleryHeight },
+                      ]}
+                    >
+                      {!imageUri ? (
+                        <View
+                          style={[
+                            StyleSheet.absoluteFillObject,
+                            styles.heroPlaceholder,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              isTiffinHouse
+                                ? 'home-outline'
+                                : 'restaurant-outline'
+                            }
+                            size={48}
+                            color={COLORS.primaryDark}
+                          />
+                        </View>
+                      ) : (
+                        <>
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${image.altText} gallery image ${index + 1} fullscreen`}
+                            activeOpacity={1}
+                            onPress={() => {
+                              setGalleryIndex(index);
+                              openGalleryViewer();
+                            }}
+                            style={StyleSheet.absoluteFillObject}
+                          >
+                            <Image
+                              source={{ uri: imageUri }}
+                              style={styles.heroImage}
+                              resizeMode="cover"
+                              fadeDuration={180}
+                              accessibilityLabel={image.altText}
+                              onLoad={() =>
+                                setLoadingImages(previous => ({
+                                  ...previous,
+                                  [imageSourceKey]: false,
+                                }))
+                              }
+                              onError={() => {
+                                setLoadingImages(previous => ({
+                                  ...previous,
+                                  [imageSourceKey]: false,
+                                }));
+                                setFailedImages(previous => ({
+                                  ...previous,
+                                  [imageSourceKey]: true,
+                                }));
+                              }}
+                            />
+                          </TouchableOpacity>
+                          {loadingImages[imageSourceKey] !== false ? (
+                            <View
+                              pointerEvents="none"
+                              style={styles.imageLoadingOverlay}
+                            >
+                              <ActivityIndicator
+                                color={COLORS.primary}
+                                size="small"
+                              />
+                            </View>
+                          ) : null}
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            ) : showCoverImage ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${businessName} image fullscreen`}
+                activeOpacity={1}
+                onPress={openGalleryViewer}
+                style={StyleSheet.absoluteFillObject}
+              >
+                <Image
+                  source={{ uri: heroImage }}
+                  style={styles.heroImage}
+                  resizeMode="cover"
+                  onError={() =>
+                    setFailedImages(previous => ({
+                      ...previous,
+                      [heroImageKey]: true,
+                    }))
+                  }
+                />
+              </TouchableOpacity>
+            ) : (
+              <View
+                style={[StyleSheet.absoluteFillObject, styles.heroPlaceholder]}
+              >
+                <Ionicons
+                  name={isTiffinHouse ? 'home-outline' : 'restaurant-outline'}
+                  size={54}
+                  color={COLORS.primaryDark}
+                />
+              </View>
+            )}
+            <LinearGradient
+              pointerEvents="none"
+              colors={['rgba(0,0,0,0.45)', 'transparent', 'rgba(0,0,0,0.8)']}
+              style={styles.heroGradient}
+            />
+          </View>
           {galleryImages.length ? (
-            <ScrollView
-              horizontal
-              pagingEnabled
-              nestedScrollEnabled
-              directionalLockEnabled
-              showsHorizontalScrollIndicator={false}
-              scrollEnabled={galleryImages.length > 1}
-              style={StyleSheet.absoluteFillObject}
-              onMomentumScrollEnd={event => {
-                const nextIndex = Math.round(
-                  event.nativeEvent.contentOffset.x / screenWidth,
-                );
-                setActiveGalleryIndex(
-                  Math.min(Math.max(nextIndex, 0), galleryImages.length - 1),
-                );
-              }}
-            >
-              {galleryImages.map((image, index) => {
-                const imageKey = `gallery:${image.uri}`;
-                const imageFailed = failedImages[imageKey];
-                const canUseAvatar =
-                  index === 0 &&
-                  avatarImage &&
-                  !failedImages[avatarImageKey] &&
-                  imageFailed;
-                return (
-                  <View
-                    key={`${image.uri}-${index}`}
-                    style={[styles.gallerySlide, { width: screenWidth }]}
-                  >
-                    {imageFailed && !canUseAvatar ? (
+            <View style={styles.galleryControls}>
+              {galleryImages.length > 1 ? (
+                <View style={styles.galleryPagination}>
+                  {galleryImages.map((image, index) => (
+                    <TouchableOpacity
+                      key={`${image.uri}-dot`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Show photo ${index + 1} of ${galleryImages.length}`}
+                      accessibilityState={{
+                        selected: index === activeGalleryIndex,
+                      }}
+                      onPress={() => {
+                        pauseAutoSlide();
+                        goToGalleryImage(index);
+                      }}
+                      style={styles.galleryDotTouchTarget}
+                    >
                       <View
                         style={[
-                          StyleSheet.absoluteFillObject,
-                          styles.heroPlaceholder,
+                          styles.galleryDot,
+                          index === activeGalleryIndex &&
+                            styles.galleryDotActive,
                         ]}
-                      >
-                        <Ionicons
-                          name="restaurant-outline"
-                          size={54}
-                          color={COLORS.primaryDark}
-                        />
-                      </View>
-                    ) : (
-                      <Image
-                        source={{
-                          uri: canUseAvatar ? avatarImage : image.uri,
-                        }}
-                        style={styles.heroImage}
-                        resizeMode="cover"
-                        fadeDuration={180}
-                        accessibilityLabel={image.altText}
-                        onError={() =>
-                          setFailedImages(previous => ({
-                            ...previous,
-                            [canUseAvatar ? avatarImageKey : imageKey]: true,
-                          }))
-                        }
                       />
-                    )}
-                  </View>
-                );
-              })}
-            </ScrollView>
-          ) : showCoverImage ? (
-            <Image
-              source={{ uri: heroImage }}
-              style={styles.heroImage}
-              resizeMode="cover"
-              onError={() =>
-                setFailedImages(previous => ({
-                  ...previous,
-                  [heroImageKey]: true,
-                }))
-              }
-            />
-          ) : (
-            <View
-              style={[StyleSheet.absoluteFillObject, styles.heroPlaceholder]}
-            >
-              <Ionicons
-                name={isTiffinHouse ? 'home-outline' : 'restaurant-outline'}
-                size={54}
-                color={COLORS.primaryDark}
-              />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : (
+                <View />
+              )}
+              <View
+                style={styles.galleryCounter}
+                accessibilityLabel={`Photo ${activeGalleryIndex + 1} of ${galleryImages.length}`}
+              >
+                <Ionicons name="images-outline" size={13} color="#FFFFFF" />
+                <AppText style={styles.galleryCounterText}>
+                  {activeGalleryIndex + 1} / {galleryImages.length}
+                </AppText>
+              </View>
             </View>
-          )}
-          <LinearGradient
-            colors={['rgba(0,0,0,0.45)', 'transparent', 'rgba(0,0,0,0.8)']}
-            style={styles.heroGradient}
-          />
+          ) : null}
           {galleryImages.length > 1 ? (
-            <View
-              style={styles.galleryPagination}
-              accessibilityLabel={`Photo ${activeGalleryIndex + 1} of ${galleryImages.length}`}
-            >
-              {galleryImages.map((image, index) => (
-                <View
-                  key={`${image.uri}-dot`}
-                  style={[
-                    styles.galleryDot,
-                    index === activeGalleryIndex && styles.galleryDotActive,
-                  ]}
-                />
-              ))}
-            </View>
+            <>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Previous gallery image"
+                onPress={() => {
+                  pauseAutoSlide();
+                  goToGalleryImage(
+                    (activeGalleryIndex - 1 + galleryImages.length) %
+                      galleryImages.length,
+                  );
+                }}
+                style={[styles.galleryArrow, styles.galleryArrowLeft]}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-back" size={23} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Next gallery image"
+                onPress={() => {
+                  pauseAutoSlide();
+                  goToGalleryImage((activeGalleryIndex + 1) % galleryImages.length);
+                }}
+                style={[styles.galleryArrow, styles.galleryArrowRight]}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-forward" size={23} color="#FFFFFF" />
+              </TouchableOpacity>
+            </>
           ) : null}
 
           {/* Top Floating Action Buttons */}
@@ -578,10 +891,21 @@ export default function VendorDetailScreen({ navigation, route }) {
           </View>
 
           {/* Status Badge */}
-          <View style={styles.statusPill}>
-            <View style={styles.liveDot} />
+          <View
+            style={[
+              styles.statusPill,
+              !isAcceptingOrders && styles.statusPillClosed,
+              { top: insets.top + 56 },
+            ]}
+          >
+            <View
+              style={[
+                styles.liveDot,
+                !isAcceptingOrders && styles.liveDotClosed,
+              ]}
+            />
             <AppText style={styles.statusPillText}>
-              {vendor.isOnline ? 'Accepting orders' : 'Currently offline'}
+              {isAcceptingOrders ? 'Accepting orders' : 'Currently unavailable'}
             </AppText>
           </View>
 
@@ -696,7 +1020,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                   <TouchableOpacity
                     key={cat.id || cat._id || idx}
                     style={styles.catPill}
-                    onPress={handleVisitMenu}
+                    onPress={() => handleVisitMenu(cat.id || cat._id)}
                     activeOpacity={0.7}
                   >
                     <AppText style={styles.catPillText}>{cat.name}</AppText>
@@ -777,6 +1101,159 @@ export default function VendorDetailScreen({ navigation, route }) {
       </View>
 
       <FloatingCartBar />
+
+      <Modal
+        visible={galleryViewerVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={closeGalleryViewer}
+        onShow={() =>
+          viewerScrollRef.current?.scrollTo({
+            x: activeGalleryIndexRef.current * screenWidth,
+            animated: false,
+          })
+        }
+      >
+        <View style={styles.viewerRoot}>
+          <StatusBar
+            barStyle="light-content"
+            translucent
+            backgroundColor="transparent"
+          />
+          {galleryImages.length ? (
+            <ScrollView
+              ref={viewerScrollRef}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              scrollEnabled={galleryImages.length > 1}
+              onScrollBeginDrag={pauseAutoSlide}
+              onMomentumScrollEnd={event => {
+                const nextIndex = Math.round(
+                  event.nativeEvent.contentOffset.x / screenWidth,
+                );
+                setGalleryIndex(nextIndex);
+                galleryScrollRef.current?.scrollTo({
+                  x: nextIndex * galleryWidth,
+                  animated: false,
+                });
+              }}
+              style={styles.viewerScroll}
+            >
+              {galleryImages.map((image, index) => {
+                const imageKey = `gallery:${image.uri}`;
+                const imageUri = resolveGalleryImageUri(index);
+                const imageSourceKey =
+                  imageUri === image.uri ? imageKey : avatarImageKey;
+                return (
+                  <View
+                    key={`viewer-${image.uri}-${index}`}
+                    style={[
+                      styles.viewerSlide,
+                      { width: screenWidth, height: screenHeight },
+                    ]}
+                  >
+                    {imageUri ? (
+                      <>
+                        <Image
+                          source={{ uri: imageUri }}
+                          style={styles.viewerImage}
+                          resizeMode="contain"
+                          accessibilityLabel={image.altText}
+                          onLoad={() =>
+                            setLoadingImages(previous => ({
+                              ...previous,
+                              [imageSourceKey]: false,
+                            }))
+                          }
+                          onError={() => {
+                            setLoadingImages(previous => ({
+                              ...previous,
+                              [imageSourceKey]: false,
+                            }));
+                            setFailedImages(previous => ({
+                              ...previous,
+                              [imageSourceKey]: true,
+                            }));
+                          }}
+                        />
+                        {loadingImages[imageSourceKey] !== false ? (
+                          <ActivityIndicator
+                            pointerEvents="none"
+                            color="#FFFFFF"
+                            style={styles.viewerLoading}
+                          />
+                        ) : null}
+                      </>
+                    ) : (
+                      <View style={styles.viewerPlaceholder}>
+                        <Ionicons
+                          name={isTiffinHouse ? 'home-outline' : 'restaurant-outline'}
+                          size={48}
+                          color="#FFFFFF"
+                        />
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+          <View
+            style={[
+              styles.viewerHeader,
+              { paddingTop: insets.top + 10 },
+            ]}
+          >
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Close gallery"
+              onPress={closeGalleryViewer}
+              style={styles.viewerCloseButton}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close" size={24} color="#FFFFFF" />
+            </TouchableOpacity>
+            <View style={styles.viewerCounter}>
+              <AppText style={styles.viewerCounterText}>
+                {activeGalleryIndex + 1} / {galleryImages.length}
+              </AppText>
+            </View>
+          </View>
+          {galleryImages.length > 1 ? (
+            <>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Previous full-screen image"
+                onPress={() => {
+                  pauseAutoSlide();
+                  goToGalleryImage(
+                    (activeGalleryIndex - 1 + galleryImages.length) %
+                      galleryImages.length,
+                  );
+                }}
+                style={[styles.viewerArrow, styles.viewerArrowLeft]}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Next full-screen image"
+                onPress={() => {
+                  pauseAutoSlide();
+                  goToGalleryImage((activeGalleryIndex + 1) % galleryImages.length);
+                }}
+                style={[styles.viewerArrow, styles.viewerArrowRight]}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="chevron-forward" size={26} color="#FFFFFF" />
+              </TouchableOpacity>
+            </>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -820,6 +1297,47 @@ const createStyles = (COLORS, isDark) =>
       justifyContent: 'center',
       padding: 24,
     },
+    skeletonContent: {
+      width: '100%',
+      maxWidth: 520,
+      marginBottom: 22,
+      gap: 12,
+    },
+    skeletonHero: {
+      height: 210,
+      borderRadius: 24,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    skeletonTitle: {
+      width: '68%',
+      height: 22,
+      marginTop: 10,
+      borderRadius: 8,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    skeletonSubtitle: {
+      width: '46%',
+      height: 14,
+      borderRadius: 7,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    skeletonMetrics: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 8,
+    },
+    skeletonMetric: {
+      flex: 1,
+      height: 68,
+      borderRadius: 16,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    skeletonCard: {
+      height: 92,
+      marginTop: 4,
+      borderRadius: 18,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
     loadingText: {
       marginTop: 12,
       fontSize: 14,
@@ -840,8 +1358,14 @@ const createStyles = (COLORS, isDark) =>
     // Hero
     heroSection: {
       position: 'relative',
-      width: '100%',
-      height: 280,
+      alignSelf: 'center',
+      marginTop: 8,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    galleryClip: {
+      ...StyleSheet.absoluteFillObject,
+      borderRadius: 26,
+      overflow: 'hidden',
       backgroundColor: COLORS.surfaceSubtle,
     },
     heroImage: {
@@ -858,21 +1382,37 @@ const createStyles = (COLORS, isDark) =>
       justifyContent: 'center',
       backgroundColor: COLORS.primaryLight,
     },
+    imageLoadingOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(255,255,255,0.12)',
+    },
     heroGradient: {
       ...StyleSheet.absoluteFillObject,
     },
-    galleryPagination: {
+    galleryControls: {
       position: 'absolute',
-      bottom: 20,
-      left: 16,
+      bottom: 14,
+      left: 14,
+      right: 14,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
+      justifyContent: 'space-between',
+    },
+    galleryPagination: {
+      flexDirection: 'row',
+      alignItems: 'center',
       maxWidth: '60%',
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: 'rgba(0,0,0,0.42)',
+      paddingHorizontal: 7,
+      borderRadius: 18,
+      backgroundColor: 'rgba(0,0,0,0.38)',
+    },
+    galleryDotTouchTarget: {
+      minWidth: 26,
+      height: 30,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     galleryDot: {
       width: 6,
@@ -881,8 +1421,43 @@ const createStyles = (COLORS, isDark) =>
       backgroundColor: 'rgba(255,255,255,0.55)',
     },
     galleryDotActive: {
-      width: 16,
+      width: 15,
       backgroundColor: '#FFFFFF',
+    },
+    galleryCounter: {
+      minHeight: 34,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingHorizontal: 11,
+      borderRadius: 18,
+      backgroundColor: 'rgba(0,0,0,0.48)',
+    },
+    galleryCounterText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    galleryArrow: {
+      position: 'absolute',
+      top: '50%',
+      width: 44,
+      height: 44,
+      marginTop: -22,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(0,0,0,0.38)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.26)',
+    },
+    galleryArrowLeft: {
+      left: 10,
+    },
+    galleryArrowRight: {
+      right: 10,
     },
     floatingHeader: {
       position: 'absolute',
@@ -905,9 +1480,90 @@ const createStyles = (COLORS, isDark) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    viewerRoot: {
+      flex: 1,
+      backgroundColor: '#050505',
+    },
+    viewerScroll: {
+      flex: 1,
+    },
+    viewerSlide: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#050505',
+    },
+    viewerImage: {
+      width: '100%',
+      height: '100%',
+    },
+    viewerLoading: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    viewerPlaceholder: {
+      flex: 1,
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    viewerHeader: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 2,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+    },
+    viewerCloseButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(35,35,35,0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.2)',
+    },
+    viewerCounter: {
+      minWidth: 62,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      backgroundColor: 'rgba(35,35,35,0.72)',
+    },
+    viewerCounterText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    viewerArrow: {
+      position: 'absolute',
+      top: '50%',
+      width: 48,
+      height: 48,
+      marginTop: -24,
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(35,35,35,0.62)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.18)',
+    },
+    viewerArrowLeft: {
+      left: 16,
+    },
+    viewerArrowRight: {
+      right: 16,
+    },
     statusPill: {
       position: 'absolute',
-      bottom: 20,
       right: 16,
       flexDirection: 'row',
       alignItems: 'center',
@@ -919,11 +1575,17 @@ const createStyles = (COLORS, isDark) =>
       borderWidth: 1,
       borderColor: 'rgba(255,255,255,0.2)',
     },
+    statusPillClosed: {
+      backgroundColor: 'rgba(55, 65, 81, 0.94)',
+    },
     liveDot: {
       width: 8,
       height: 8,
       borderRadius: 4,
       backgroundColor: '#4ADE80',
+    },
+    liveDotClosed: {
+      backgroundColor: '#FBBF24',
     },
     statusPillText: {
       color: '#FFFFFF',
@@ -961,14 +1623,24 @@ const createStyles = (COLORS, isDark) =>
     // Info Container
     infoContainer: {
       marginTop: 42,
-      paddingHorizontal: 20,
-      gap: 20,
+      paddingHorizontal: 16,
+      gap: 14,
     },
     titleRow: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       justifyContent: 'space-between',
       gap: 12,
+      padding: 17,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      backgroundColor: COLORS.surface,
+      shadowColor: COLORS.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.14 : 0.045,
+      shadowRadius: 9,
+      elevation: 2,
     },
     titleCol: {
       flex: 1,
@@ -990,9 +1662,11 @@ const createStyles = (COLORS, isDark) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-around',
-      backgroundColor: COLORS.surfaceSubtle,
+      backgroundColor: COLORS.surface,
       borderRadius: 20,
-      paddingVertical: 16,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      paddingVertical: 15,
       paddingHorizontal: 8,
     },
     metricItem: {
@@ -1051,10 +1725,12 @@ const createStyles = (COLORS, isDark) =>
     },
     // Contact & Address
     contactCard: {
-      backgroundColor: COLORS.surfaceSubtle,
+      backgroundColor: COLORS.surface,
       borderRadius: 20,
       padding: 16,
       gap: 14,
+      borderWidth: 1,
+      borderColor: COLORS.border,
     },
     contactRow: {
       flexDirection: 'row',
@@ -1091,10 +1767,12 @@ const createStyles = (COLORS, isDark) =>
     },
     // Details
     detailsCard: {
-      backgroundColor: COLORS.surfaceSubtle,
+      backgroundColor: COLORS.surface,
       borderRadius: 20,
       padding: 18,
       gap: 12,
+      borderWidth: 1,
+      borderColor: COLORS.border,
     },
     sectionHeading: {
       fontSize: 15,
@@ -1120,6 +1798,11 @@ const createStyles = (COLORS, isDark) =>
     // Categories
     categorySection: {
       gap: 12,
+      padding: 16,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      backgroundColor: COLORS.surface,
     },
     categoriesPillContainer: {
       flexDirection: 'row',

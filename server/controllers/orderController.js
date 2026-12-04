@@ -1089,15 +1089,47 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
       _id: { $in: parent.subOrders || [] },
     })
       .populate("customer", "firstName lastName phone email")
-      .populate("vendor", "businessName address")
-      .populate("rider", "firstName lastName phone")
+      .populate("rider", "firstName lastName phone profileImage currentLocation")
       .lean();
+    const vendorIds = subOrders
+      .filter((subOrder) => subOrder.vendorType !== "tiffinHouse")
+      .map((subOrder) => subOrder.vendor)
+      .filter(Boolean);
+    const tiffinHouseIds = subOrders
+      .filter((subOrder) => subOrder.vendorType === "tiffinHouse")
+      .map((subOrder) => subOrder.vendor)
+      .filter(Boolean);
+    const [vendors, tiffinHouses] = await Promise.all([
+      vendorIds.length
+        ? Vendor.find({ _id: { $in: vendorIds } })
+            .select("businessName address location latitude longitude")
+            .lean()
+        : [],
+      tiffinHouseIds.length
+        ? TiffinHouse.find({ _id: { $in: tiffinHouseIds } })
+            .select("businessName address location latitude longitude")
+            .lean()
+        : [],
+    ]);
+    const vendorById = new Map(
+      vendors.map((vendor) => [String(vendor._id), vendor]),
+    );
+    const tiffinHouseById = new Map(
+      tiffinHouses.map((house) => [String(house._id), house]),
+    );
+    const subOrdersWithVendors = subOrders.map((subOrder) => ({
+      ...subOrder,
+      vendor:
+        subOrder.vendorType === "tiffinHouse"
+          ? tiffinHouseById.get(String(subOrder.vendor)) || subOrder.vendor
+          : vendorById.get(String(subOrder.vendor)) || subOrder.vendor,
+    }));
 
     return res.status(200).json({
       success: true,
       data: {
         order: parent,
-        subOrders,
+        subOrders: subOrdersWithVendors,
       },
     });
   }
@@ -1105,8 +1137,7 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
   // Otherwise, check normal Order
   const order = await Order.findById(orderId)
     .populate("customer", "firstName lastName phone email")
-    .populate("vendor", "businessName address")
-    .populate("rider", "firstName lastName phone");
+    .populate("rider", "firstName lastName phone profileImage currentLocation");
 
   if (!order) {
     throw new ApiError(404, "Order not found");
@@ -1119,6 +1150,12 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
   ) {
     throw new ApiError(403, "You are not authorized to view this order");
   }
+
+  const VendorModel = order.vendorType === "tiffinHouse" ? TiffinHouse : Vendor;
+  const vendor = await VendorModel.findById(order.vendor)
+    .select("businessName address location latitude longitude")
+    .lean();
+  if (vendor) order.vendor = vendor;
 
   return res.status(200).json({
     success: true,

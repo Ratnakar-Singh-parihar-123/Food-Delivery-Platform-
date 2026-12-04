@@ -1,16 +1,20 @@
 import AppText from '../../components/common/AppText';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { View, StyleSheet, ScrollView, SafeAreaView, StatusBar, Pressable, TouchableOpacity } from "react-native";
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useFocusEffect } from '@react-navigation/native';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
+import { useAppUI } from '../../context/AppUIContext';
 
 export default function CheckoutScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
-  const [selectedAddress, setSelectedAddress] = useState(null);
+  const {
+    selectedAddress,
+    setSelectedAddress,
+  } = useAppUI();
 
   useFocusEffect(
     React.useCallback(() => {
@@ -18,7 +22,7 @@ export default function CheckoutScreen({ navigation, route }) {
         setSelectedAddress(route.params.selectedAddress);
         navigation.setParams({ selectedAddress: undefined });
       }
-    }, [navigation, route.params?.selectedAddress]),
+    }, [navigation, route.params?.selectedAddress, setSelectedAddress]),
   );
 
   // ─── Extract order data from route params (from Cart) ──

@@ -1,14 +1,15 @@
 // screens/TrackOrderScreen.js
 import AppText from '../components/common/AppText';
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
-import { View, Pressable, ScrollView, StatusBar, StyleSheet, Alert, ActivityIndicator } from "react-native";
+import { View, Pressable, ScrollView, StatusBar, StyleSheet, Alert, ActivityIndicator, Platform } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { format } from 'date-fns';
 import { getOrderDetails, cancelOrder } from '../api/customerApi';
 import { socket } from '../services/socket.js';
 import { useAppTheme } from '../theme/ThemeContext';
+import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import {
   getFoodFallbackImage,
@@ -85,6 +86,7 @@ const getValidCoordinatePair = coordinates => {
   return (
     Number.isFinite(longitude) &&
     Number.isFinite(latitude) &&
+    (longitude !== 0 || latitude !== 0) &&
     longitude >= -180 &&
     longitude <= 180 &&
     latitude >= -90 &&
@@ -92,6 +94,35 @@ const getValidCoordinatePair = coordinates => {
   )
     ? [longitude, latitude]
     : null;
+};
+
+const getRiderLocation = rider => {
+  const coordinates = getValidCoordinatePair(
+    rider?.currentLocation?.coordinates,
+  );
+  return coordinates
+    ? { longitude: coordinates[0], latitude: coordinates[1] }
+    : null;
+};
+
+const getAddressCoordinatePair = address =>
+  getValidCoordinatePair(address?.location?.coordinates);
+
+const getVendorCoordinatePair = vendor =>
+  getValidCoordinatePair(
+    vendor?.address?.location?.coordinates ||
+      vendor?.location?.coordinates ||
+      [vendor?.longitude, vendor?.latitude],
+  );
+
+const getOrderRiderLocations = (order, subOrders = []) => {
+  const locations = {};
+  [...(order ? [order] : []), ...subOrders].forEach(trackedOrder => {
+    const id = trackedOrder?._id || trackedOrder?.id;
+    const location = getRiderLocation(trackedOrder?.rider);
+    if (id && location) locations[String(id)] = location;
+  });
+  return locations;
 };
 
 export default function TrackOrderScreen({ navigation, route }) {
@@ -103,12 +134,27 @@ export default function TrackOrderScreen({ navigation, route }) {
   const [order, setOrder] = useState(initialOrder || null);
   const [subOrders, setSubOrders] = useState(route.params?.subOrders || []);
   const [loading, setLoading] = useState(!initialOrder);
+  const [loadingLocations, setLoadingLocations] = useState(Boolean(orderId));
   const [loadingSubOrders, setLoadingSubOrders] = useState(
     Boolean(initialOrder?.vendors?.length && !route.params?.subOrders?.length),
   );
   const [subOrderError, setSubOrderError] = useState('');
-  const [riderLocation, setRiderLocation] = useState(null);
+  const [riderLocations, setRiderLocations] = useState(() =>
+    getOrderRiderLocations(initialOrder, route.params?.subOrders || []),
+  );
+  const [liveRiderOrderIds, setLiveRiderOrderIds] = useState({});
   const pollInterval = useRef(null);
+  const trackingRoomIds = useMemo(
+    () =>
+      [...new Set([
+        orderId,
+        ...subOrders.map(subOrder => subOrder?._id || subOrder?.id),
+      ])]
+        .filter(Boolean)
+        .map(String),
+    [orderId, subOrders],
+  );
+  const trackingRoomKey = trackingRoomIds.join('|');
 
   // ─── Socket listeners ──────────────────────────────────
   useEffect(() => {
@@ -119,14 +165,15 @@ export default function TrackOrderScreen({ navigation, route }) {
       return undefined;
     }
 
-    let orderRoomJoined = false;
+    const roomIds = trackingRoomKey.split('|').filter(Boolean);
+    let orderRoomsJoined = false;
     const joinOrderRoom = () => {
-      if (orderRoomJoined) return;
-      orderRoomJoined = true;
-      socket.emit('join-order', orderId);
+      if (orderRoomsJoined) return;
+      orderRoomsJoined = true;
+      roomIds.forEach(id => socket.emit('join-order', id));
     };
     const onSocketDisconnect = () => {
-      orderRoomJoined = false;
+      orderRoomsJoined = false;
     };
     socket.on('connect', joinOrderRoom);
     socket.on('disconnect', onSocketDisconnect);
@@ -134,8 +181,20 @@ export default function TrackOrderScreen({ navigation, route }) {
 
     // Order status updates
     const onOrderUpdate = updatedOrder => {
-      setOrder(updatedOrder);
+      const updatedId = String(updatedOrder?._id || updatedOrder?.id || '');
+      if (updatedId === String(orderId)) {
+        setOrder(updatedOrder);
+      } else {
+        setSubOrders(current =>
+          current.map(subOrder =>
+            String(subOrder?._id || subOrder?.id) === updatedId
+              ? { ...subOrder, ...updatedOrder }
+              : subOrder,
+          ),
+        );
+      }
       if (
+        updatedId === String(orderId) &&
         ['delivered', 'cancelled', 'rejected'].includes(updatedOrder.status)
       ) {
         if (pollInterval.current) clearInterval(pollInterval.current);
@@ -149,12 +208,20 @@ export default function TrackOrderScreen({ navigation, route }) {
         data?.longitude,
         data?.latitude,
       ]);
-      if (coordinates) {
-        setRiderLocation({
+      const updatedId = data?.orderId
+        ? String(data.orderId)
+        : roomIds.length === 1
+          ? roomIds[0]
+          : null;
+      if (!coordinates || !updatedId || !roomIds.includes(updatedId)) return;
+      setRiderLocations(current => ({
+        ...current,
+        [updatedId]: {
           latitude: coordinates[1],
           longitude: coordinates[0],
-        });
-      }
+        },
+      }));
+      setLiveRiderOrderIds(current => ({ ...current, [updatedId]: true }));
     };
     socket.on('rider:location', onRiderLocation);
 
@@ -163,9 +230,11 @@ export default function TrackOrderScreen({ navigation, route }) {
       socket.off('rider:location', onRiderLocation);
       socket.off('connect', joinOrderRoom);
       socket.off('disconnect', onSocketDisconnect);
-      if (socket.connected) socket.emit('leave-order', orderId);
+      if (socket.connected) {
+        roomIds.forEach(id => socket.emit('leave-order', id));
+      }
     };
-  }, [orderId]);
+  }, [orderId, trackingRoomKey]);
 
   // ─── Polling fallback ──────────────────────────────────
   const fetchOrderDetails = useCallback(async () => {
@@ -177,8 +246,10 @@ export default function TrackOrderScreen({ navigation, route }) {
       }
       const res = await getOrderDetails(orderId);
       const updated = res.data.order;
+      const updatedSubOrders = res.data.subOrders || [];
       setOrder(updated);
-      setSubOrders(res.data.subOrders || []);
+      setSubOrders(updatedSubOrders);
+      setRiderLocations(getOrderRiderLocations(updated, updatedSubOrders));
       if (['delivered', 'cancelled', 'rejected'].includes(updated.status)) {
         if (pollInterval.current) clearInterval(pollInterval.current);
       }
@@ -192,6 +263,7 @@ export default function TrackOrderScreen({ navigation, route }) {
     } finally {
       setLoadingSubOrders(false);
       setLoading(false);
+      setLoadingLocations(false);
     }
   }, [order?.vendors?.length, orderId, subOrders.length]);
 
@@ -256,7 +328,8 @@ export default function TrackOrderScreen({ navigation, route }) {
         navigation={navigation}
         order={order}
         subOrders={subOrders}
-        loading={loadingSubOrders}
+        riderLocations={riderLocations}
+        loading={loadingSubOrders || loadingLocations}
         error={subOrderError}
         onRefresh={fetchOrderDetails}
         onCancel={handleCancel}
@@ -275,20 +348,47 @@ export default function TrackOrderScreen({ navigation, route }) {
   const orderItems = getOrderItems(order);
 
   // ─── Map coordinates ───────────────────────────────────
-  const vendorCoords = order.vendor?.address?.location?.coordinates;
-  const customerCoords = order.deliveryAddress?.location?.coordinates;
-  const validVendorCoords = getValidCoordinatePair(vendorCoords);
-  const validCustomerCoords = getValidCoordinatePair(customerCoords);
-  const hasMapCoordinates = Boolean(validVendorCoords && validCustomerCoords);
-  const [vendorLng = 0, vendorLat = 0] = validVendorCoords || [];
-  const [customerLng = 0, customerLat = 0] = validCustomerCoords || [];
-
-  const mapRegion = {
-    latitude: (vendorLat + customerLat) / 2,
-    longitude: (vendorLng + customerLng) / 2,
-    latitudeDelta: 0.03,
-    longitudeDelta: 0.03,
-  };
+  const riderLocation =
+    riderLocations[String(orderId)] || getRiderLocation(order.rider);
+  const riderIsLive = Boolean(liveRiderOrderIds[String(orderId)]);
+  const riderName = [order.rider?.firstName, order.rider?.lastName]
+    .filter(Boolean)
+    .join(' ');
+  const validVendorCoords = getVendorCoordinatePair(order.vendor);
+  const validCustomerCoords = getAddressCoordinatePair(order.deliveryAddress);
+  const mapMarkers = [
+    validVendorCoords && {
+      id: 'vendor',
+      type: 'restaurant',
+      coordinate: {
+        longitude: validVendorCoords[0],
+        latitude: validVendorCoords[1],
+      },
+    },
+    validCustomerCoords && {
+      id: 'customer',
+      type: 'customer',
+      coordinate: {
+        longitude: validCustomerCoords[0],
+        latitude: validCustomerCoords[1],
+      },
+    },
+    isActive &&
+      riderLocation && {
+        id: 'rider',
+        type: 'rider',
+        coordinate: riderLocation,
+      },
+  ].filter(Boolean);
+  const mapRoute =
+    validCustomerCoords && riderLocation
+      ? [riderLocation, { longitude: validCustomerCoords[0], latitude: validCustomerCoords[1] }]
+      : validVendorCoords && validCustomerCoords
+        ? [
+            { longitude: validVendorCoords[0], latitude: validVendorCoords[1] },
+            { longitude: validCustomerCoords[0], latitude: validCustomerCoords[1] },
+          ]
+        : [];
   const updatedTime = formatOrderTime(order.updatedAt);
   const estimatedDeliveryTime = formatOrderTime(order.estimatedDeliveryAt);
 
@@ -301,53 +401,11 @@ export default function TrackOrderScreen({ navigation, route }) {
 
       <View style={styles.container}>
         <View style={styles.mapContainer}>
-          {hasMapCoordinates ? (
-            <MapView
-              provider={PROVIDER_GOOGLE}
-              style={{ flex: 1 }}
-              region={mapRegion}
-              customMapStyle={isDark ? DARK_MAP_STYLE : undefined}
-              showsUserLocation={false}
-              showsMyLocationButton={false}
-            >
-              <Marker
-                coordinate={{ latitude: vendorLat, longitude: vendorLng }}
-              >
-                <View style={styles.restaurantMarker}>
-                  <Ionicons name="restaurant" size={18} color={colors.onPrimary} />
-                </View>
-              </Marker>
-
-              <Marker
-                coordinate={{ latitude: customerLat, longitude: customerLng }}
-              >
-                <View style={styles.customerMarker}>
-                  <Ionicons name="home" size={18} color={colors.onPrimary} />
-                </View>
-              </Marker>
-
-              {isActive && riderLocation ? (
-                <Marker
-                  coordinate={{
-                    latitude: riderLocation.latitude,
-                    longitude: riderLocation.longitude,
-                  }}
-                >
-                  <View style={styles.riderMarker}>
-                    <Ionicons name="bicycle" size={20} color={colors.onPrimary} />
-                  </View>
-                </Marker>
-              ) : null}
-            </MapView>
-          ) : (
-            <View style={styles.mapUnavailable}>
-              <AppText style={styles.mapUnavailableText}>
-                Live route is unavailable for this order.
-              </AppText>
-            </View>
-          )}
-
-          {hasMapCoordinates ? <View style={styles.mapFade} /> : null}
+          <TrackingMap
+            markers={mapMarkers}
+            routes={mapRoute.length ? [mapRoute] : []}
+            loading={loadingLocations}
+          />
 
           {/* Top Header Overlay */}
           <View style={styles.topHeader}>
@@ -370,7 +428,7 @@ export default function TrackOrderScreen({ navigation, route }) {
             <View style={styles.mapStatus}>
               <View style={styles.mapStatusIcon}>
                 <Ionicons
-                  name={riderLocation ? 'bicycle' : 'time-outline'}
+                  name={riderIsLive ? 'bicycle' : 'time-outline'}
                   size={18}
                   color={colors.onPrimary}
                 />
@@ -393,14 +451,18 @@ export default function TrackOrderScreen({ navigation, route }) {
                     ? 'On the way'
                     : 'Status'}
                 </AppText>
-                <AppText style={styles.mapStatusSubtitle}>
-                  {updatedTime ? `Updated ${updatedTime}` : 'Update time unavailable'}
+                <AppText style={styles.mapStatusSubtitle} numberOfLines={1}>
+                  {riderName
+                    ? `${riderName}${updatedTime ? ` · Updated ${updatedTime}` : ''}`
+                    : updatedTime
+                      ? `Updated ${updatedTime}`
+                      : 'Update time unavailable'}
                 </AppText>
               </View>
               <View style={styles.liveBadge}>
-                {riderLocation ? <View style={styles.liveDot} /> : null}
+                {riderIsLive ? <View style={styles.liveDot} /> : null}
                 <AppText style={styles.liveText}>
-                  {riderLocation ? 'LIVE' : 'STATUS'}
+                  {riderIsLive ? 'LIVE' : 'STATUS'}
                 </AppText>
               </View>
             </View>
@@ -596,7 +658,7 @@ export default function TrackOrderScreen({ navigation, route }) {
                   <View style={styles.divider} />
                   <InfoRow
                     label="Payment"
-                    value={`${order.payment?.method || 'Unknown'} · ${
+                    value={`${getPaymentMethodLabel(order.payment?.method)} · ${
                       order.payment?.status || 'unknown'
                     }`}
                   />
@@ -621,12 +683,209 @@ export default function TrackOrderScreen({ navigation, route }) {
   );
 }
 
-// ─── Helper Components (unchanged) ──────────────────────
+function getMapRegion(markers) {
+  const coordinates = markers.map(marker => marker.coordinate);
+  const latitudes = coordinates.map(point => point.latitude);
+  const longitudes = coordinates.map(point => point.longitude);
+  const minLatitude = Math.min(...latitudes);
+  const maxLatitude = Math.max(...latitudes);
+  const minLongitude = Math.min(...longitudes);
+  const maxLongitude = Math.max(...longitudes);
+  return {
+    latitude: (minLatitude + maxLatitude) / 2,
+    longitude: (minLongitude + maxLongitude) / 2,
+    latitudeDelta: Math.max((maxLatitude - minLatitude) * 1.6, 0.012),
+    longitudeDelta: Math.max((maxLongitude - minLongitude) * 1.6, 0.012),
+  };
+}
+
+function TrackingMap({ markers, routes, loading = false }) {
+  const { colors, isDark } = useAppTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const mapRef = useRef(null);
+  const mapReady = useRef(false);
+  const riderMarkerRefs = useRef({});
+  const lastRiderCoordinates = useRef({});
+  const initialRiderCoordinates = useRef({});
+  const staticMarkers = markers.filter(marker => marker.type !== 'rider');
+  const riderMarkers = markers.filter(marker => marker.type === 'rider');
+  riderMarkers.forEach(marker => {
+    if (!initialRiderCoordinates.current[marker.id]) {
+      initialRiderCoordinates.current[marker.id] = marker.coordinate;
+    }
+  });
+  const fitMarkers = [
+    ...staticMarkers,
+    ...riderMarkers.map(marker => ({
+      ...marker,
+      coordinate: initialRiderCoordinates.current[marker.id],
+    })),
+  ];
+  const fitKey = JSON.stringify(
+    fitMarkers.map(({ coordinate }) => coordinate),
+  );
+  const fitCoordinates = useMemo(() => JSON.parse(fitKey), [fitKey]);
+  const initialRegion = getMapRegion(fitMarkers);
+  const riderCoordinatesKey = JSON.stringify(
+    markers
+      .filter(marker => marker.type === 'rider')
+      .map(marker => [marker.id, marker.coordinate]),
+  );
+  const riderMarkerCoordinates = useMemo(
+    () => JSON.parse(riderCoordinatesKey),
+    [riderCoordinatesKey],
+  );
+
+  const fitMap = useCallback(() => {
+    if (!mapReady.current || !mapRef.current || !fitCoordinates.length) return;
+    if (fitCoordinates.length > 1) {
+      mapRef.current.fitToCoordinates(fitCoordinates, {
+        edgePadding: { top: 72, right: 48, bottom: 92, left: 48 },
+        animated: true,
+      });
+    } else {
+      mapRef.current.animateToRegion(
+        getMapRegion([{ coordinate: fitCoordinates[0] }]),
+        350,
+      );
+    }
+  }, [fitCoordinates]);
+
+  useEffect(() => {
+    if (mapReady.current) fitMap();
+  }, [fitMap]);
+
+  useEffect(() => {
+    riderMarkerCoordinates.forEach(([id, coordinate]) => {
+      const previous = lastRiderCoordinates.current[id];
+      const markerRef = riderMarkerRefs.current[id];
+      if (
+        previous &&
+        Platform.OS === 'android' &&
+        typeof markerRef?.animateMarkerToCoordinate === 'function' &&
+        (previous.latitude !== coordinate.latitude ||
+          previous.longitude !== coordinate.longitude)
+      ) {
+        markerRef.animateMarkerToCoordinate(coordinate, 700);
+      }
+      lastRiderCoordinates.current[id] = coordinate;
+    });
+  }, [riderMarkerCoordinates]);
+
+  if (!markers.length) {
+    return (
+      <View style={styles.mapUnavailable}>
+        {loading ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : (
+          <Ionicons
+            name="location-outline"
+            size={28}
+            color={colors.muted}
+          />
+        )}
+        <AppText style={styles.mapUnavailableText}>
+          {loading
+            ? 'Loading delivery locations...'
+            : 'Location details are not available for this order.'}
+        </AppText>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.trackingMapFrame}>
+      <MapView
+        ref={mapRef}
+        provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+        style={StyleSheet.absoluteFillObject}
+        initialRegion={initialRegion}
+        customMapStyle={
+          Platform.OS === 'android' && isDark ? DARK_MAP_STYLE : undefined
+        }
+        showsUserLocation={false}
+        showsMyLocationButton={false}
+        showsCompass
+        onMapReady={() => {
+          mapReady.current = true;
+          fitMap();
+        }}
+      >
+        {routes.map((coordinates, index) =>
+          coordinates.length > 1 ? (
+            <Polyline
+              key={`route-${index}`}
+              coordinates={coordinates}
+              strokeColor={colors.primary}
+              strokeWidth={4}
+              lineCap="round"
+              lineJoin="round"
+            />
+          ) : null,
+        )}
+        {markers.map(marker => {
+          const icon =
+            marker.type === 'restaurant'
+              ? 'restaurant'
+              : marker.type === 'rider'
+                ? 'bicycle'
+                : 'home';
+          const markerStyle =
+            marker.type === 'restaurant'
+              ? styles.restaurantMarker
+              : marker.type === 'rider'
+                ? styles.riderMarker
+                : styles.customerMarker;
+          const markerRef = riderMarkerRefs.current[marker.id];
+          const coordinate =
+            marker.type === 'rider' &&
+            Platform.OS === 'android' &&
+            typeof markerRef?.animateMarkerToCoordinate === 'function'
+              ? lastRiderCoordinates.current[marker.id] || marker.coordinate
+              : marker.coordinate;
+          return (
+            <Marker
+              key={marker.id}
+              ref={
+                marker.type === 'rider'
+                  ? ref => {
+                      riderMarkerRefs.current[marker.id] = ref;
+                    }
+                  : undefined
+              }
+              coordinate={coordinate}
+              title={marker.title}
+            >
+              <View style={markerStyle}>
+                <Ionicons
+                  name={icon}
+                  size={marker.type === 'rider' ? 20 : 18}
+                  color={colors.onPrimary}
+                />
+              </View>
+            </Marker>
+          );
+        })}
+      </MapView>
+      {loading ? (
+        <View style={styles.mapLoadingOverlay}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <AppText style={styles.mapLoadingText}>
+            Updating delivery locations
+          </AppText>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// ─── Helper Components ──────────────────────────────────
 
 function ParentOrderTracking({
   navigation,
   order,
   subOrders,
+  riderLocations,
   loading,
   error,
   onRefresh,
@@ -635,10 +894,60 @@ function ParentOrderTracking({
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const canCancel = ['placed', 'partially_cancelled'].includes(order.status);
+  const assignedRiderCount = subOrders.filter(subOrder => subOrder.rider).length;
   const paymentStatus =
     order.payment?.method === 'cash' && order.payment?.status === 'pending'
       ? 'Due on delivery'
       : order.payment?.status || 'unknown';
+  const parentDestination = getAddressCoordinatePair(order.deliveryAddress);
+  const parentMapMarkers = [
+    parentDestination && {
+      id: 'customer',
+      type: 'customer',
+      coordinate: {
+        longitude: parentDestination[0],
+        latitude: parentDestination[1],
+      },
+    },
+    ...subOrders.flatMap((subOrder, index) => {
+      const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
+      const orderId = String(subOrder._id || subOrder.id || index);
+      const riderLocation =
+        riderLocations[orderId] || getRiderLocation(subOrder.rider);
+      return [
+        vendorCoordinates && {
+          id: `vendor-${orderId}`,
+          type: 'restaurant',
+          coordinate: {
+            longitude: vendorCoordinates[0],
+            latitude: vendorCoordinates[1],
+          },
+        },
+        riderLocation && {
+          id: `rider-${orderId}`,
+          type: 'rider',
+          coordinate: riderLocation,
+        },
+      ].filter(Boolean);
+    }),
+  ].filter(Boolean);
+  const parentMapRoutes = subOrders.flatMap(subOrder => {
+    const destination =
+      getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
+    const origin =
+      riderLocations[String(subOrder._id || subOrder.id)] ||
+      getRiderLocation(subOrder.rider) ||
+      (() => {
+        const coordinates = getVendorCoordinatePair(subOrder.vendor);
+        return coordinates
+          ? { longitude: coordinates[0], latitude: coordinates[1] }
+          : null;
+      })();
+    return destination && origin ? [[origin, {
+      longitude: destination[0],
+      latitude: destination[1],
+    }]] : [];
+  });
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -665,6 +974,31 @@ function ParentOrderTracking({
           </Pressable>
         </View>
 
+        <View style={styles.parentMapContainer}>
+          <TrackingMap
+            markers={parentMapMarkers}
+            routes={parentMapRoutes}
+            loading={loading}
+          />
+          <View style={styles.parentMapStatus}>
+            <View style={styles.mapStatusIcon}>
+              <Ionicons name="bicycle" size={18} color={colors.onPrimary} />
+            </View>
+            <View style={styles.mapStatusContent}>
+              <AppText style={styles.mapStatusTitle}>
+                {String(order.status || 'unknown').replace(/_/g, ' ')}
+              </AppText>
+              <AppText style={styles.mapStatusSubtitle} numberOfLines={1}>
+                {assignedRiderCount
+                  ? `${assignedRiderCount} delivery ${
+                      assignedRiderCount === 1 ? 'partner' : 'partners'
+                    } assigned`
+                  : 'Waiting for delivery partners'}
+              </AppText>
+            </View>
+          </View>
+        </View>
+
         <View style={styles.parentSummary}>
           <AppText style={styles.parentOrderNumber}>
             {order.orderNumber || 'Order'}
@@ -678,7 +1012,7 @@ function ParentOrderTracking({
           />
           <InfoRow
             label="Payment"
-            value={`${order.payment?.method || 'Unknown'} · ${paymentStatus}`}
+            value={`${getPaymentMethodLabel(order.payment?.method)} · ${paymentStatus}`}
           />
         </View>
 
@@ -690,9 +1024,13 @@ function ParentOrderTracking({
         ) : subOrders.length ? (
           subOrders.map((subOrder, index) => {
             const vendorName =
+              subOrder.vendor?.businessName ||
               order.vendors?.find(
-                vendor => String(vendor.vendorId) === String(subOrder.vendor),
-              )?.businessName || `Vendor order ${index + 1}`;
+                vendor =>
+                  String(vendor.vendorId) ===
+                  String(subOrder.vendor?._id || subOrder.vendor),
+              )?.businessName ||
+              `Vendor order ${index + 1}`;
             return (
               <View key={subOrder._id || index} style={styles.parentVendorCard}>
                 <View style={styles.parentVendorHeader}>
@@ -832,6 +1170,28 @@ const createStyles = colors => {
   container: { flex: 1, backgroundColor: colors.background },
   loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   parentContent: { flexGrow: 1, padding: 18, backgroundColor: BACKGROUND },
+  parentMapContainer: {
+    height: 280,
+    marginBottom: 16,
+    overflow: 'hidden',
+    borderRadius: 22,
+    backgroundColor: colors.elevatedSurface,
+  },
+  parentMapStatus: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    minHeight: 68,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderOverlay,
+    backgroundColor: colors.surfaceOverlay,
+    elevation: 6,
+  },
   parentHeader: {
     marginBottom: 18,
     flexDirection: 'row',
@@ -918,7 +1278,9 @@ const createStyles = colors => {
   },
   parentCancelText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
   mapContainer: {
-    height: '58%',
+    height: '52%',
+    minHeight: 250,
+    maxHeight: 430,
     overflow: 'hidden',
     backgroundColor: colors.elevatedSurface,
   },
@@ -926,7 +1288,26 @@ const createStyles = colors => {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
     padding: 24,
+  },
+  trackingMapFrame: { flex: 1 },
+  mapLoadingOverlay: {
+    position: 'absolute',
+    top: 12,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceOverlay,
+  },
+  mapLoadingText: {
+    color: DARK,
+    fontSize: 11,
+    fontWeight: '700',
   },
   mapUnavailableText: {
     color: MUTED,

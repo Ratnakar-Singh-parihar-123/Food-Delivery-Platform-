@@ -11,7 +11,6 @@ import QuantityStepper from '../components/QuantityStepper';
 import EmptyState from '../components/EmptyState';
 import { useAppUI } from '../context/AppUIContext';
 import { useAppTheme } from '../theme/ThemeContext';
-import { getCustomerProfile } from '../api/customerApi';
 import { getCartBrowseTarget } from '../utils/cartNavigation';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
 
@@ -37,36 +36,23 @@ function CartItemThumbnail({ imageUrl, styles }) {
 export default function CartScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
-  const { addToCart, cartItems, cartTotal, clearCart, decreaseCartItem, removeFromCart } =
-    useAppUI();
-
-  const [selectedAddress, setSelectedAddress] = useState(null);
-
-  // Auto-load default address from profile on mount
-  useEffect(() => {
-    const loadDefaultAddress = async () => {
-      try {
-        const response = await getCustomerProfile();
-        const customer = response?.data?.customer;
-        const addresses = customer?.addresses || [];
-        const defaultAddr = addresses.find(a => a.isDefault) || addresses[0];
-        if (defaultAddr && !selectedAddress) {
-          setSelectedAddress(defaultAddr);
-        }
-      } catch (_) {
-        // Silently fail – user can manually select address
-      }
-    };
-    loadDefaultAddress();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const {
+    addToCart,
+    cartItems,
+    cartTotal,
+    clearCart,
+    decreaseCartItem,
+    removeFromCart,
+    selectedAddress,
+    setSelectedAddress,
+  } = useAppUI();
 
   useEffect(() => {
     if (route.params?.selectedAddress) {
       setSelectedAddress(route.params.selectedAddress);
       navigation.setParams({ selectedAddress: undefined });
     }
-  }, [navigation, route.params?.selectedAddress]);
+  }, [navigation, route.params?.selectedAddress, setSelectedAddress]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -74,7 +60,7 @@ export default function CartScreen({ navigation, route }) {
         setSelectedAddress(route.params.selectedAddress);
         navigation.setParams({ selectedAddress: undefined });
       }
-    }, [navigation, route.params?.selectedAddress]),
+    }, [navigation, route.params?.selectedAddress, setSelectedAddress]),
   );
 
   const openAddressSelection = () => {

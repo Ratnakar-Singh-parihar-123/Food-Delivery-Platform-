@@ -1,12 +1,28 @@
 import AppText from '../components/common/AppText';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useAppUI } from '../context/AppUIContext';
 import { getOrderDetails } from '../api/customerApi';
 import { clearCheckoutAttempt } from '../payments/checkout';
 import { useAppTheme } from '../theme/ThemeContext';
+import usePaymentSuccessSound from '../hooks/usePaymentSuccessSound';
+import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 
 const isTerminalPayment = status =>
   ['paid', 'failed', 'refunded', 'partially_refunded'].includes(status);
@@ -26,6 +42,7 @@ export default function PaymentSuccessScreen({ navigation, route }) {
   const checkingRef = useRef(false);
 
   const scaleAnim = useRef(new Animated.Value(0.4)).current;
+  const ringScaleAnim = useRef(new Animated.Value(0.7)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
   const orderId = order?._id || order?.id;
@@ -39,6 +56,8 @@ export default function PaymentSuccessScreen({ navigation, route }) {
     'partially_refunded',
   ].includes(outcome);
 
+  usePaymentSuccessSound(isVerified);
+
   useEffect(() => {
     Animated.parallel([
       Animated.spring(scaleAnim, {
@@ -47,13 +66,19 @@ export default function PaymentSuccessScreen({ navigation, route }) {
         friction: 6,
         useNativeDriver: true,
       }),
+      Animated.spring(ringScaleAnim, {
+        toValue: 1,
+        tension: 70,
+        friction: 8,
+        useNativeDriver: true,
+      }),
       Animated.timing(opacityAnim, {
         toValue: 1,
         duration: 300,
         useNativeDriver: true,
       }),
     ]).start();
-  }, [opacityAnim, scaleAnim]);
+  }, [opacityAnim, ringScaleAnim, scaleAnim]);
 
   const refreshStatus = useCallback(async () => {
     if (
@@ -126,7 +151,8 @@ export default function PaymentSuccessScreen({ navigation, route }) {
         <View style={styles.center}>
           <AppText style={styles.title}>Order details unavailable</AppText>
           <AppText style={styles.body}>
-            No order was confirmed by the server. Your cart has not been cleared.
+            No order was confirmed by the server. Your cart has not been
+            cleared.
           </AppText>
         </View>
       </SafeAreaView>
@@ -135,7 +161,7 @@ export default function PaymentSuccessScreen({ navigation, route }) {
 
   const isSuccess = isVerified || isCod;
   const title = isVerified
-    ? 'Order Placed & Paid!'
+    ? 'Payment Successful!'
     : isCod
     ? 'Order Placed Successfully!'
     : isFailure
@@ -149,6 +175,27 @@ export default function PaymentSuccessScreen({ navigation, route }) {
     : message || 'Please wait while we confirm your payment status.';
 
   const grandTotal = Number(order.pricing?.grandTotal || order.totalAmount);
+  const paymentReference =
+    order.payment?.transactionId ||
+    order.razorpayPaymentId ||
+    order.payment?.razorpayPaymentId ||
+    '';
+  const estimatedDelivery =
+    order.estimatedDeliveryAt || order.estimatedDelivery?.time || '';
+  const deliveryAddress = order.deliveryAddress;
+  const addressText = deliveryAddress
+    ? [
+        deliveryAddress.addressLine ||
+          deliveryAddress.address ||
+          deliveryAddress.house,
+        deliveryAddress.landmark || deliveryAddress.area,
+        deliveryAddress.city,
+        deliveryAddress.state,
+        deliveryAddress.pincode,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -163,29 +210,47 @@ export default function PaymentSuccessScreen({ navigation, route }) {
         {/* Animated Celebration Icon */}
         <Animated.View
           style={[
-            styles.iconCircle,
+            styles.iconRing,
             {
-              backgroundColor: isSuccess ? colors.success : colors.warning,
-              transform: [{ scale: scaleAnim }],
               opacity: opacityAnim,
+              transform: [{ scale: ringScaleAnim }],
             },
           ]}
         >
-          <Ionicons
-            name={
-              isSuccess
-                ? 'checkmark'
-                : isFailure
-                ? 'close'
-                : 'hourglass-outline'
-            }
-            size={52}
-            color="#FFFFFF"
-          />
+          <Animated.View
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: isSuccess ? colors.success : colors.warning,
+                transform: [{ scale: scaleAnim }],
+              },
+            ]}
+          >
+            <Ionicons
+              name={
+                isSuccess
+                  ? 'checkmark'
+                  : isFailure
+                  ? 'close'
+                  : 'hourglass-outline'
+              }
+              size={52}
+              color="#FFFFFF"
+            />
+          </Animated.View>
         </Animated.View>
 
         <AppText style={styles.title}>{title}</AppText>
         <AppText style={styles.body}>{subtitle}</AppText>
+
+        <View style={styles.amountHero}>
+          <AppText style={styles.amountHeroLabel}>
+            {isVerified ? 'AMOUNT PAID' : 'ORDER TOTAL'}
+          </AppText>
+          <AppText style={styles.amountHeroValue}>
+            ₹{Number.isFinite(grandTotal) ? grandTotal.toFixed(2) : '0.00'}
+          </AppText>
+        </View>
 
         {/* Order Details Card */}
         <View style={styles.card}>
@@ -208,25 +273,29 @@ export default function PaymentSuccessScreen({ navigation, route }) {
           <View style={styles.cardRow}>
             <AppText style={styles.rowLabel}>Payment Method</AppText>
             <AppText style={styles.rowValue}>
-              {isCod ? 'Cash on Delivery (Pending Collection)' : 'Online / UPI'}
+              {getPaymentMethodLabel(
+                order.payment?.method || (isCod ? 'cash' : 'razorpay'),
+              )}
             </AppText>
           </View>
 
-          {order.deliveryAddress ? (
+          {paymentReference ? (
             <View style={styles.cardRow}>
-              <AppText style={styles.rowLabel}>Deliver To</AppText>
-              <AppText numberOfLines={1} style={[styles.rowValue, { maxWidth: '60%' }]}>
-                {order.deliveryAddress.addressLine || order.deliveryAddress.city}
+              <AppText style={styles.rowLabel}>Payment Reference</AppText>
+              <AppText numberOfLines={1} style={[styles.rowValue, styles.reference]}>
+                {paymentReference}
               </AppText>
             </View>
           ) : null}
 
-          <View style={styles.cardRow}>
-            <AppText style={styles.rowLabel}>Amount</AppText>
-            <AppText style={styles.rowPrice}>
-              ₹{Number.isFinite(grandTotal) ? grandTotal.toFixed(2) : '0.00'}
-            </AppText>
-          </View>
+          {estimatedDelivery ? (
+            <View style={styles.cardRow}>
+              <AppText style={styles.rowLabel}>Estimated delivery</AppText>
+              <AppText style={styles.rowValue}>
+                {estimatedDelivery}
+              </AppText>
+            </View>
+          ) : null}
 
           {subOrders.map((subOrder, index) => {
             const vendorName =
@@ -247,11 +316,30 @@ export default function PaymentSuccessScreen({ navigation, route }) {
           })}
         </View>
 
+        {addressText ? (
+          <View style={styles.deliveryCard}>
+            <View style={styles.deliveryIcon}>
+              <Ionicons
+                name="location-outline"
+                size={20}
+                color={colors.primary}
+              />
+            </View>
+            <View style={styles.deliveryContent}>
+              <AppText style={styles.deliveryTitle}>Delivering to</AppText>
+              <AppText style={styles.deliveryAddress}>{addressText}</AppText>
+            </View>
+          </View>
+        ) : null}
+
         {/* Verification Pending notice */}
         {!isVerified && !isCod && !isFailure && (
           <View style={styles.pendingCard}>
             {checking ? (
-              <ActivityIndicator color={colors.warning} style={{ marginBottom: 6 }} />
+              <ActivityIndicator
+                color={colors.warning}
+                style={{ marginBottom: 6 }}
+              />
             ) : null}
             <AppText style={styles.pendingText}>
               FoodMitra is checking your payment with the banking gateway.
@@ -285,10 +373,14 @@ export default function PaymentSuccessScreen({ navigation, route }) {
 
           <Pressable
             accessibilityRole="button"
-            onPress={() => navigation.navigate('Home')}
+            onPress={() =>
+              navigation.navigate('MainTabs', {
+                screen: 'Home',
+              })
+            }
             style={styles.homeBtn}
           >
-            <AppText style={styles.homeBtnText}>Back to Home</AppText>
+            <AppText style={styles.homeBtnText}>Continue Shopping</AppText>
           </Pressable>
         </View>
       </ScrollView>
@@ -307,6 +399,40 @@ const createStyles = (colors, isDark) =>
       paddingTop: 44,
       paddingBottom: 40,
       alignItems: 'center',
+    },
+    iconRing: {
+      width: 124,
+      height: 124,
+      borderRadius: 62,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 8,
+      borderColor: isDark ? 'rgba(16,185,129,0.14)' : '#DCFCE7',
+      marginBottom: 16,
+    },
+    amountHero: {
+      alignItems: 'center',
+      marginTop: 22,
+      paddingHorizontal: 24,
+      paddingVertical: 18,
+      width: '100%',
+      borderRadius: 20,
+      backgroundColor: isDark ? colors.elevatedSurface : '#FFFFFF',
+      borderWidth: 1,
+      borderColor: isDark ? colors.borderLight : '#E8ECEF',
+    },
+    amountHeroLabel: {
+      fontSize: 11,
+      letterSpacing: 1.2,
+      fontWeight: '800',
+      color: colors.muted,
+    },
+    amountHeroValue: {
+      marginTop: 4,
+      fontSize: 30,
+      letterSpacing: -0.8,
+      fontWeight: '900',
+      color: colors.title,
     },
     iconCircle: {
       width: 104,
@@ -380,6 +506,45 @@ const createStyles = (colors, isDark) =>
     rowValue: {
       fontSize: 13,
       fontWeight: '700',
+      color: colors.title,
+    },
+    reference: {
+      maxWidth: '58%',
+      textAlign: 'right',
+    },
+    deliveryCard: {
+      width: '100%',
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 12,
+      marginTop: 14,
+      padding: 16,
+      borderRadius: 18,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+    deliveryIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+    },
+    deliveryContent: {
+      flex: 1,
+      gap: 4,
+    },
+    deliveryTitle: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: colors.muted,
+    },
+    deliveryAddress: {
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
       color: colors.title,
     },
     rowPrice: {

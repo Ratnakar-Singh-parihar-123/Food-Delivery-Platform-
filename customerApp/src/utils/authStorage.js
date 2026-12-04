@@ -2,6 +2,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const PRIMARY_TOKEN_KEY = 'customerToken';
 const LEGACY_TOKEN_KEY = 'token';
+const sessionListeners = new Set();
+
+const notifySessionChanged = token => {
+  sessionListeners.forEach(listener => {
+    try {
+      listener(token);
+    } catch (error) {
+      console.error('Customer session listener failed:', error);
+    }
+  });
+};
+
+export const subscribeToCustomerSession = listener => {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+};
 
 /**
  * Retrieves the stored customer authentication JWT token.
@@ -29,6 +45,7 @@ export const setCustomerToken = async (token) => {
       AsyncStorage.setItem(PRIMARY_TOKEN_KEY, token),
       AsyncStorage.setItem(LEGACY_TOKEN_KEY, token),
     ]);
+    notifySessionChanged(token);
   } catch (error) {
     console.error('Error saving customer token:', error);
     throw error;
@@ -44,6 +61,7 @@ export const removeCustomerToken = async () => {
       AsyncStorage.removeItem(PRIMARY_TOKEN_KEY),
       AsyncStorage.removeItem(LEGACY_TOKEN_KEY),
     ]);
+    notifySessionChanged(null);
   } catch (error) {
     console.error('Error clearing customer token:', error);
   }

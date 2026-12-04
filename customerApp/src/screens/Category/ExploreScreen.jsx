@@ -18,7 +18,6 @@ import { API_BASE } from '../../config/api';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { useVegFilter } from '../../context/VegFilterContext';
-import VegFilterToggle from '../../components/VegFilterToggle';
 import EmptyState from '../../components/EmptyState';
 import FloatingCartBar from '../FloatingCartBar';
 import ImageWithFallback from '../../components/common/ImageWithFallback';
@@ -277,8 +276,6 @@ export default function ExploreScreen({ navigation }) {
             Curated dishes &amp; places to eat
           </AppText>
         </View>
-        {/* Veg Filter Toggle */}
-        <VegFilterToggle style={{ marginRight: 4 }} />
       </View>
 
       {/* ── Main Split Layout ── */}

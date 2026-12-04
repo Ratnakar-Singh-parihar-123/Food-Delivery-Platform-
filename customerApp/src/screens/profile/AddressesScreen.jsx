@@ -22,6 +22,7 @@ import { getCustomerProfile } from '../../api/customerApi';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { fetchAddressFromCoords } from '../../services/locationService';
+import { useAppUI } from '../../context/AppUIContext';
 
 const EMPTY_FORM = {
   label: 'Home',
@@ -48,6 +49,10 @@ export default function AddressesScreen({ navigation, route }) {
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const insets = useSafeAreaInsets();
   const selectMode = route.params?.selectMode || false;
+  const {
+    selectedAddress,
+    setSelectedAddress,
+  } = useAppUI();
 
   const [addresses, setAddresses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -57,7 +62,9 @@ export default function AddressesScreen({ navigation, route }) {
   const [editingId, setEditingId] = useState(null);
   const [isFetchingLocation, setIsFetchingLocation] = useState(false);
   const [customerProfile, setCustomerProfile] = useState(null);
-  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [selectedAddressId, setSelectedAddressId] = useState(
+    selectedAddress?.id || selectedAddress?._id || null,
+  );
 
   const [toast, setToast] = useState({
     visible: false,
@@ -233,6 +240,13 @@ export default function AddressesScreen({ navigation, route }) {
         };
       });
       setAddresses(transformed);
+      const selectedId = selectedAddress?.id || selectedAddress?._id;
+      if (!selectedId) {
+        const defaultAddress = transformed.find(address => address.isDefault);
+        if (defaultAddress) setSelectedAddress(defaultAddress);
+      } else {
+        setSelectedAddressId(selectedId);
+      }
     } catch (error) {
       if (error?.code !== 'ERR_CANCELED') {
         showToast({
@@ -244,7 +258,7 @@ export default function AddressesScreen({ navigation, route }) {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [showToast]);
+  }, [selectedAddress?._id, selectedAddress?.id, setSelectedAddress, showToast]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -506,6 +520,8 @@ export default function AddressesScreen({ navigation, route }) {
     try {
       await setDefaultAddress(addressId);
       await fetchAddresses();
+      const selected = addresses.find(address => address.id === addressId);
+      if (selected) setSelectedAddress(selected);
       showToast({
         title: 'Default updated',
         message: 'Primary address changed successfully.',
@@ -524,6 +540,12 @@ export default function AddressesScreen({ navigation, route }) {
   const removeAddress = async addressId => {
     try {
       await deleteAddress(addressId);
+      if (
+        String(selectedAddress?._id || selectedAddress?.id) ===
+        String(addressId)
+      ) {
+        setSelectedAddress(null);
+      }
       await fetchAddresses();
       showToast({
         title: 'Address removed',
@@ -555,7 +577,10 @@ export default function AddressesScreen({ navigation, route }) {
       return;
     }
 
-    // Navigate to Checkout using the parent navigator
+    setSelectedAddress(address);
+    setSelectedAddressId(address.id);
+
+    // Preserve existing navigation while synchronizing the central address.
     const parent = navigation.getParent();
     if (parent) {
       parent.navigate('Checkout', { selectedAddress: address });

@@ -19,7 +19,6 @@ import EmptyState from '../../components/EmptyState';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { useVegFilter } from '../../context/VegFilterContext';
-import VegFilterToggle from '../../components/VegFilterToggle';
 
 export default function SeeAllScreen() {
   const navigation = useNavigation();
@@ -221,7 +220,6 @@ export default function SeeAllScreen() {
         <AppText style={styles.filterSummary}>
           {vegFilterEnabled ? 'Dishes marked vegetarian' : 'All dishes'}
         </AppText>
-        <VegFilterToggle />
       </View>
 
       {/* Horizontal Category Pill Bar */}

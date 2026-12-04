@@ -32,7 +32,6 @@ import FloatingCartBar from '../FloatingCartBar';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 import { useVegFilter } from '../../context/VegFilterContext';
-import VegFilterToggle from '../../components/VegFilterToggle';
 
 export default function PopularFoodsNearScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
@@ -348,7 +347,6 @@ export default function PopularFoodsNearScreen({ navigation, route }) {
             Most loved dishes ordered right now
           </AppText>
         </View>
-        <VegFilterToggle style={styles.headerVegToggle} />
       </View>
 
       {/* List */}

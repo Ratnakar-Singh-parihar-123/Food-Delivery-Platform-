@@ -32,10 +32,10 @@ export default function SelectAddressScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { item, directOrder, vendorType, selectMode } = route.params || {};
-  const { cartItems, cartTotal } = useAppUI();
+  const { cartItems, cartTotal, selectedAddress, setSelectedAddress } = useAppUI();
 
   const [addresses, setAddresses] = useState([]);
-  const [selectedAddress, setSelectedAddress] = useState(null);
+  const [draftAddress, setDraftAddress] = useState(selectedAddress);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -46,6 +46,8 @@ export default function SelectAddressScreen() {
 
   useEffect(() => {
     fetchAddresses();
+    // fetchAddresses reads only local API helpers and context is not needed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchAddresses = async () => {
@@ -93,7 +95,11 @@ export default function SelectAddressScreen() {
       setAddresses(normalized);
       if (normalized.length > 0) {
         const defaultAddr = normalized.find(a => a.isDefault) || normalized[0];
-        setSelectedAddress(defaultAddr);
+        setDraftAddress(current =>
+          normalized.find(a => a._id === (current?._id || selectedAddress?._id)) ||
+          selectedAddress ||
+          defaultAddr,
+        );
       }
     } catch (err) {
       console.error('Fetch addresses error:', err);
@@ -104,6 +110,7 @@ export default function SelectAddressScreen() {
   };
 
   const handleSelectAddress = address => {
+    setDraftAddress(address);
     setSelectedAddress(address);
     if (selectMode) {
       const returnTarget = route.params?.returnTo || 'Cart';
@@ -116,20 +123,20 @@ export default function SelectAddressScreen() {
   };
 
   const handleProceed = () => {
-    if (!selectedAddress) {
+    if (!draftAddress) {
       Alert.alert('Address Required', 'Please select a delivery address');
       return;
     }
 
     if (selectMode) {
       const returnTarget = route.params?.returnTo || 'Cart';
-      navigation.navigate(returnTarget, { selectedAddress });
+      navigation.navigate(returnTarget, { selectedAddress: draftAddress });
       return;
     }
 
     navigation.navigate('OrderSummary', {
       items: orderItems,
-      deliveryAddress: selectedAddress,
+      deliveryAddress: draftAddress,
       directOrder,
       vendorId: directOrder ? item?.vendorId : cartItems[0]?.vendorId,
       vendorType:
@@ -207,7 +214,7 @@ export default function SelectAddressScreen() {
           </View>
         ) : (
           addresses.map(addr => {
-            const isSelected = selectedAddress?._id === addr._id;
+            const isSelected = draftAddress?._id === addr._id;
             return (
               <Pressable
                 key={addr._id}
@@ -289,10 +296,10 @@ export default function SelectAddressScreen() {
         <TouchableOpacity
           style={[
             styles.proceedButton,
-            !selectedAddress && styles.proceedButtonDisabled,
+            !draftAddress && styles.proceedButtonDisabled,
           ]}
           onPress={handleProceed}
-          disabled={!selectedAddress}
+          disabled={!draftAddress}
         >
           <AppText style={styles.proceedButtonText}>
             {selectMode

@@ -64,6 +64,11 @@ export default function PaymentMethodScreen() {
     vendorId,
     vendorType = 'vendor',
     directOrder = false,
+    subTotal,
+    deliveryFee,
+    tax,
+    discount,
+    platformFee,
   } = route.params || {};
 
   const onlineConfigured = Boolean(Config.RAZORPAY_KEY_ID?.trim());
@@ -352,8 +357,34 @@ export default function PaymentMethodScreen() {
           <AppText style={styles.amountLabel}>AMOUNT TO PAY</AppText>
           <AppText style={styles.amountValue}>₹{Number(amount).toFixed(2)}</AppText>
           <AppText style={styles.amountSub}>
-            Includes food total, taxes, and platform fee
+            Final verified order amount
           </AppText>
+          {[
+            ['Items', subTotal],
+            ['Delivery', deliveryFee],
+            ['Tax', tax],
+            ['Platform fee', platformFee],
+            ['Discount', discount],
+          ].some(([, value]) => Number.isFinite(Number(value))) ? (
+            <View style={styles.summaryRows}>
+              {[
+                ['Items', subTotal],
+                ['Delivery', deliveryFee],
+                ['Tax', tax],
+                ['Platform fee', platformFee],
+                ['Discount', discount],
+              ].map(([label, value]) =>
+                Number.isFinite(Number(value)) ? (
+                  <View key={label} style={styles.summaryRow}>
+                    <AppText style={styles.summaryRowLabel}>{label}</AppText>
+                    <AppText style={styles.summaryRowValue}>
+                      {label === 'Discount' ? '-' : ''}₹{Number(value).toFixed(2)}
+                    </AppText>
+                  </View>
+                ) : null,
+              )}
+            </View>
+          ) : null}
         </View>
 
         <AppText style={styles.heading}>Select Payment Method</AppText>
@@ -491,6 +522,28 @@ const createStyles = (colors, isDark) =>
       fontWeight: '500',
       color: colors.muted,
       marginTop: 4,
+    },
+    summaryRows: {
+      width: '100%',
+      marginTop: 14,
+      paddingTop: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.primaryBorder,
+    },
+    summaryRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: 5,
+    },
+    summaryRowLabel: {
+      fontSize: 12,
+      color: colors.muted,
+      fontWeight: '600',
+    },
+    summaryRowValue: {
+      fontSize: 12,
+      color: colors.title,
+      fontWeight: '800',
     },
     heading: {
       fontSize: 17,

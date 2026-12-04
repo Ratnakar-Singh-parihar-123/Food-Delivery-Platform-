@@ -182,12 +182,6 @@ export function HomeDietaryFilterModal({
       icon: 'restaurant-outline',
     },
     {
-      id: 'veg',
-      title: 'Pure Vegetarian',
-      subtitle: 'Only green-labeled veg dishes',
-      isVeg: true,
-    },
-    {
       id: 'nonveg',
       title: 'Non-Vegetarian',
       subtitle: 'Chicken, mutton, fish & egg',

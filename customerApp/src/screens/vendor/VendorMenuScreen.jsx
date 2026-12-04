@@ -37,7 +37,12 @@ export default function VendorMenuScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
-  const { vendorId, vendorName, vendorType = 'vendor' } = route.params || {};
+  const {
+    vendorId,
+    vendorName,
+    vendorType = 'vendor',
+    categoryId: initialCategoryId,
+  } = route.params || {};
   const { addToCart, decreaseCartItem, removeFromCart, cartItems } = useAppUI();
 
   const [vendor, setVendor] = useState(null);
@@ -48,7 +53,7 @@ export default function VendorMenuScreen({ navigation, route }) {
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const { vegFilterEnabled, toggleVegFilter } = useVegFilter();
+  const { vegFilterEnabled } = useVegFilter();
   const vegOnly = vegFilterEnabled;
   const vegFilterEnabledRef = useRef(vegFilterEnabled);
   vegFilterEnabledRef.current = vegFilterEnabled;
@@ -60,6 +65,7 @@ export default function VendorMenuScreen({ navigation, route }) {
   const [failedImageKeys, setFailedImageKeys] = useState({});
   const menuRequestId = useRef(0);
   const menuRequestController = useRef(null);
+  const itemsListRef = useRef(null);
   const vendorRequestId = useRef(0);
   const vendorRequestController = useRef(null);
   const loadingMoreRef = useRef(false);
@@ -216,7 +222,12 @@ export default function VendorMenuScreen({ navigation, route }) {
         setCategories(cats);
 
         if (cats.length > 0) {
-          const firstCategory = cats[0];
+          const firstCategory =
+            cats.find(
+              category =>
+                String(category.id || category._id) ===
+                String(initialCategoryId),
+            ) || cats[0];
           const firstId = firstCategory.id || firstCategory._id;
           setSelectedCategoryId(firstId);
           if (vendorType === 'tiffinHouse') {
@@ -243,7 +254,7 @@ export default function VendorMenuScreen({ navigation, route }) {
         }
       }
     },
-    [fetchCategoryItems, vendorId, vendorType],
+    [fetchCategoryItems, initialCategoryId, vendorId, vendorType],
   );
 
   useEffect(() => {
@@ -261,7 +272,10 @@ export default function VendorMenuScreen({ navigation, route }) {
     lastSearchQuery.current = searchQuery;
     if (!selectedCategoryId || vendorType === 'tiffinHouse') return undefined;
     const timeout = setTimeout(
-      () => fetchCategoryItems(selectedCategoryId, 1, searchQuery),
+      () => {
+        itemsListRef.current?.scrollToOffset({ offset: 0, animated: false });
+        fetchCategoryItems(selectedCategoryId, 1, searchQuery);
+      },
       300,
     );
     return () => clearTimeout(timeout);
@@ -280,6 +294,7 @@ export default function VendorMenuScreen({ navigation, route }) {
   };
 
   const handleCategorySelect = categoryId => {
+    itemsListRef.current?.scrollToOffset({ offset: 0, animated: true });
     setSelectedCategoryId(categoryId);
     const category = categories.find(c => (c.id || c._id) === categoryId);
     if (vendorType === 'tiffinHouse') setItems(category?.items || []);
@@ -371,7 +386,6 @@ export default function VendorMenuScreen({ navigation, route }) {
         ]}
         onPress={() => handleCategorySelect(catId)}
       >
-        {isActive && <View style={styles.activeBar} />}
         <View
           style={[styles.circleWrapper, isActive && styles.circleWrapperActive]}
         >
@@ -396,7 +410,7 @@ export default function VendorMenuScreen({ navigation, route }) {
         </View>
         <AppText
           style={[styles.categoryLabel, isActive && styles.categoryLabelActive]}
-          numberOfLines={2}
+          numberOfLines={1}
         >
           {categoryName}
         </AppText>
@@ -431,59 +445,72 @@ export default function VendorMenuScreen({ navigation, route }) {
     };
 
     return (
-      <Pressable
-        style={({ pressed }) => [
-          styles.dishCard,
-          pressed && styles.dishCardPressed,
-        ]}
-        onPress={() => handleItemPress(item)}
-      >
-        <View style={styles.dishImageWrapper}>
-          {showImage ? (
-            <Image
-              source={{ uri: imageUrl }}
-              style={styles.dishImage}
-              onError={() =>
-                setFailedImageKeys(previous => ({
-                  ...previous,
-                  [imageKey]: true,
-                }))
-              }
-            />
-          ) : (
-            <View style={[styles.dishImage, styles.dishImagePlaceholder]}>
-              <Ionicons
-                name="restaurant-outline"
-                size={24}
-                color={COLORS.primary}
+      <View style={styles.dishCard}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`View ${item.name}`}
+          style={({ pressed }) => [
+            styles.dishImagePress,
+            pressed && styles.dishCardPressed,
+          ]}
+          onPress={() => handleItemPress(item)}
+        >
+          <View style={styles.dishImageWrapper}>
+            {showImage ? (
+              <Image
+                source={{ uri: imageUrl }}
+                style={styles.dishImage}
+                onError={() =>
+                  setFailedImageKeys(previous => ({
+                    ...previous,
+                    [imageKey]: true,
+                  }))
+                }
               />
-            </View>
-          )}
-          {isVeg !== null && (
-            <View style={styles.dishBadgeOverlay}>
-              <DietaryBadge isVeg={isVeg} size={14} />
-            </View>
-          )}
-        </View>
+            ) : (
+              <View style={[styles.dishImage, styles.dishImagePlaceholder]}>
+                <Ionicons
+                  name="restaurant-outline"
+                  size={24}
+                  color={COLORS.primary}
+                />
+              </View>
+            )}
+            {isVeg !== null && (
+              <View style={styles.dishBadgeOverlay}>
+                <DietaryBadge isVeg={isVeg} size={14} />
+              </View>
+            )}
+          </View>
+        </Pressable>
 
         <View style={styles.dishInfo}>
-          <AppText style={styles.dishName} numberOfLines={2}>
-            {item.name}
-          </AppText>
-
-          <View style={styles.dishMetaRow}>
-            <AppText style={styles.dishPrice}>₹{item.price}</AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`View ${item.name}`}
+            onPress={() => handleItemPress(item)}
+            style={styles.dishTextGroup}
+          >
+            <AppText style={styles.dishName} numberOfLines={2}>
+              {item.name}
+            </AppText>
+            {item.description ? (
+              <AppText style={styles.dishDescription} numberOfLines={2}>
+                {item.description}
+              </AppText>
+            ) : null}
             {item.rating ? (
-              <View style={styles.ratingChip}>
+              <View style={[styles.ratingChip, styles.dishRating]}>
                 <Ionicons name="star" size={10} color="#FF9800" />
                 <AppText style={styles.ratingText}>
                   {Number(item.rating).toFixed(1)}
                 </AppText>
               </View>
             ) : null}
-          </View>
+          </Pressable>
 
-          <View style={styles.stepperWrap}>
+          <View style={styles.dishFooter}>
+            <AppText style={styles.dishPrice}>₹{item.price}</AppText>
             <QuantityStepper
               quantity={quantity}
               onAdd={handleAdd}
@@ -493,7 +520,7 @@ export default function VendorMenuScreen({ navigation, route }) {
             />
           </View>
         </View>
-      </Pressable>
+      </View>
     );
   };
 
@@ -611,113 +638,95 @@ export default function VendorMenuScreen({ navigation, route }) {
         ) : null}
 
         <View style={styles.vegFilterRow}>
-          <TouchableOpacity
-            style={[styles.vegChip, vegOnly && styles.vegChipActive]}
-            onPress={toggleVegFilter}
-            activeOpacity={0.7}
-          >
-            <DietaryBadge isVeg size={12} />
-            <AppText
-              style={[
-                styles.vegChipText,
-                vegOnly && styles.vegChipTextActive,
-              ]}
-            >
-              Veg Only
-            </AppText>
-          </TouchableOpacity>
-
           <AppText style={styles.categoryHeading}>
             {activeCategory?.name || 'All Items'} ({filteredItems.length})
           </AppText>
         </View>
       </View>
 
-      {/* Main Split Layout: Left Categories + Right Dishes */}
-      <View style={styles.mainContainer}>
-        {/* Left Side: Categories */}
-        <View style={styles.leftPanel}>
+      <View style={styles.categoryNavigation}>
+        <AppText style={styles.categoryNavigationTitle}>Browse categories</AppText>
+        {categories.length ? (
           <FlatList
             data={categories}
             keyExtractor={item => (item.id || item._id).toString()}
             renderItem={renderCategory}
+            horizontal
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.categoryList}
-            refreshControl={
-              <RefreshControl
-                refreshing={refreshing}
-                onRefresh={() => fetchVendor(false)}
-                colors={[COLORS.primary]}
-              />
-            }
+            showsHorizontalScrollIndicator={false}
           />
-        </View>
-
-        {/* Right Side: Dishes Grid */}
-        <View style={styles.rightPanel}>
-          <FlatList
-            data={filteredItems}
-            keyExtractor={item => (item.id || item._id).toString()}
-            renderItem={renderMenuItem}
-            numColumns={2}
-            columnWrapperStyle={styles.columnWrapper}
-            contentContainerStyle={[
-              styles.itemsListContainer,
-              { paddingBottom: 100 },
-            ]}
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={
-              itemsLoading ? (
-                <ActivityIndicator
-                  style={styles.menuLoading}
-                  color={COLORS.primary}
-                />
-              ) : menuError ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={retryMenuLoad}
-                  style={styles.emptyItems}
-                >
-                  <AppText style={styles.emptyTitle}>Menu unavailable</AppText>
-                  <AppText style={styles.emptySubtitle}>{menuError}</AppText>
-                </Pressable>
-              ) : (
-                <View style={styles.emptyItems}>
-                  <Ionicons
-                    name="fast-food-outline"
-                    size={42}
-                    color={COLORS.muted}
-                  />
-                  <AppText style={styles.emptyTitle}>No dishes found</AppText>
-                  <AppText style={styles.emptySubtitle}>
-                    {vegOnly
-                      ? 'No vegetarian dishes in this category'
-                      : 'Check back later or try another category'}
-                  </AppText>
-                </View>
-              )
-            }
-            ListFooterComponent={
-              loadingMoreItems ? (
-                <ActivityIndicator
-                  style={styles.menuLoading}
-                  color={COLORS.primary}
-                />
-              ) : menuError && items.length > 0 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={retryMenuLoad}
-                  style={styles.menuRetry}
-                >
-                  <AppText style={styles.menuRetryText}>Retry loading dishes</AppText>
-                </Pressable>
-              ) : null
-            }
-            onEndReached={loadMoreItems}
-            onEndReachedThreshold={0.4}
-          />
-        </View>
+        ) : null}
       </View>
+
+      <FlatList
+        ref={itemsListRef}
+        style={styles.dishList}
+        data={filteredItems}
+        keyExtractor={item => (item.id || item._id).toString()}
+        renderItem={renderMenuItem}
+        contentContainerStyle={[
+          styles.itemsListContainer,
+          { paddingBottom: 100 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => fetchVendor(false)}
+            colors={[COLORS.primary]}
+          />
+        }
+        ListEmptyComponent={
+          itemsLoading ? (
+            <ActivityIndicator
+              style={styles.menuLoading}
+              color={COLORS.primary}
+            />
+          ) : menuError ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retryMenuLoad}
+              style={styles.emptyItems}
+            >
+              <AppText style={styles.emptyTitle}>Menu unavailable</AppText>
+              <AppText style={styles.emptySubtitle}>{menuError}</AppText>
+            </Pressable>
+          ) : (
+            <View style={styles.emptyItems}>
+              <Ionicons
+                name="fast-food-outline"
+                size={42}
+                color={COLORS.muted}
+              />
+              <AppText style={styles.emptyTitle}>No dishes found</AppText>
+              <AppText style={styles.emptySubtitle}>
+                {vegOnly
+                  ? 'No vegetarian dishes in this category'
+                  : 'Check back later or try another category'}
+              </AppText>
+            </View>
+          )
+        }
+        ListFooterComponent={
+          loadingMoreItems ? (
+            <ActivityIndicator
+              style={styles.menuLoading}
+              color={COLORS.primary}
+            />
+          ) : menuError && items.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={retryMenuLoad}
+              style={styles.menuRetry}
+            >
+              <AppText style={styles.menuRetryText}>Retry loading dishes</AppText>
+            </Pressable>
+          ) : null
+        }
+        onEndReached={loadMoreItems}
+        onEndReachedThreshold={0.4}
+      />
 
       <FloatingCartBar />
     </SafeAreaView>
@@ -837,56 +846,54 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.muted,
       fontWeight: '500',
     },
-    mainContainer: {
-      flex: 1,
-      flexDirection: 'row',
+    categoryNavigation: {
+      paddingTop: 6,
+      paddingBottom: 8,
       backgroundColor: COLORS.background,
     },
-    leftPanel: {
-      width: 88,
-      backgroundColor: COLORS.background,
+    categoryNavigationTitle: {
+      paddingHorizontal: 16,
+      marginBottom: 8,
+      color: COLORS.title,
+      fontSize: 13,
+      fontWeight: '800',
     },
     categoryList: {
-      paddingVertical: 10,
-      gap: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 4,
+      gap: 8,
       alignItems: 'center',
     },
     categoryItem: {
+      flexDirection: 'row',
       alignItems: 'center',
-      width: '100%',
-      paddingVertical: 8,
-      paddingHorizontal: 6,
-      position: 'relative',
+      paddingVertical: 7,
+      paddingHorizontal: 10,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      backgroundColor: COLORS.surface,
     },
     categoryItemActive: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#FFF6EF',
+      borderColor: COLORS.primary,
+      backgroundColor: isDark ? 'rgba(255,107,0,0.15)' : '#FFF6EF',
     },
     categoryItemPressed: {
       opacity: 0.7,
     },
-    activeBar: {
-      position: 'absolute',
-      left: 0,
-      top: 10,
-      bottom: 10,
-      width: 3,
-      backgroundColor: COLORS.primary,
-      borderTopRightRadius: 3,
-      borderBottomRightRadius: 3,
-    },
     circleWrapper: {
-      width: 58,
-      height: 58,
-      borderRadius: 18,
+      width: 26,
+      height: 26,
+      borderRadius: 8,
       borderWidth: 0,
       borderColor: 'transparent',
       overflow: 'hidden',
       backgroundColor: COLORS.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     circleWrapperActive: {
-      borderWidth: 2,
-      borderColor: COLORS.primary,
-      transform: [{ scale: 1.03 }],
+      backgroundColor: COLORS.primaryLight,
     },
     circleImage: {
       width: '100%',
@@ -894,31 +901,32 @@ const createStyles = (COLORS, isDark) =>
       resizeMode: 'cover',
     },
     categoryLabel: {
-      fontSize: 10,
+      marginLeft: 7,
+      fontSize: 12,
       color: COLORS.muted,
-      textAlign: 'center',
-      marginTop: 4,
       fontWeight: '600',
     },
     categoryLabelActive: {
       color: COLORS.primary,
       fontWeight: '800',
     },
-    rightPanel: {
+    dishList: {
       flex: 1,
-      backgroundColor: COLORS.background,
     },
     itemsListContainer: {
-      padding: 12,
-    },
-    columnWrapper: {
-      gap: 10,
-      marginBottom: 10,
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      paddingBottom: 18,
     },
     dishCard: {
-      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 12,
+      padding: 8,
       backgroundColor: COLORS.surface,
-      borderRadius: 18,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: COLORS.border,
       overflow: 'hidden',
       shadowColor: COLORS.shadow,
       shadowOffset: { width: 0, height: 2 },
@@ -929,9 +937,14 @@ const createStyles = (COLORS, isDark) =>
     dishCardPressed: {
       opacity: 0.9,
     },
+    dishImagePress: {
+      flexShrink: 0,
+    },
     dishImageWrapper: {
-      width: '100%',
-      height: 122,
+      width: 112,
+      height: 132,
+      borderRadius: 14,
+      overflow: 'hidden',
       position: 'relative',
       backgroundColor: COLORS.surfaceSubtle,
     },
@@ -954,22 +967,42 @@ const createStyles = (COLORS, isDark) =>
       padding: 2,
     },
     dishInfo: {
-      padding: 10,
-      gap: 6,
+      flex: 1,
+      minHeight: 128,
+      justifyContent: 'space-between',
+      paddingVertical: 4,
+      paddingHorizontal: 12,
+    },
+    dishTextGroup: {
+      flex: 1,
     },
     dishName: {
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '800',
       color: COLORS.title,
-      minHeight: 32,
+      lineHeight: 19,
+    },
+    dishDescription: {
+      marginTop: 4,
+      color: COLORS.muted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+    dishFooter: {
+      marginTop: 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
     },
     dishMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
+      gap: 6,
+      flexShrink: 1,
     },
     dishPrice: {
-      fontSize: 13,
+      fontSize: 15,
       fontWeight: '800',
       color: COLORS.primary,
     },
@@ -982,14 +1015,17 @@ const createStyles = (COLORS, isDark) =>
       paddingVertical: 1,
       borderRadius: 4,
     },
+    dishRating: {
+      alignSelf: 'flex-start',
+      marginTop: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+      borderRadius: 8,
+    },
     ratingText: {
       fontSize: 10,
       fontWeight: '700',
       color: '#FF9800',
-    },
-    stepperWrap: {
-      marginTop: 4,
-      alignItems: 'center',
     },
     emptyItems: {
       alignItems: 'center',
