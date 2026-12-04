@@ -1,7 +1,22 @@
 // screens/TrackOrderScreen.js
 import AppText from '../components/common/AppText';
-import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
-import { View, Pressable, ScrollView, StatusBar, StyleSheet, Alert, ActivityIndicator, Platform } from "react-native";
+import React, {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+} from 'react';
+import {
+  View,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+  Platform,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
@@ -83,15 +98,13 @@ const getValidCoordinatePair = coordinates => {
     return null;
   }
   const [longitude, latitude] = coordinates.map(Number);
-  return (
-    Number.isFinite(longitude) &&
+  return Number.isFinite(longitude) &&
     Number.isFinite(latitude) &&
     (longitude !== 0 || latitude !== 0) &&
     longitude >= -180 &&
     longitude <= 180 &&
     latitude >= -90 &&
     latitude <= 90
-  )
     ? [longitude, latitude]
     : null;
 };
@@ -111,8 +124,7 @@ const getAddressCoordinatePair = address =>
 const getVendorCoordinatePair = vendor =>
   getValidCoordinatePair(
     vendor?.address?.location?.coordinates ||
-      vendor?.location?.coordinates ||
-      [vendor?.longitude, vendor?.latitude],
+      vendor?.location?.coordinates || [vendor?.longitude, vendor?.latitude],
   );
 
 const getOrderRiderLocations = (order, subOrders = []) => {
@@ -146,10 +158,12 @@ export default function TrackOrderScreen({ navigation, route }) {
   const pollInterval = useRef(null);
   const trackingRoomIds = useMemo(
     () =>
-      [...new Set([
-        orderId,
-        ...subOrders.map(subOrder => subOrder?._id || subOrder?.id),
-      ])]
+      [
+        ...new Set([
+          orderId,
+          ...subOrders.map(subOrder => subOrder?._id || subOrder?.id),
+        ]),
+      ]
         .filter(Boolean)
         .map(String),
     [orderId, subOrders],
@@ -203,25 +217,61 @@ export default function TrackOrderScreen({ navigation, route }) {
     socket.on('order:updated', onOrderUpdate);
 
     // Rider location updates
+    // const onRiderLocation = data => {
+    //   const coordinates = getValidCoordinatePair([
+    //     data?.longitude,
+    //     data?.latitude,
+    //   ]);
+    //   const updatedId = data?.orderId
+    //     ? String(data.orderId)
+    //     : roomIds.length === 1
+    //     ? roomIds[0]
+    //     : null;
+    //   if (!coordinates || !updatedId || !roomIds.includes(updatedId)) return;
+    //   setRiderLocations(current => ({
+    //     ...current,
+    //     [updatedId]: {
+    //       latitude: coordinates[1],
+    //       longitude: coordinates[0],
+    //     },
+    //   }));
+    //   setLiveRiderOrderIds(current => ({ ...current, [updatedId]: true }));
+    // };
     const onRiderLocation = data => {
-      const coordinates = getValidCoordinatePair([
-        data?.longitude,
-        data?.latitude,
-      ]);
+      const coordinates = getCoordinateFromSources(
+        data?.coordinates,
+        data?.location?.coordinates,
+        data?.location,
+        {
+          latitude: data?.latitude ?? data?.lat,
+          longitude: data?.longitude ?? data?.lng,
+        },
+      );
+
       const updatedId = data?.orderId
         ? String(data.orderId)
         : roomIds.length === 1
-          ? roomIds[0]
-          : null;
-      if (!coordinates || !updatedId || !roomIds.includes(updatedId)) return;
+        ? roomIds[0]
+        : null;
+
+      if (!coordinates || !updatedId || !roomIds.includes(updatedId)) {
+        return;
+      }
+
+      const location = {
+        longitude: coordinates[0],
+        latitude: coordinates[1],
+      };
+
       setRiderLocations(current => ({
         ...current,
-        [updatedId]: {
-          latitude: coordinates[1],
-          longitude: coordinates[0],
-        },
+        [updatedId]: location,
       }));
-      setLiveRiderOrderIds(current => ({ ...current, [updatedId]: true }));
+
+      setLiveRiderOrderIds(current => ({
+        ...current,
+        [updatedId]: true,
+      }));
     };
     socket.on('rider:location', onRiderLocation);
 
@@ -382,13 +432,22 @@ export default function TrackOrderScreen({ navigation, route }) {
   ].filter(Boolean);
   const mapRoute =
     validCustomerCoords && riderLocation
-      ? [riderLocation, { longitude: validCustomerCoords[0], latitude: validCustomerCoords[1] }]
+      ? [
+          riderLocation,
+          {
+            longitude: validCustomerCoords[0],
+            latitude: validCustomerCoords[1],
+          },
+        ]
       : validVendorCoords && validCustomerCoords
-        ? [
-            { longitude: validVendorCoords[0], latitude: validVendorCoords[1] },
-            { longitude: validCustomerCoords[0], latitude: validCustomerCoords[1] },
-          ]
-        : [];
+      ? [
+          { longitude: validVendorCoords[0], latitude: validVendorCoords[1] },
+          {
+            longitude: validCustomerCoords[0],
+            latitude: validCustomerCoords[1],
+          },
+        ]
+      : [];
   const updatedTime = formatOrderTime(order.updatedAt);
   const estimatedDeliveryTime = formatOrderTime(order.estimatedDeliveryAt);
 
@@ -417,10 +476,16 @@ export default function TrackOrderScreen({ navigation, route }) {
             </Pressable>
             <View style={styles.headerCenter}>
               <AppText style={styles.headerTitle}>Track order</AppText>
-              <AppText style={styles.headerSubtitle}>#{order.orderNumber}</AppText>
+              <AppText style={styles.headerSubtitle}>
+                #{order.orderNumber}
+              </AppText>
             </View>
             <View style={styles.headerButton}>
-              <Ionicons name="headset-outline" size={21} color={colors.primary} />
+              <Ionicons
+                name="headset-outline"
+                size={21}
+                color={colors.primary}
+              />
             </View>
           </View>
 
@@ -453,10 +518,12 @@ export default function TrackOrderScreen({ navigation, route }) {
                 </AppText>
                 <AppText style={styles.mapStatusSubtitle} numberOfLines={1}>
                   {riderName
-                    ? `${riderName}${updatedTime ? ` · Updated ${updatedTime}` : ''}`
+                    ? `${riderName}${
+                        updatedTime ? ` · Updated ${updatedTime}` : ''
+                      }`
                     : updatedTime
-                      ? `Updated ${updatedTime}`
-                      : 'Update time unavailable'}
+                    ? `Updated ${updatedTime}`
+                    : 'Update time unavailable'}
                 </AppText>
               </View>
               <View style={styles.liveBadge}>
@@ -482,7 +549,8 @@ export default function TrackOrderScreen({ navigation, route }) {
                 <View style={styles.sectionHeader}>
                   <AppText style={styles.sectionTitle}>Your order</AppText>
                   <AppText style={styles.sectionAction}>
-                    {orderItems.length} {orderItems.length === 1 ? 'item' : 'items'}
+                    {orderItems.length}{' '}
+                    {orderItems.length === 1 ? 'item' : 'items'}
                   </AppText>
                 </View>
                 <View style={styles.trackingItemsCard}>
@@ -497,7 +565,9 @@ export default function TrackOrderScreen({ navigation, route }) {
                     >
                       <ImageWithFallback
                         uri={getFoodItemImageUri(item)}
-                        fallbackUri={getFoodFallbackImage(getOrderItemName(item))}
+                        fallbackUri={getFoodFallbackImage(
+                          getOrderItemName(item),
+                        )}
                         style={styles.trackingItemImage}
                         placeholderStyle={styles.trackingItemImageFallback}
                         icon="fast-food-outline"
@@ -539,7 +609,11 @@ export default function TrackOrderScreen({ navigation, route }) {
                     </AppText>
                   </View>
                   <View style={styles.summaryIcon}>
-                    <Ionicons name="time-outline" size={27} color={colors.primary} />
+                    <Ionicons
+                      name="time-outline"
+                      size={27}
+                      color={colors.primary}
+                    />
                   </View>
                 </View>
 
@@ -610,7 +684,9 @@ export default function TrackOrderScreen({ navigation, route }) {
                 {order.rider && (
                   <>
                     <View style={styles.sectionHeader}>
-                      <AppText style={styles.sectionTitle}>Delivery partner</AppText>
+                      <AppText style={styles.sectionTitle}>
+                        Delivery partner
+                      </AppText>
                     </View>
                     <View style={styles.riderCard}>
                       <ImageWithFallback
@@ -671,7 +747,9 @@ export default function TrackOrderScreen({ navigation, route }) {
                       size={19}
                       color={colors.danger}
                     />
-                    <AppText style={styles.cancelButtonText}>Cancel order</AppText>
+                    <AppText style={styles.cancelButtonText}>
+                      Cancel order
+                    </AppText>
                   </Pressable>
                 )}
               </>
@@ -683,14 +761,44 @@ export default function TrackOrderScreen({ navigation, route }) {
   );
 }
 
+// function getMapRegion(markers) {
+//   const coordinates = markers.map(marker => marker.coordinate);
+//   const latitudes = coordinates.map(point => point.latitude);
+//   const longitudes = coordinates.map(point => point.longitude);
+//   const minLatitude = Math.min(...latitudes);
+//   const maxLatitude = Math.max(...latitudes);
+//   const minLongitude = Math.min(...longitudes);
+//   const maxLongitude = Math.max(...longitudes);
+//   return {
+//     latitude: (minLatitude + maxLatitude) / 2,
+//     longitude: (minLongitude + maxLongitude) / 2,
+//     latitudeDelta: Math.max((maxLatitude - minLatitude) * 1.6, 0.012),
+//     longitudeDelta: Math.max((maxLongitude - minLongitude) * 1.6, 0.012),
+//   };
+// }
 function getMapRegion(markers) {
-  const coordinates = markers.map(marker => marker.coordinate);
-  const latitudes = coordinates.map(point => point.latitude);
-  const longitudes = coordinates.map(point => point.longitude);
+  const validCoordinates = (markers || [])
+    .map(marker => marker?.coordinate)
+    .filter(
+      coordinate =>
+        Number.isFinite(coordinate?.latitude) &&
+        Number.isFinite(coordinate?.longitude) &&
+        coordinate.latitude >= -90 &&
+        coordinate.latitude <= 90 &&
+        coordinate.longitude >= -180 &&
+        coordinate.longitude <= 180,
+    );
+
+  if (!validCoordinates.length) return null;
+
+  const latitudes = validCoordinates.map(point => point.latitude);
+  const longitudes = validCoordinates.map(point => point.longitude);
+
   const minLatitude = Math.min(...latitudes);
   const maxLatitude = Math.max(...latitudes);
   const minLongitude = Math.min(...longitudes);
   const maxLongitude = Math.max(...longitudes);
+
   return {
     latitude: (minLatitude + maxLatitude) / 2,
     longitude: (minLongitude + maxLongitude) / 2,
@@ -699,95 +807,127 @@ function getMapRegion(markers) {
   };
 }
 
-function TrackingMap({ markers, routes, loading = false }) {
+function TrackingMap({ markers = [], routes = [], loading = false }) {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
   const mapRef = useRef(null);
   const mapReady = useRef(false);
   const riderMarkerRefs = useRef({});
   const lastRiderCoordinates = useRef({});
-  const initialRiderCoordinates = useRef({});
-  const staticMarkers = markers.filter(marker => marker.type !== 'rider');
-  const riderMarkers = markers.filter(marker => marker.type === 'rider');
-  riderMarkers.forEach(marker => {
-    if (!initialRiderCoordinates.current[marker.id]) {
-      initialRiderCoordinates.current[marker.id] = marker.coordinate;
-    }
-  });
-  const fitMarkers = [
-    ...staticMarkers,
-    ...riderMarkers.map(marker => ({
-      ...marker,
-      coordinate: initialRiderCoordinates.current[marker.id],
-    })),
-  ];
-  const fitKey = JSON.stringify(
-    fitMarkers.map(({ coordinate }) => coordinate),
+
+  const validMarkers = useMemo(
+    () =>
+      markers.filter(marker => {
+        const coordinate = marker?.coordinate;
+
+        return (
+          Number.isFinite(coordinate?.latitude) &&
+          Number.isFinite(coordinate?.longitude) &&
+          coordinate.latitude >= -90 &&
+          coordinate.latitude <= 90 &&
+          coordinate.longitude >= -180 &&
+          coordinate.longitude <= 180
+        );
+      }),
+    [markers],
   );
-  const fitCoordinates = useMemo(() => JSON.parse(fitKey), [fitKey]);
-  const initialRegion = getMapRegion(fitMarkers);
-  const riderCoordinatesKey = JSON.stringify(
-    markers
-      .filter(marker => marker.type === 'rider')
-      .map(marker => [marker.id, marker.coordinate]),
+
+  const validRoutes = useMemo(
+    () =>
+      routes
+        .map(route =>
+          (route || []).filter(
+            coordinate =>
+              Number.isFinite(coordinate?.latitude) &&
+              Number.isFinite(coordinate?.longitude) &&
+              coordinate.latitude >= -90 &&
+              coordinate.latitude <= 90 &&
+              coordinate.longitude >= -180 &&
+              coordinate.longitude <= 180,
+          ),
+        )
+        .filter(route => route.length > 1),
+    [routes],
   );
-  const riderMarkerCoordinates = useMemo(
-    () => JSON.parse(riderCoordinatesKey),
-    [riderCoordinatesKey],
+
+  const initialRegion = useMemo(
+    () => getMapRegion(validMarkers),
+    [validMarkers],
   );
 
   const fitMap = useCallback(() => {
-    if (!mapReady.current || !mapRef.current || !fitCoordinates.length) return;
-    if (fitCoordinates.length > 1) {
-      mapRef.current.fitToCoordinates(fitCoordinates, {
-        edgePadding: { top: 72, right: 48, bottom: 92, left: 48 },
+    if (!mapReady.current || !mapRef.current || !validMarkers.length) {
+      return;
+    }
+
+    const coordinates = validMarkers.map(marker => marker.coordinate);
+
+    if (coordinates.length > 1) {
+      mapRef.current.fitToCoordinates(coordinates, {
+        edgePadding: {
+          top: 100,
+          right: 55,
+          bottom: 115,
+          left: 55,
+        },
         animated: true,
       });
     } else {
-      mapRef.current.animateToRegion(
-        getMapRegion([{ coordinate: fitCoordinates[0] }]),
-        350,
-      );
+      const region = getMapRegion(validMarkers);
+
+      if (region) {
+        mapRef.current.animateToRegion(region, 450);
+      }
     }
-  }, [fitCoordinates]);
+  }, [validMarkers]);
 
   useEffect(() => {
-    if (mapReady.current) fitMap();
+    if (mapReady.current) {
+      const timeout = setTimeout(fitMap, 300);
+      return () => clearTimeout(timeout);
+    }
   }, [fitMap]);
 
   useEffect(() => {
-    riderMarkerCoordinates.forEach(([id, coordinate]) => {
+    validMarkers.forEach(marker => {
+      if (marker.type !== 'rider') return;
+
+      const id = marker.id;
+      const coordinate = marker.coordinate;
       const previous = lastRiderCoordinates.current[id];
+
       const markerRef = riderMarkerRefs.current[id];
+
       if (
         previous &&
         Platform.OS === 'android' &&
-        typeof markerRef?.animateMarkerToCoordinate === 'function' &&
+        markerRef &&
+        typeof markerRef.animateMarkerToCoordinate === 'function' &&
         (previous.latitude !== coordinate.latitude ||
           previous.longitude !== coordinate.longitude)
       ) {
         markerRef.animateMarkerToCoordinate(coordinate, 700);
       }
+
       lastRiderCoordinates.current[id] = coordinate;
     });
-  }, [riderMarkerCoordinates]);
+  }, [validMarkers]);
 
-  if (!markers.length) {
+  // No real coordinates available: never invent a map location.
+  if (!validMarkers.length) {
     return (
       <View style={styles.mapUnavailable}>
         {loading ? (
-          <ActivityIndicator color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.primary} />
         ) : (
-          <Ionicons
-            name="location-outline"
-            size={28}
-            color={colors.muted}
-          />
+          <Ionicons name="location-outline" size={32} color={colors.muted} />
         )}
+
         <AppText style={styles.mapUnavailableText}>
           {loading
             ? 'Loading delivery locations...'
-            : 'Location details are not available for this order.'}
+            : 'Location is not available yet. Please check again shortly.'}
         </AppText>
       </View>
     );
@@ -806,60 +946,66 @@ function TrackingMap({ markers, routes, loading = false }) {
         showsUserLocation={false}
         showsMyLocationButton={false}
         showsCompass
+        showsScale
+        toolbarEnabled={false}
         onMapReady={() => {
           mapReady.current = true;
-          fitMap();
+          setTimeout(fitMap, 350);
         }}
       >
-        {routes.map((coordinates, index) =>
-          coordinates.length > 1 ? (
-            <Polyline
-              key={`route-${index}`}
-              coordinates={coordinates}
-              strokeColor={colors.primary}
-              strokeWidth={4}
-              lineCap="round"
-              lineJoin="round"
-            />
-          ) : null,
-        )}
-        {markers.map(marker => {
-          const icon =
-            marker.type === 'restaurant'
-              ? 'restaurant'
-              : marker.type === 'rider'
-                ? 'bicycle'
-                : 'home';
-          const markerStyle =
-            marker.type === 'restaurant'
-              ? styles.restaurantMarker
-              : marker.type === 'rider'
-                ? styles.riderMarker
-                : styles.customerMarker;
-          const markerRef = riderMarkerRefs.current[marker.id];
-          const coordinate =
-            marker.type === 'rider' &&
-            Platform.OS === 'android' &&
-            typeof markerRef?.animateMarkerToCoordinate === 'function'
-              ? lastRiderCoordinates.current[marker.id] || marker.coordinate
-              : marker.coordinate;
+        {validRoutes.map((coordinates, index) => (
+          <Polyline
+            key={`route-${index}`}
+            coordinates={coordinates}
+            strokeColor={colors.primary}
+            strokeWidth={4}
+            lineCap="round"
+            lineJoin="round"
+          />
+        ))}
+
+        {validMarkers.map(marker => {
+          const isRestaurant = marker.type === 'restaurant';
+          const isRider = marker.type === 'rider';
+
+          const markerStyle = isRestaurant
+            ? styles.restaurantMarker
+            : isRider
+            ? styles.riderMarker
+            : styles.customerMarker;
+
+          const icon = isRestaurant
+            ? 'restaurant'
+            : isRider
+            ? 'bicycle'
+            : 'home';
+
           return (
             <Marker
               key={marker.id}
               ref={
-                marker.type === 'rider'
+                isRider
                   ? ref => {
                       riderMarkerRefs.current[marker.id] = ref;
                     }
                   : undefined
               }
-              coordinate={coordinate}
-              title={marker.title}
+              coordinate={marker.coordinate}
+              title={
+                marker.title ||
+                (isRestaurant
+                  ? 'Restaurant'
+                  : isRider
+                  ? 'Delivery partner'
+                  : 'Delivery address')
+              }
+              tracksViewChanges={false}
+              anchor={{ x: 0.5, y: 0.5 }}
             >
               <View style={markerStyle}>
                 <Ionicons
                   name={icon}
-                  size={marker.type === 'rider' ? 20 : 18}
+                  size={isRider ? 20 : 18}
                   color={colors.onPrimary}
                 />
               </View>
@@ -867,6 +1013,7 @@ function TrackingMap({ markers, routes, loading = false }) {
           );
         })}
       </MapView>
+
       {loading ? (
         <View style={styles.mapLoadingOverlay}>
           <ActivityIndicator size="small" color={colors.primary} />
@@ -894,61 +1041,156 @@ function ParentOrderTracking({
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const canCancel = ['placed', 'partially_cancelled'].includes(order.status);
-  const assignedRiderCount = subOrders.filter(subOrder => subOrder.rider).length;
+  const assignedRiderCount = subOrders.filter(
+    subOrder => subOrder.rider,
+  ).length;
   const paymentStatus =
     order.payment?.method === 'cash' && order.payment?.status === 'pending'
       ? 'Due on delivery'
       : order.payment?.status || 'unknown';
+  // const parentDestination = getAddressCoordinatePair(order.deliveryAddress);
+  // const parentMapMarkers = [
+  //   parentDestination && {
+  //     id: 'customer',
+  //     type: 'customer',
+  //     coordinate: {
+  //       longitude: parentDestination[0],
+  //       latitude: parentDestination[1],
+  //     },
+  //   },
+  //   ...subOrders.flatMap((subOrder, index) => {
+  //     const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
+  //     const orderId = String(subOrder._id || subOrder.id || index);
+  //     const riderLocation =
+  //       riderLocations[orderId] || getRiderLocation(subOrder.rider);
+  //     return [
+  //       vendorCoordinates && {
+  //         id: `vendor-${orderId}`,
+  //         type: 'restaurant',
+  //         coordinate: {
+  //           longitude: vendorCoordinates[0],
+  //           latitude: vendorCoordinates[1],
+  //         },
+  //       },
+  //       riderLocation && {
+  //         id: `rider-${orderId}`,
+  //         type: 'rider',
+  //         coordinate: riderLocation,
+  //       },
+  //     ].filter(Boolean);
+  //   }),
+  // ].filter(Boolean);
   const parentDestination = getAddressCoordinatePair(order.deliveryAddress);
+
   const parentMapMarkers = [
     parentDestination && {
       id: 'customer',
       type: 'customer',
+      title: 'Delivery address',
       coordinate: {
         longitude: parentDestination[0],
         latitude: parentDestination[1],
       },
     },
+
     ...subOrders.flatMap((subOrder, index) => {
       const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
-      const orderId = String(subOrder._id || subOrder.id || index);
+
+      // Parent address missing ho toh sub-order address use karo.
+      const customerCoordinates =
+        getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
+
+      const subOrderId = String(subOrder._id || subOrder.id || index);
+
       const riderLocation =
-        riderLocations[orderId] || getRiderLocation(subOrder.rider);
+        riderLocations[subOrderId] || getRiderLocation(subOrder.rider);
+
       return [
         vendorCoordinates && {
-          id: `vendor-${orderId}`,
+          id: `vendor-${subOrderId}`,
           type: 'restaurant',
+          title: subOrder.vendor?.businessName || 'Restaurant',
           coordinate: {
             longitude: vendorCoordinates[0],
             latitude: vendorCoordinates[1],
           },
         },
+
+        customerCoordinates && {
+          id: `customer-${subOrderId}`,
+          type: 'customer',
+          title: 'Delivery address',
+          coordinate: {
+            longitude: customerCoordinates[0],
+            latitude: customerCoordinates[1],
+          },
+        },
+
         riderLocation && {
-          id: `rider-${orderId}`,
+          id: `rider-${subOrderId}`,
           type: 'rider',
+          title: 'Delivery partner',
           coordinate: riderLocation,
         },
       ].filter(Boolean);
     }),
   ].filter(Boolean);
+  // const parentMapRoutes = subOrders.flatMap(subOrder => {
+  //   const destination =
+  //     getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
+  //   const origin =
+  //     riderLocations[String(subOrder._id || subOrder.id)] ||
+  //     getRiderLocation(subOrder.rider) ||
+  //     (() => {
+  //       const coordinates = getVendorCoordinatePair(subOrder.vendor);
+  //       return coordinates
+  //         ? { longitude: coordinates[0], latitude: coordinates[1] }
+  //         : null;
+  //     })();
+  //   return destination && origin
+  //     ? [
+  //         [
+  //           origin,
+  //           {
+  //             longitude: destination[0],
+  //             latitude: destination[1],
+  //           },
+  //         ],
+  //       ]
+  //     : [];
+  // });
   const parentMapRoutes = subOrders.flatMap(subOrder => {
     const destination =
       getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
-    const origin =
-      riderLocations[String(subOrder._id || subOrder.id)] ||
-      getRiderLocation(subOrder.rider) ||
-      (() => {
-        const coordinates = getVendorCoordinatePair(subOrder.vendor);
-        return coordinates
-          ? { longitude: coordinates[0], latitude: coordinates[1] }
-          : null;
-      })();
-    return destination && origin ? [[origin, {
-      longitude: destination[0],
-      latitude: destination[1],
-    }]] : [];
-  });
 
+    const subOrderId = String(subOrder._id || subOrder.id || '');
+
+    const riderLocation =
+      riderLocations[subOrderId] || getRiderLocation(subOrder.rider);
+
+    const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
+
+    const origin =
+      riderLocation ||
+      (vendorCoordinates
+        ? {
+            longitude: vendorCoordinates[0],
+            latitude: vendorCoordinates[1],
+          }
+        : null);
+
+    return destination && origin
+      ? [
+          [
+            origin,
+            {
+              longitude: destination[0],
+              latitude: destination[1],
+            },
+          ],
+        ]
+      : [];
+  });
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar
@@ -1012,7 +1254,9 @@ function ParentOrderTracking({
           />
           <InfoRow
             label="Payment"
-            value={`${getPaymentMethodLabel(order.payment?.method)} · ${paymentStatus}`}
+            value={`${getPaymentMethodLabel(
+              order.payment?.method,
+            )} · ${paymentStatus}`}
           />
         </View>
 
@@ -1035,7 +1279,9 @@ function ParentOrderTracking({
               <View key={subOrder._id || index} style={styles.parentVendorCard}>
                 <View style={styles.parentVendorHeader}>
                   <View style={styles.parentVendorDetails}>
-                    <AppText style={styles.parentVendorName}>{vendorName}</AppText>
+                    <AppText style={styles.parentVendorName}>
+                      {vendorName}
+                    </AppText>
                     <AppText style={styles.parentVendorStatus}>
                       {String(subOrder.status || 'unknown').replace(/_/g, ' ')}
                     </AppText>
@@ -1166,565 +1412,570 @@ const createStyles = colors => {
   const MUTED = colors.muted;
   const BACKGROUND = colors.background;
   return StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
-  container: { flex: 1, backgroundColor: colors.background },
-  loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  parentContent: { flexGrow: 1, padding: 18, backgroundColor: BACKGROUND },
-  parentMapContainer: {
-    height: 280,
-    marginBottom: 16,
-    overflow: 'hidden',
-    borderRadius: 22,
-    backgroundColor: colors.elevatedSurface,
-  },
-  parentMapStatus: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 12,
-    minHeight: 68,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderOverlay,
-    backgroundColor: colors.surfaceOverlay,
-    elevation: 6,
-  },
-  parentHeader: {
-    marginBottom: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  parentIconButton: {
-    width: 42,
-    height: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-  },
-  parentTitle: { color: DARK, fontSize: 18, fontWeight: '900' },
-  parentSummary: {
-    padding: 16,
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-  },
-  parentOrderNumber: { color: DARK, fontSize: 18, fontWeight: '900' },
-  parentStatus: {
-    marginTop: 4,
-    marginBottom: 12,
-    color: PRIMARY,
-    fontSize: 14,
-    fontWeight: '800',
-    textTransform: 'capitalize',
-  },
-  parentSectionTitle: {
-    marginTop: 22,
-    marginBottom: 10,
-    color: DARK,
-    fontSize: 16,
-    fontWeight: '900',
-  },
-  parentVendorCard: {
-    marginBottom: 12,
-    padding: 17,
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-  },
-  parentVendorHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-  },
-  parentVendorDetails: { flex: 1, marginRight: 10 },
-  parentVendorName: { color: DARK, fontSize: 14, fontWeight: '900' },
-  parentVendorStatus: {
-    marginTop: 4,
-    color: PRIMARY,
-    fontSize: 12,
-    fontWeight: '800',
-    textTransform: 'capitalize',
-  },
-  parentVendorTotal: { color: DARK, fontSize: 13, fontWeight: '900' },
-  parentMeta: { marginTop: 8, color: MUTED, fontSize: 12, lineHeight: 17 },
-  parentItemRow: {
-    marginTop: 10,
-    paddingTop: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
-  parentItemImage: { width: 48, height: 48, borderRadius: 12 },
-  parentItemImageFallback: {
-    borderRadius: 12,
-    backgroundColor: colors.primaryLight,
-  },
-  parentItemDetails: { flex: 1, marginHorizontal: 10 },
-  parentItemName: { color: DARK, fontSize: 13, fontWeight: '700' },
-  parentItemQuantity: { marginTop: 3, color: MUTED, fontSize: 11 },
-  parentItemTotal: { color: DARK, fontSize: 13, fontWeight: '700' },
-  parentError: { color: colors.danger, fontSize: 13, lineHeight: 19 },
-  parentCancelButton: {
-    minHeight: 48,
-    marginTop: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-    backgroundColor: colors.dangerLight,
-  },
-  parentCancelText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
-  mapContainer: {
-    height: '52%',
-    minHeight: 250,
-    maxHeight: 430,
-    overflow: 'hidden',
-    backgroundColor: colors.elevatedSurface,
-  },
-  mapUnavailable: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    padding: 24,
-  },
-  trackingMapFrame: { flex: 1 },
-  mapLoadingOverlay: {
-    position: 'absolute',
-    top: 12,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 16,
-    backgroundColor: colors.surfaceOverlay,
-  },
-  mapLoadingText: {
-    color: DARK,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  mapUnavailableText: {
-    color: MUTED,
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  map: { ...StyleSheet.absoluteFillObject },
-  mapFade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 75,
-    backgroundColor: colors.mapFade,
-  },
-  topHeader: {
-    position: 'absolute',
-    top: 14,
-    left: 14,
-    right: 14,
-    height: 68,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 22,
-    backgroundColor: colors.surfaceOverlay,
-    shadowColor: colors.shadowColor,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.1,
-    shadowRadius: 14,
-    elevation: 8,
-    zIndex: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderOverlay,
-  },
-  headerButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.elevatedSurface,
-  },
-  headerCenter: { flex: 1, marginHorizontal: 12 },
-  headerTitle: {
-    color: DARK,
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    marginTop: 2,
-    color: MUTED,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  mapStatus: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 18,
-    minHeight: 74,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    backgroundColor: colors.surfaceOverlay,
-    shadowColor: colors.shadowColor,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.12,
-    shadowRadius: 14,
-    elevation: 8,
-    zIndex: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderOverlay,
-  },
-  mapStatusIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: PRIMARY,
-    shadowColor: PRIMARY,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  mapStatusContent: { flex: 1, marginLeft: 12 },
-  mapStatusTitle: { color: DARK, fontSize: 14, fontWeight: '800' },
-  mapStatusSubtitle: {
-    marginTop: 2,
-    color: MUTED,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  liveBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 12,
-    backgroundColor: colors.successLight,
-  },
-  liveDot: {
-    width: 7,
-    height: 7,
-    marginRight: 6,
-    borderRadius: 3.5,
-    backgroundColor: colors.success,
-  },
-  liveText: {
-    color: colors.success,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  restaurantMarker: {
-    width: 44,
-    height: 44,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#ffffff',
-    backgroundColor: '#7C3AED',
-    elevation: 6,
-  },
-  customerMarker: {
-    width: 44,
-    height: 44,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#ffffff',
-    backgroundColor: DARK,
-    elevation: 6,
-  },
-  riderMarker: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#ffffff',
-    backgroundColor: PRIMARY,
-    elevation: 7,
-  },
-  bottomSheet: {
-    flex: 1,
-    marginTop: -16,
-    overflow: 'hidden',
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    backgroundColor: colors.surface,
-    shadowColor: colors.shadowColor,
-    shadowOffset: { width: 0, height: -6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 18,
-    elevation: 16,
-  },
-  sheetHandle: {
-    width: 44,
-    height: 4,
-    marginTop: 10,
-    marginBottom: 6,
-    alignSelf: 'center',
-    borderRadius: 2,
-    backgroundColor: colors.border,
-  },
-  sheetContent: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 40 },
-  trackingItemsCard: {
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  trackingItemRow: {
-    minHeight: 76,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  trackingItemRowLast: { borderBottomWidth: 0 },
-  trackingItemImage: { width: 54, height: 54, borderRadius: 14 },
-  trackingItemImageFallback: {
-    borderRadius: 14,
-    backgroundColor: colors.primaryLight,
-  },
-  trackingItemContent: { flex: 1, marginHorizontal: 12 },
-  trackingItemName: { color: DARK, fontSize: 13, fontWeight: '800' },
-  trackingItemMeta: { marginTop: 4, color: MUTED, fontSize: 11 },
-  trackingItemPrice: { color: DARK, fontSize: 13, fontWeight: '800' },
-  deliverySummary: {
-    padding: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    backgroundColor: colors.primaryLight,
-  },
-  summaryLabel: {
-    color: PRIMARY,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  summaryTime: {
-    marginTop: 2,
-    color: DARK,
-    fontSize: 26,
-    fontWeight: '900',
-    letterSpacing: -0.5,
-  },
-  summarySubtitle: {
-    marginTop: 3,
-    color: MUTED,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  summaryIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    shadowColor: PRIMARY,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  sectionHeader: {
-    marginTop: 22,
-    marginBottom: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  sectionTitle: {
-    color: DARK,
-    fontSize: 16,
-    fontWeight: '900',
-    letterSpacing: -0.2,
-  },
-  sectionAction: { color: PRIMARY, fontSize: 12, fontWeight: '800' },
-  timelineCard: {
-    paddingHorizontal: 16,
-    paddingVertical: 18,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  timelineRow: { minHeight: 64, flexDirection: 'row' },
-  timelineLeft: { width: 40, alignItems: 'center' },
-  stepCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.elevatedSurface,
-  },
-  stepCircleCompleted: { backgroundColor: colors.success },
-  stepCircleActive: { backgroundColor: PRIMARY },
-  timelineLine: {
-    flex: 1,
-    width: 2,
-    marginVertical: 4,
-    backgroundColor: colors.border,
-  },
-  timelineLineCompleted: { backgroundColor: colors.successBorder },
-  stepContent: { flex: 1, paddingTop: 4, paddingLeft: 12 },
-  stepTitleRow: { flexDirection: 'row', alignItems: 'center' },
-  stepTitle: { color: colors.subtle, fontSize: 13, fontWeight: '700' },
-  stepTitleActive: { color: DARK, fontWeight: '900' },
-  currentBadge: {
-    marginLeft: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: colors.primaryLight,
-  },
-  currentBadgeText: { color: PRIMARY, fontSize: 10, fontWeight: '800' },
-  riderCard: {
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  riderImage: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    backgroundColor: colors.elevatedSurface,
-  },
-  riderImagePlaceholder: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: colors.primaryLight,
-  },
-  riderContent: { flex: 1, marginLeft: 12 },
-  riderName: { color: DARK, fontSize: 15, fontWeight: '800' },
-  ratingRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center' },
-  ratingText: { marginLeft: 5, color: MUTED, fontSize: 12, fontWeight: '600' },
-  riderAction: {
-    width: 42,
-    height: 42,
-    marginLeft: 8,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primaryLight,
-  },
-  addressCard: {
-    padding: 16,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  addressItem: { flexDirection: 'row', alignItems: 'center' },
-  addressIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addressContent: { flex: 1, marginLeft: 12 },
-  addressLabel: { color: MUTED, fontSize: 11, fontWeight: '700' },
-  addressValue: {
-    marginTop: 3,
-    color: DARK,
-    fontSize: 13,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  addressConnector: {
-    width: 2,
-    height: 20,
-    marginLeft: 20,
-    marginVertical: 4,
-    backgroundColor: colors.border,
-  },
-  orderInfoCard: {
-    marginTop: 16,
-    padding: 16,
-    borderRadius: 20,
-    backgroundColor: colors.elevatedSurface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  infoLabel: { color: MUTED, fontSize: 13, fontWeight: '600' },
-  infoValue: { color: DARK, fontSize: 13, fontWeight: '800' },
-  divider: { height: 1, marginVertical: 12, backgroundColor: colors.border },
-  cancelButton: {
-    height: 48,
-    marginTop: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    backgroundColor: colors.dangerLight,
-  },
-  cancelButtonText: {
-    marginLeft: 7,
-    color: colors.danger,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  deliveredState: { paddingVertical: 40, alignItems: 'center' },
-  deliveredIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.successLight,
-  },
-  deliveredTitle: {
-    marginTop: 18,
-    color: DARK,
-    fontSize: 22,
-    fontWeight: '900',
-  },
-  deliveredSub: {
-    maxWidth: 290,
-    marginTop: 8,
-    color: MUTED,
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
-  },
-});
+    safeArea: { flex: 1, backgroundColor: colors.background },
+    container: { flex: 1, backgroundColor: colors.background },
+    loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    parentContent: { flexGrow: 1, padding: 18, backgroundColor: BACKGROUND },
+    parentMapContainer: {
+      height: 280,
+      marginBottom: 16,
+      overflow: 'hidden',
+      borderRadius: 22,
+      backgroundColor: colors.elevatedSurface,
+    },
+    parentMapStatus: {
+      position: 'absolute',
+      left: 12,
+      right: 12,
+      bottom: 12,
+      minHeight: 68,
+      paddingHorizontal: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 18,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.borderOverlay,
+      backgroundColor: colors.surfaceOverlay,
+      elevation: 6,
+    },
+    parentHeader: {
+      marginBottom: 18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    parentIconButton: {
+      width: 42,
+      height: 42,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      backgroundColor: colors.surface,
+    },
+    parentTitle: { color: DARK, fontSize: 18, fontWeight: '900' },
+    parentSummary: {
+      padding: 16,
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+    },
+    parentOrderNumber: { color: DARK, fontSize: 18, fontWeight: '900' },
+    parentStatus: {
+      marginTop: 4,
+      marginBottom: 12,
+      color: PRIMARY,
+      fontSize: 14,
+      fontWeight: '800',
+      textTransform: 'capitalize',
+    },
+    parentSectionTitle: {
+      marginTop: 22,
+      marginBottom: 10,
+      color: DARK,
+      fontSize: 16,
+      fontWeight: '900',
+    },
+    parentVendorCard: {
+      marginBottom: 12,
+      padding: 17,
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+    },
+    parentVendorHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+    },
+    parentVendorDetails: { flex: 1, marginRight: 10 },
+    parentVendorName: { color: DARK, fontSize: 14, fontWeight: '900' },
+    parentVendorStatus: {
+      marginTop: 4,
+      color: PRIMARY,
+      fontSize: 12,
+      fontWeight: '800',
+      textTransform: 'capitalize',
+    },
+    parentVendorTotal: { color: DARK, fontSize: 13, fontWeight: '900' },
+    parentMeta: { marginTop: 8, color: MUTED, fontSize: 12, lineHeight: 17 },
+    parentItemRow: {
+      marginTop: 10,
+      paddingTop: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.border,
+    },
+    parentItemImage: { width: 48, height: 48, borderRadius: 12 },
+    parentItemImageFallback: {
+      borderRadius: 12,
+      backgroundColor: colors.primaryLight,
+    },
+    parentItemDetails: { flex: 1, marginHorizontal: 10 },
+    parentItemName: { color: DARK, fontSize: 13, fontWeight: '700' },
+    parentItemQuantity: { marginTop: 3, color: MUTED, fontSize: 11 },
+    parentItemTotal: { color: DARK, fontSize: 13, fontWeight: '700' },
+    parentError: { color: colors.danger, fontSize: 13, lineHeight: 19 },
+    parentCancelButton: {
+      minHeight: 48,
+      marginTop: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      backgroundColor: colors.dangerLight,
+    },
+    parentCancelText: { color: colors.danger, fontSize: 14, fontWeight: '800' },
+    mapContainer: {
+      height: '52%',
+      minHeight: 250,
+      maxHeight: 430,
+      overflow: 'hidden',
+      backgroundColor: colors.elevatedSurface,
+    },
+    mapUnavailable: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+      padding: 24,
+    },
+    trackingMapFrame: { flex: 1 },
+    mapLoadingOverlay: {
+      position: 'absolute',
+      top: 12,
+      alignSelf: 'center',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 16,
+      backgroundColor: colors.surfaceOverlay,
+    },
+    mapLoadingText: {
+      color: DARK,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    mapUnavailableText: {
+      color: MUTED,
+      fontSize: 14,
+      textAlign: 'center',
+    },
+    map: { ...StyleSheet.absoluteFillObject },
+    mapFade: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 75,
+      backgroundColor: colors.mapFade,
+    },
+    topHeader: {
+      position: 'absolute',
+      top: 14,
+      left: 14,
+      right: 14,
+      height: 68,
+      paddingHorizontal: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 22,
+      backgroundColor: colors.surfaceOverlay,
+      shadowColor: colors.shadowColor,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.1,
+      shadowRadius: 14,
+      elevation: 8,
+      zIndex: 20,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.borderOverlay,
+    },
+    headerButton: {
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.elevatedSurface,
+    },
+    headerCenter: { flex: 1, marginHorizontal: 12 },
+    headerTitle: {
+      color: DARK,
+      fontSize: 16,
+      fontWeight: '900',
+      letterSpacing: -0.2,
+    },
+    headerSubtitle: {
+      marginTop: 2,
+      color: MUTED,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    mapStatus: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      bottom: 18,
+      minHeight: 74,
+      paddingHorizontal: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 20,
+      backgroundColor: colors.surfaceOverlay,
+      shadowColor: colors.shadowColor,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.12,
+      shadowRadius: 14,
+      elevation: 8,
+      zIndex: 20,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.borderOverlay,
+    },
+    mapStatusIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: PRIMARY,
+      shadowColor: PRIMARY,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.3,
+      shadowRadius: 6,
+      elevation: 3,
+    },
+    mapStatusContent: { flex: 1, marginLeft: 12 },
+    mapStatusTitle: { color: DARK, fontSize: 14, fontWeight: '800' },
+    mapStatusSubtitle: {
+      marginTop: 2,
+      color: MUTED,
+      fontSize: 12,
+      fontWeight: '500',
+    },
+    liveBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 12,
+      backgroundColor: colors.successLight,
+    },
+    liveDot: {
+      width: 7,
+      height: 7,
+      marginRight: 6,
+      borderRadius: 3.5,
+      backgroundColor: colors.success,
+    },
+    liveText: {
+      color: colors.success,
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 0.5,
+    },
+    restaurantMarker: {
+      width: 44,
+      height: 44,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 3,
+      borderColor: '#ffffff',
+      backgroundColor: '#7C3AED',
+      elevation: 6,
+    },
+    customerMarker: {
+      width: 44,
+      height: 44,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 3,
+      borderColor: '#ffffff',
+      backgroundColor: DARK,
+      elevation: 6,
+    },
+    riderMarker: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 3,
+      borderColor: '#ffffff',
+      backgroundColor: PRIMARY,
+      elevation: 7,
+    },
+    bottomSheet: {
+      flex: 1,
+      marginTop: -16,
+      overflow: 'hidden',
+      borderTopLeftRadius: 30,
+      borderTopRightRadius: 30,
+      backgroundColor: colors.surface,
+      shadowColor: colors.shadowColor,
+      shadowOffset: { width: 0, height: -6 },
+      shadowOpacity: 0.08,
+      shadowRadius: 18,
+      elevation: 16,
+    },
+    sheetHandle: {
+      width: 44,
+      height: 4,
+      marginTop: 10,
+      marginBottom: 6,
+      alignSelf: 'center',
+      borderRadius: 2,
+      backgroundColor: colors.border,
+    },
+    sheetContent: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 40 },
+    trackingItemsCard: {
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    trackingItemRow: {
+      minHeight: 76,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    trackingItemRowLast: { borderBottomWidth: 0 },
+    trackingItemImage: { width: 54, height: 54, borderRadius: 14 },
+    trackingItemImageFallback: {
+      borderRadius: 14,
+      backgroundColor: colors.primaryLight,
+    },
+    trackingItemContent: { flex: 1, marginHorizontal: 12 },
+    trackingItemName: { color: DARK, fontSize: 13, fontWeight: '800' },
+    trackingItemMeta: { marginTop: 4, color: MUTED, fontSize: 11 },
+    trackingItemPrice: { color: DARK, fontSize: 13, fontWeight: '800' },
+    deliverySummary: {
+      padding: 18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      backgroundColor: colors.primaryLight,
+    },
+    summaryLabel: {
+      color: PRIMARY,
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+      textTransform: 'uppercase',
+    },
+    summaryTime: {
+      marginTop: 2,
+      color: DARK,
+      fontSize: 26,
+      fontWeight: '900',
+      letterSpacing: -0.5,
+    },
+    summarySubtitle: {
+      marginTop: 3,
+      color: MUTED,
+      fontSize: 12,
+      fontWeight: '500',
+    },
+    summaryIcon: {
+      width: 52,
+      height: 52,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      shadowColor: PRIMARY,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.15,
+      shadowRadius: 6,
+      elevation: 2,
+    },
+    sectionHeader: {
+      marginTop: 22,
+      marginBottom: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    sectionTitle: {
+      color: DARK,
+      fontSize: 16,
+      fontWeight: '900',
+      letterSpacing: -0.2,
+    },
+    sectionAction: { color: PRIMARY, fontSize: 12, fontWeight: '800' },
+    timelineCard: {
+      paddingHorizontal: 16,
+      paddingVertical: 18,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    timelineRow: { minHeight: 64, flexDirection: 'row' },
+    timelineLeft: { width: 40, alignItems: 'center' },
+    stepCircle: {
+      width: 32,
+      height: 32,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.elevatedSurface,
+    },
+    stepCircleCompleted: { backgroundColor: colors.success },
+    stepCircleActive: { backgroundColor: PRIMARY },
+    timelineLine: {
+      flex: 1,
+      width: 2,
+      marginVertical: 4,
+      backgroundColor: colors.border,
+    },
+    timelineLineCompleted: { backgroundColor: colors.successBorder },
+    stepContent: { flex: 1, paddingTop: 4, paddingLeft: 12 },
+    stepTitleRow: { flexDirection: 'row', alignItems: 'center' },
+    stepTitle: { color: colors.subtle, fontSize: 13, fontWeight: '700' },
+    stepTitleActive: { color: DARK, fontWeight: '900' },
+    currentBadge: {
+      marginLeft: 8,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 8,
+      backgroundColor: colors.primaryLight,
+    },
+    currentBadgeText: { color: PRIMARY, fontSize: 10, fontWeight: '800' },
+    riderCard: {
+      padding: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    riderImage: {
+      width: 52,
+      height: 52,
+      borderRadius: 16,
+      backgroundColor: colors.elevatedSurface,
+    },
+    riderImagePlaceholder: {
+      width: 52,
+      height: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 16,
+      backgroundColor: colors.primaryLight,
+    },
+    riderContent: { flex: 1, marginLeft: 12 },
+    riderName: { color: DARK, fontSize: 15, fontWeight: '800' },
+    ratingRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center' },
+    ratingText: {
+      marginLeft: 5,
+      color: MUTED,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    riderAction: {
+      width: 42,
+      height: 42,
+      marginLeft: 8,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primaryLight,
+    },
+    addressCard: {
+      padding: 16,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    addressItem: { flexDirection: 'row', alignItems: 'center' },
+    addressIcon: {
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    addressContent: { flex: 1, marginLeft: 12 },
+    addressLabel: { color: MUTED, fontSize: 11, fontWeight: '700' },
+    addressValue: {
+      marginTop: 3,
+      color: DARK,
+      fontSize: 13,
+      fontWeight: '700',
+      lineHeight: 18,
+    },
+    addressConnector: {
+      width: 2,
+      height: 20,
+      marginLeft: 20,
+      marginVertical: 4,
+      backgroundColor: colors.border,
+    },
+    orderInfoCard: {
+      marginTop: 16,
+      padding: 16,
+      borderRadius: 20,
+      backgroundColor: colors.elevatedSurface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    infoRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    infoLabel: { color: MUTED, fontSize: 13, fontWeight: '600' },
+    infoValue: { color: DARK, fontSize: 13, fontWeight: '800' },
+    divider: { height: 1, marginVertical: 12, backgroundColor: colors.border },
+    cancelButton: {
+      height: 48,
+      marginTop: 18,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.dangerBorder,
+      backgroundColor: colors.dangerLight,
+    },
+    cancelButtonText: {
+      marginLeft: 7,
+      color: colors.danger,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    deliveredState: { paddingVertical: 40, alignItems: 'center' },
+    deliveredIcon: {
+      width: 80,
+      height: 80,
+      borderRadius: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.successLight,
+    },
+    deliveredTitle: {
+      marginTop: 18,
+      color: DARK,
+      fontSize: 22,
+      fontWeight: '900',
+    },
+    deliveredSub: {
+      maxWidth: 290,
+      marginTop: 8,
+      color: MUTED,
+      fontSize: 13,
+      lineHeight: 19,
+      textAlign: 'center',
+    },
+  });
 };
