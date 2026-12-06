@@ -12,6 +12,8 @@ import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { SOCKET_BASE } from '../../config/api';
+import { useAppUI } from '../../context/AppUIContext';
+import { getAddressServiceabilityParams } from '../../utils/locationUtils';
 
 const buildImageUrl = imagePath => {
   if (!imagePath) return null;
@@ -24,9 +26,28 @@ const buildImageUrl = imagePath => {
 
 export default function NearbyVendorsScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { isAddressReady, locationCoords, selectedAddress } = useAppUI();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
-  const { lat, lng } = route.params || {};
+  const currentCoords = isAddressReady ? locationCoords : route.params;
+  const latitude = Number(currentCoords?.lat);
+  const longitude = Number(currentCoords?.lng);
+  const hasValidCoords =
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180 &&
+    !(latitude === 0 && longitude === 0);
+  const serviceabilityParams = useMemo(
+    () =>
+      getAddressServiceabilityParams(selectedAddress, {
+        lat: latitude,
+        lng: longitude,
+      }),
+    [latitude, longitude, selectedAddress],
+  );
   const [vendors, setVendors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -37,6 +58,8 @@ export default function NearbyVendorsScreen({ navigation, route }) {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [failedImageKeys, setFailedImageKeys] = useState({});
   const searchTimeout = useRef(null);
+  const requestSequence = useRef(0);
+  const requestController = useRef(null);
 
   // Debounce search
   useEffect(() => {
@@ -50,29 +73,46 @@ export default function NearbyVendorsScreen({ navigation, route }) {
   // Fetch vendors
   const fetchVendors = useCallback(
     async (pageNum = 1, refresh = false) => {
-      if (!lat || !lng) {
+      const requestId = ++requestSequence.current;
+      if (!hasValidCoords) {
+        setVendors([]);
+        setPage(1);
+        setTotalPages(1);
         setLoading(false);
         setRefreshing(false);
         return;
       }
 
+      requestController.current?.abort();
+      const controller = new AbortController();
+      requestController.current = controller;
       try {
         if (refresh) setRefreshing(true);
-        else if (pageNum === 1) setLoading(true);
+        else if (pageNum === 1) {
+          setLoading(true);
+          setVendors([]);
+        }
 
-        const response = await getNearbyVendors({
-          lat,
-          lng,
-          radius: 10,
-          sortBy,
-          limit: 12,
-          page: pageNum,
-        });
+        const response = await getNearbyVendors(
+          {
+            lat: latitude,
+            lng: longitude,
+            radius: 10,
+            sortBy,
+            limit: 12,
+            page: pageNum,
+            ...serviceabilityParams,
+          },
+          { signal: controller.signal },
+        );
+        if (requestId !== requestSequence.current || controller.signal.aborted) {
+          return;
+        }
 
         const data = response?.data || {};
         const vendorList = data.vendors || [];
         const pagination = data.pagination || {};
-        const userCoords = { lat: Number(lat), lng: Number(lng) };
+        const userCoords = { lat: latitude, lng: longitude };
 
         const formatted = vendorList.map(v => ({
           id: v._id || v.id,
@@ -97,7 +137,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
                 ? 'Open'
                 : 'Closed'
               : 'Status unavailable',
-          promoted: v.isPromoted === true,
+          promoted: v.isTop === true || v.isPromoted === true,
         }));
 
         if (pageNum === 1) {
@@ -109,18 +149,33 @@ export default function NearbyVendorsScreen({ navigation, route }) {
         setTotalPages(pagination.pages || 1);
         setPage(pageNum);
       } catch (error) {
+        if (requestId !== requestSequence.current || controller.signal.aborted) {
+          return;
+        }
         console.error('Failed to fetch vendors:', error);
         Alert.alert('Notice', 'Unable to fetch nearby restaurants right now.');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestId === requestSequence.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [lat, lng, sortBy],
+    [
+      hasValidCoords,
+      latitude,
+      longitude,
+      serviceabilityParams,
+      sortBy,
+    ],
   );
 
   useEffect(() => {
     fetchVendors(1);
+    return () => {
+      requestSequence.current += 1;
+      requestController.current?.abort();
+    };
   }, [fetchVendors]);
 
   const handleRefresh = () => {

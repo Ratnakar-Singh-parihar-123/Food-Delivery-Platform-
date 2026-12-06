@@ -60,6 +60,97 @@ const activateFeature = async (subscription, session) => {
   else await vendor.save();
 };
 
+const applyCapturedFeaturePayment = async (subscription, payment) => {
+  if (
+    subscription.payment.status === "paid" &&
+    subscription.payment.razorpayPaymentId === payment.id
+  ) {
+    return subscription;
+  }
+  if (
+    subscription.status !== "pending_payment" ||
+    subscription.payment.status !== "order_created" ||
+    subscription.payment.razorpayOrderId !== payment.order_id ||
+    Number(payment.amount) !== subscription.amountPaise ||
+    payment.currency !== "INR" ||
+    payment.status !== "captured"
+  ) {
+    throw new ApiError(400, "Provider payment does not match this feature subscription");
+  }
+
+  const startsAt = subscription.startsAt || new Date();
+  const expiresAt = new Date(
+    startsAt.getTime() + subscription.validityDays * 24 * 60 * 60 * 1000,
+  );
+  const session = await mongoose.startSession();
+  let updated;
+  try {
+    await session.withTransaction(async () => {
+      updated = await FeatureSubscription.findOneAndUpdate(
+        {
+          _id: subscription._id,
+          vendor: subscription.vendor,
+          status: "pending_payment",
+          "payment.status": "order_created",
+          "payment.razorpayOrderId": payment.order_id,
+        },
+        {
+          $set: {
+            status: "active",
+            "payment.status": "paid",
+            "payment.razorpayPaymentId": payment.id,
+            "payment.signatureVerified": true,
+            "payment.paidAt": new Date(),
+            startsAt,
+            expiresAt,
+          },
+        },
+        { new: true, runValidators: true, session },
+      );
+      if (updated) await activateFeature(updated, session);
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  if (updated) return updated;
+
+  const current = await FeatureSubscription.findById(subscription._id);
+  if (
+    current?.payment.status === "paid" &&
+    current.payment.razorpayPaymentId === payment.id
+  ) {
+    return current;
+  }
+  throw new ApiError(409, "Feature payment was already processed");
+};
+
+export const captureFeatureSubscriptionPaymentFromProvider = async (
+  paymentEntity,
+  razorpay,
+) => {
+  if (!paymentEntity?.order_id) return false;
+  const subscription = await FeatureSubscription.findOne({
+    "payment.razorpayOrderId": paymentEntity.order_id,
+  });
+  if (!subscription) return false;
+  if (!paymentEntity.id) {
+    throw new ApiError(400, "Captured feature payment has no payment ID");
+  }
+
+  if (
+    subscription.payment.status === "paid" &&
+    subscription.payment.razorpayPaymentId === paymentEntity.id
+  ) {
+    return true;
+  }
+
+  const provider = razorpay || getRazorpayClient();
+  const payment = await provider.payments.fetch(paymentEntity.id);
+  await applyCapturedFeaturePayment(subscription, payment);
+  return true;
+};
+
 const getRazorpayClient = () => {
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
@@ -314,49 +405,7 @@ export const verifyVendorFeaturePayment = asyncHandler(async (req, res) => {
     throw new ApiError(409, "This feature subscription is no longer awaiting payment");
   }
   const payment = await getRazorpayClient().payments.fetch(razorpayPaymentId);
-  if (
-    payment.order_id !== razorpayOrderId ||
-    Number(payment.amount) !== subscription.amountPaise ||
-    payment.currency !== "INR" ||
-    payment.status !== "captured"
-  ) {
-    throw new ApiError(400, "Provider payment does not match this feature subscription");
-  }
-  const startsAt = subscription.startsAt || new Date();
-  const expiresAt = new Date(
-    startsAt.getTime() + subscription.validityDays * 24 * 60 * 60 * 1000,
-  );
-  const session = await mongoose.startSession();
-  let updated;
-  try {
-    await session.withTransaction(async () => {
-      updated = await FeatureSubscription.findOneAndUpdate(
-        {
-          _id: subscription._id,
-          vendor: req.vendor._id,
-          status: "pending_payment",
-          "payment.status": "order_created",
-          "payment.razorpayOrderId": razorpayOrderId,
-        },
-        {
-          $set: {
-            status: "active",
-            "payment.status": "paid",
-            "payment.razorpayPaymentId": razorpayPaymentId,
-            "payment.signatureVerified": true,
-            "payment.paidAt": new Date(),
-            startsAt,
-            expiresAt,
-          },
-        },
-        { new: true, runValidators: true, session },
-      );
-      if (!updated) throw new ApiError(409, "Feature payment was already processed");
-      await activateFeature(updated, session);
-    });
-  } finally {
-    await session.endSession();
-  }
+  const updated = await applyCapturedFeaturePayment(subscription, payment);
   res.json({
     success: true,
     message: "Feature payment verified and feature activated",

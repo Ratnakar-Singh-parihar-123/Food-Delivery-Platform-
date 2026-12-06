@@ -353,3 +353,133 @@ with a second design system.
 - **Not manually verified:** real COD/online playback, Razorpay verification,
   device dialer behavior, Profile navigation on a device, and assignment banner
   animation have not been tested on physical Android/iOS hardware.
+
+## Phase 10.8 — Location-Aware Vendor and Tiffin Discovery
+
+- **Vendor serviceability:** nearby vendor discovery now applies vendor/global
+  service-area rules before pagination, so unserviceable candidates cannot
+  consume a page and hide later serviceable vendors. Service areas are loaded
+  once for the candidate set, and selected-address postal code/locality are
+  included in Home, nearby-vendor, and fast-delivery requests.
+- **Search and popular foods:** location-aware Search now applies the same
+  vendor serviceability rules to restaurant and dish results before applying
+  result limits. Nearby popular foods exclude unserviceable vendors before
+  limiting results. Home Search, standalone Search, and nearby-popular-food
+  screens send selected-address postal/locality fields only when their
+  coordinates match the active browse location.
+- **Tiffin discovery:** Home and the Tiffin list reuse the selected delivery
+  coordinates, and the list refreshes when those coordinates change. Home
+  shows loading/error/retry feedback for nearby kitchens. Tiffin cards display
+  the actual lowest price among available meals when the API provides it.
+- **Tiffin record diagnosis (read-only development-designated database):**
+  three houses are approved and active, have valid coordinates, and are all
+  offline. One has a verified location and two are still `submitted`; an active
+  global service area covers all three coordinates. Five available,
+  positive-price meal records refer to two house IDs: two belong to an existing
+  house with a minimum price of ₹123, while three belong to an orphaned house
+  record and cannot be returned. The existing house with meals has an
+  unverified/submitted location; the verified house has no eligible meals.
+  Therefore **zero houses pass discovery**: all are offline, and the otherwise
+  meal-bearing house also fails location verification. No records were changed.
+- **Tiffin API and price diagnosis:** the local and hosted API both returned a
+  successful empty response at a generic test point with no service-area
+  coverage. That was not the emulator's Home or Work coordinate and is not
+  evidence about either saved address. The endpoint counts only available
+  positive-price meals joined to an existing house. Its response is not Redis
+  cached. Prices have no currency field in the model/API; the Customer App
+  formats them as INR. Confirm the INR-only assumption if multi-currency is
+  intended.
+- **Privacy-safe diagnostics:** Tiffin discovery now emits aggregate request
+  outcome logs; optional detailed rejection-stage counts are enabled in
+  non-production or with `TIFFIN_DISCOVERY_DIAGNOSTICS=true`. No customer
+  coordinates, addresses, query text, house names, or IDs are logged. The
+  updated controller was tested, but the already-running API was not restarted
+  and production logs were not observed.
+- **Radius reconciliation:** the Tiffin client and backend default to 10 km;
+  both accept `TIFFIN_DISCOVERY_MAX_RADIUS_KM`, with the backend enforcing the
+  authoritative cap. The separate food-search API's 50 km maximum is a
+  different endpoint policy, not a Tiffin radius. No authoritative product
+  document or per-house radius was found, so 10 km is the configurable
+  technical default, not a confirmed business decision. Product approval is
+  required before changing the intended radius policy.
+  Nearby-vendor API defaults to 5 km while Home, nearby-list, and fast-delivery
+  callers request 10 km. Popular-food discovery defaults to 5 km, caps at
+  50 km, and the nearby-popular-food screen requests 15 km; general search
+  defaults to 10 km and permits up to 50 km.
+  Configured service-area radii are enforced for vendor discovery, Search,
+  nearby popular foods, checkout coverage, and Tiffin discovery; when no zones
+  exist, the pre-existing default-service-area behavior remains. Restaurant
+  orders retain per-vendor serviceability checks. No authoritative product
+  document or per-house radius was found, so 10 km is the current technical
+  rule, not a confirmed business decision. Product confirmation is still
+  required before changing it.
+- **Location/cache regressions:** saved postal/locality fields are sent only
+  when the selected address coordinates match the active browse coordinates.
+  Home discovery refreshes on location changes and app foregrounding. Discovery
+  cache keys now retain exact coordinates and distinguish serviceability
+  policy versions; service-area changes invalidate nearby and coverage caches.
+  Home→Work regression tests cover Restaurants/Top Food Spots, Popular Foods,
+  Tiffin coordinates, and an active Search. Missing coordinates clear
+  location-dependent Home sections; missing postal/locality fields are omitted
+  and stale coordinates do not reuse the previous address's postal/locality.
+  Redis cache tests cover location/policy/radius partitioning and invalidation.
+- **Top Food Spots trace:** the nearby-vendor query includes approved, active,
+  non-blocked vendors with coordinates, and serviceability is applied before
+  pagination. `isTop` ranks vendors first; missing ratings do not exclude them
+  unless a rating filter is requested. Home now maps the backend `isTop` flag
+  for its featured badge. The section currently shows all serviceable nearby
+  restaurant vendors, not only `isTop` vendors; `isTop` is a ranking signal,
+  not an inclusion requirement. Missing ratings do not exclude candidates
+  unless a rating filter is applied. The Home/nearby list showed restaurant
+  cards during emulator QA. No distinct Top Food Spots visibility defect or
+  stale-cache cause was reproduced; there is no evidence to claim a specific
+  root cause for any earlier empty state.
+- **Tiffin eligibility trace:** `/house/tiffin/nearby` requires approved,
+  active, online houses with verified (or legacy-missing) location status,
+  service-area coverage, and at least one available positive-price meal.
+  Starting price is the minimum positive price among those meals; empty meal
+  lists are excluded and do not produce a fabricated price.
+- **Automated verification:** full backend `npm test` passed; Customer App
+  Jest passed 29 suites / 106 tests; targeted ESLint passed with 0 errors and
+  5 inline-style warnings in existing list-screen code; `git diff --check`
+  passed. Android `assembleDebug` succeeded and the Metro Android bundle was
+  generated successfully.
+- **Emulator QA:** the updated APK was installed and launched on
+  `emulator-5554`. Home displayed
+  nearby food/vendor cards and an empty Tiffin section. Top Food Spots and
+  nearby restaurant listing displayed results; Search returned a kitchen for
+  “Biryani”; adding a dish and opening Cart worked. A vendor detail opened,
+  and Explore Full Menu opened the menu screen, which reported 0 categories /
+  0 dishes. Home/Work switching was also exercised on the Pixel 9 Pro AVD; the
+  Work label appeared and the Home sections refreshed. The AVD is the only
+  available Android device. A 1080×2340, 480-dpi small-viewport simulation and
+  restored 1280×2856, 480-dpi large viewport kept the inspected Home section
+  and navigation markers within screen bounds. This is viewport simulation,
+  not verification on a second device. GPS/manual-map interaction and raw
+  address-specific API payloads remain unverified on-device. No checkout/order
+  was submitted. Emulator UI is not a substitute for raw API/database evidence.
+- **Production readiness:** discovery code and automated checks pass, but the
+  Tiffin feature is not verified for production: the inspected
+  development-designated dataset has no eligible online house, and production
+  records/raw responses were not checked. The broader app is not certified for
+  release by this audit. No production data was changed or deployment made.
+  Enable diagnostics only under the intended environment policy; confirm
+  radius and INR product rules before changing either.
+
+## Tiffin vendor eligibility follow-up
+
+- Read-only inspection of the development-designated Tiffin data found three
+  approved, active houses and all three were offline. One had two available
+  positive-price meals (lowest ₹123) but its location was `submitted`; three
+  other available meals referenced an orphaned house. No house met all customer
+  discovery gates, so this dataset cannot verify a successful live Tiffin
+  response. No records or statuses were changed.
+- Customer discovery still requires approval, active/online status, verified
+  (or legacy-missing) location status, service-area coverage, and an available
+  positive-price meal. The server remains authoritative for the configurable
+  10 km default. Tiffin nearby discovery is not Redis-cached; restaurant nearby
+  results use separate location/policy-keyed caching.
+- Home/Work raw response payloads, authenticated GPS selection, manual map-pin
+  interaction, and a genuinely eligible development-house response remain
+  unverified. The existing emulator exercise covered address switching only;
+  it did not substitute for API or device-level location evidence.

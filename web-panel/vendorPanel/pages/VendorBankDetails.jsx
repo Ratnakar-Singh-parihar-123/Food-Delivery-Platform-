@@ -81,7 +81,13 @@ export default function VendorBankDetails() {
     try {
       setSaving(true);
       await updateVendorBankApi(formData);
-      setBankDetails({ ...formData });
+      const accountNumberLast4 = formData.accountNumber.slice(-4);
+      setBankDetails({
+        ...formData,
+        accountNumber: `****${accountNumberLast4}`,
+        accountNumberLast4,
+      });
+      setFormData((previous) => ({ ...previous, accountNumber: "" }));
       setIsEditing(false);
       toast.success("Bank details saved successfully!");
     } catch (err) {
@@ -166,7 +172,9 @@ export default function VendorBankDetails() {
                 Account Number
               </p>
               <p className="font-mono text-lg font-black tracking-widest text-white mt-0.5">
-                •••• •••• {String(bankDetails?.accountNumber || "0000").slice(-4)}
+                {bankDetails?.accountNumberLast4
+                  ? `•••• •••• ${bankDetails.accountNumberLast4}`
+                  : "No bank account on file"}
               </p>
             </div>
 
@@ -274,11 +282,13 @@ export default function VendorBankDetails() {
                   Account Number *
                 </label>
                 <input
-                  type="text"
+                  type="password"
                   name="accountNumber"
                   value={formData.accountNumber}
                   onChange={handleChange}
                   placeholder="Full bank account number"
+                  autoComplete="new-password"
+                  inputMode="numeric"
                   required
                   className="w-full px-3.5 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition font-mono"
                 />

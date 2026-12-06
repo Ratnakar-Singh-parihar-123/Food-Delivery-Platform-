@@ -3,7 +3,6 @@ import Coupon from "../models/coupon.js";
 import MenuItem from "../models/MenuItem.js";
 import Order from "../models/order.js";
 import ParentOrder from "../models/ParentOrder.js";
-import ServiceArea from "../models/serviceArea.js";
 import Tiffin from "../models/Tiffin.js";
 import TiffinHouse from "../models/TiffinHouse.js";
 import Vendor from "../models/vendor.js";
@@ -19,6 +18,7 @@ import {
 } from "../utils/money.js";
 import {
   calculateDistance,
+  findServiceAreaForLocation,
   generateOrderNumber,
   isVendorServiceable,
 } from "../utils/geoUtils.js";
@@ -379,28 +379,6 @@ export const normalizeDeliveryAddress = (address) => {
       coordinates,
     },
   };
-};
-
-export const findServiceAreaForLocation = async (location) => {
-  const serviceAreaCount = await ServiceArea.countDocuments({ isActive: true });
-  if (serviceAreaCount === 0) {
-    return {
-      name: "Default Service Area",
-      deliveryCharge: 0,
-      minOrderAmount: 0,
-      estimatedDeliveryTime: 30,
-    };
-  }
-
-  return ServiceArea.findOne({
-    location: {
-      $near: {
-        $geometry: location,
-        $maxDistance: 50000,
-      },
-    },
-    isActive: true,
-  });
 };
 
 const loadVendor = async (group, session) => {

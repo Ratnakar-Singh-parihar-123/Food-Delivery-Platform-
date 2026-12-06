@@ -16,6 +16,7 @@ import {
 } from '../../api/vendorApi';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
+import { useAppUI } from '../../context/AppUIContext';
 import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
 import { getFormattedDistance } from '../../utils/distanceUtils';
@@ -56,10 +57,16 @@ const buildImageUrl = path => {
 
 export default function TiffinHousesListScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { isAddressReady, locationCoords } = useAppUI();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
 
-  const { lat, lng } = route.params || {};
+  const lat = isAddressReady
+    ? locationCoords?.lat
+    : route.params?.lat ?? locationCoords?.lat;
+  const lng = isAddressReady
+    ? locationCoords?.lng
+    : route.params?.lng ?? locationCoords?.lng;
 
   const [tiffinHouses, setTiffinHouses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -129,6 +136,9 @@ export default function TiffinHousesListScreen({ navigation, route }) {
           address: v.address,
           location: v.location,
           availableMeals: Number(v.availableMeals) || 0,
+          startingPrice: Number.isFinite(v.startingPrice)
+            ? v.startingPrice
+            : null,
         }));
 
         setTiffinHouses(previous => {
@@ -232,7 +242,8 @@ export default function TiffinHousesListScreen({ navigation, route }) {
       <View style={styles.imageWrap}>
         <TiffinHouseImage uri={item.image} styles={styles} color={COLORS.primary} />
         <View style={styles.homelyBadge}>
-          <AppText style={styles.homelyBadgeText}>🍲 Ghar Ka Khana</AppText>
+        <Ionicons name="home-outline" size={12} color="#FFFFFF" />
+        <AppText style={styles.homelyBadgeText}>HOME-STYLE</AppText>
         </View>
         <View style={styles.etaPill}>
           <Ionicons name="time-outline" size={12} color="#FFFFFF" />
@@ -275,7 +286,11 @@ export default function TiffinHousesListScreen({ navigation, route }) {
         </View>
 
         <View style={styles.cardFooter}>
-          <AppText style={styles.dailyMealTag}>Tiffin meals</AppText>
+          <AppText style={styles.dailyMealTag}>
+            {Number.isFinite(item.startingPrice)
+              ? `From ₹${item.startingPrice.toLocaleString('en-IN')}`
+              : 'Tiffin meals'}
+          </AppText>
           <View style={styles.viewMenuBtn}>
             <AppText style={styles.viewMenuText}>View Menu</AppText>
             <Ionicons name="arrow-forward" size={13} color={COLORS.primary} />
@@ -503,6 +518,9 @@ const createStyles = (COLORS, isDark) =>
       top: 12,
       left: 12,
       backgroundColor: 'rgba(0,0,0,0.7)',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
       paddingHorizontal: 10,
       paddingVertical: 5,
       borderRadius: 12,

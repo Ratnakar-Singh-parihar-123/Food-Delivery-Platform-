@@ -3,6 +3,8 @@ import Vendor from "../models/vendor.js";
 import Customer from "../models/customer.js";
 import ServiceArea from "../models/serviceArea.js";
 import {
+  calculateDistance,
+  findServiceAreaForLocation,
   isVendorServiceable,
   normalizeGeoPoint,
   validateCoordinates,
@@ -70,6 +72,53 @@ console.log("Starting Location and Serviceability Test Suite...");
   }
 
   console.log("✔ Vendor-specific serviceability checks passed");
+}
+
+{
+  const originalFind = ServiceArea.find;
+  const center = { type: "Point", coordinates: [77.4126, 23.2599] };
+  const deliveryLocation = {
+    type: "Point",
+    coordinates: [77.4576, 23.2599],
+  };
+  const boundaryDistanceMeters =
+    calculateDistance(
+      center.coordinates[1],
+      center.coordinates[0],
+      deliveryLocation.coordinates[1],
+      deliveryLocation.coordinates[0],
+    ) * 1000;
+  const zone = {
+    _id: "service-area-boundary",
+    name: "Configured service zone",
+    location: center,
+    radius: boundaryDistanceMeters,
+    isActive: true,
+  };
+  ServiceArea.find = () => ({ lean: async () => [zone] });
+
+  try {
+    assert.equal(
+      (await findServiceAreaForLocation(deliveryLocation))._id,
+      zone._id,
+    );
+    zone.radius = boundaryDistanceMeters - 0.1;
+    assert.equal(await findServiceAreaForLocation(deliveryLocation), null);
+    zone.radius = boundaryDistanceMeters + 0.1;
+    assert.equal(
+      (await findServiceAreaForLocation(deliveryLocation))._id,
+      zone._id,
+    );
+    ServiceArea.find = () => ({ lean: async () => [] });
+    assert.equal(
+      (await findServiceAreaForLocation(deliveryLocation)).name,
+      "Default Service Area",
+    );
+  } finally {
+    ServiceArea.find = originalFind;
+  }
+
+  console.log("✔ Configured service-area radius boundaries passed");
 }
 
 function outcomeAvailable(result) {

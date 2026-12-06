@@ -249,6 +249,17 @@ export const submitRiderCashDeposit = async data => {
   const res = await api.post('/rider/cash/remittances', data);
   return res.data;
 };
+export const createRiderCashSettlementPaymentOrder = async data => {
+  const res = await api.post('/rider/cash/settlements/payment-order', data);
+  return res.data;
+};
+export const verifyRiderCashSettlementPayment = async (remittanceId, data) => {
+  const res = await api.post(
+    `/rider/cash/settlements/${remittanceId}/verify`,
+    data,
+  );
+  return res.data;
+};
 export const riderCompleteOrderWithOTP = async data => {
   const res = await api.post('/rider/orders/complete', data);
   return res.data;

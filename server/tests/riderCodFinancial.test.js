@@ -4,10 +4,14 @@ import FinancialConfiguration from "../models/FinancialConfiguration.js";
 import Rider from "../models/rider.js";
 import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
+import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 import {
   allocateDepositToCollections,
   markCashCollectedForOrder,
   reserveCashForOrder,
+  captureRiderCashSettlementFromProvider,
+  createRiderCashSettlementOrder,
+  failRiderCashSettlementFromProvider,
   submitRiderCashDeposit,
 } from "../services/riderFinancialService.js";
 
@@ -226,8 +230,227 @@ const testDepositSubmissionIsIdempotent = async () => {
   }
 };
 
+const testOnlineSettlementOrderIsIdempotent = async () => {
+  let remittance = null;
+  let pendingPaise = 0;
+  let orderCreateCalls = 0;
+  const riderId = "rider-cod-test";
+  replace(mongoose, "startSession", async () => withTransactionMock());
+  replace(RiderCashRemittance, "findOne", () => ({
+    session: async () => remittance,
+  }));
+  replace(RiderCashRemittance, "create", async ([data]) => {
+    remittance = { ...data, _id: "online-remittance-1" };
+    return [remittance];
+  });
+  replace(Rider, "findOneAndUpdate", async (_filter, update) => {
+    pendingPaise += update.$inc.cashRemittancePendingPaise;
+    return { _id: riderId };
+  });
+  replace(RiderCashRemittance, "updateOne", async (_filter, update) => {
+    Object.assign(remittance, update.$set);
+    return { modifiedCount: 1 };
+  });
+  const providerOrder = {
+    id: "order_cod_1",
+    amount: 1250,
+    currency: "INR",
+  };
+  const provider = {
+    orders: {
+      create: async (payload) => {
+        orderCreateCalls += 1;
+        assert.equal(payload.amount, 1250);
+        assert.equal(payload.currency, "INR");
+        return providerOrder;
+      },
+      fetch: async (orderId) => {
+        assert.equal(orderId, providerOrder.id);
+        return providerOrder;
+      },
+    },
+  };
+
+  try {
+    const request = {
+      riderId,
+      amountPaise: 1250,
+      idempotencyKey: "rider-online-cod-1",
+      provider,
+    };
+    const first = await createRiderCashSettlementOrder(request);
+    const retry = await createRiderCashSettlementOrder(request);
+    assert.equal(first.remittance.providerOrderId, providerOrder.id);
+    assert.equal(retry.alreadySubmitted, true);
+    assert.equal(retry.order.id, providerOrder.id);
+    assert.equal(orderCreateCalls, 1);
+    assert.equal(pendingPaise, 1250);
+  } finally {
+    restore();
+  }
+};
+
+const testFailedPaymentAttemptKeepsSettlementRetryable = async () => {
+  let updatePayload = null;
+  replace(RiderCashRemittance, "updateOne", async (_filter, update) => {
+    updatePayload = update.$set;
+    return { modifiedCount: 1 };
+  });
+  try {
+    const result = await failRiderCashSettlementFromProvider({
+      order_id: "order_cod_retry",
+      id: "payment_failed_attempt",
+    });
+    assert.equal(result, true);
+    assert.match(updatePayload.failureReason, /Retry the settlement/);
+    assert.equal(updatePayload.status, undefined);
+    assert.equal(updatePayload.paymentStatus, undefined);
+  } finally {
+    restore();
+  }
+};
+
+const testUnknownProviderOrderIsReconciledByReceipt = async () => {
+  const remittance = {
+    _id: "online-remittance-unknown",
+    riderId: "rider-cod-test",
+    amountPaise: 900,
+    reference: "",
+    notes: "",
+    idempotencyKey: "rider-online-cod-unknown",
+    settlementMethod: "razorpay",
+    paymentStatus: "order_creation_unknown",
+    status: "pending",
+  };
+  const providerOrder = {
+    id: "order_cod_reconciled",
+    receipt: "rider_cod_online-remittance-unknown",
+    amount: 900,
+    currency: "INR",
+  };
+  replace(mongoose, "startSession", async () => withTransactionMock());
+  replace(RiderCashRemittance, "findOne", () => ({
+    session: async () => remittance,
+  }));
+  replace(RiderCashRemittance, "updateOne", async (_filter, update) => {
+    Object.assign(remittance, update.$set);
+    return { modifiedCount: 1 };
+  });
+  const provider = {
+    orders: {
+      all: async ({ receipt }) => {
+        assert.equal(receipt, providerOrder.receipt);
+        return { items: [providerOrder] };
+      },
+      fetch: async (id) => {
+        assert.equal(id, providerOrder.id);
+        return providerOrder;
+      },
+      create: async () => {
+        throw new Error("Reconciliation must not create another order");
+      },
+    },
+  };
+
+  try {
+    const result = await createRiderCashSettlementOrder({
+      riderId: remittance.riderId,
+      amountPaise: remittance.amountPaise,
+      idempotencyKey: remittance.idempotencyKey,
+      provider,
+    });
+    assert.equal(result.remittance.providerOrderId, providerOrder.id);
+    assert.equal(result.remittance.paymentStatus, "order_created");
+    assert.equal(result.order.id, providerOrder.id);
+  } finally {
+    restore();
+  }
+};
+
+const testCapturedOnlineSettlementPostsLedgerAndAllocatesCash = async () => {
+  const riderId = "rider-cod-test";
+  const remittance = {
+    _id: "online-remittance-captured",
+    riderId,
+    amountPaise: 1200,
+    settlementMethod: "razorpay",
+    status: "pending",
+    paymentStatus: "order_created",
+    providerOrderId: "order_cod_captured",
+    providerPaymentId: "",
+    allocations: [],
+    save: async () => {},
+  };
+  const collection = {
+    _id: "cash-collection-captured",
+    amountPaise: 1200,
+    remittedAmountPaise: 0,
+    status: "collected",
+  };
+  let ledgerEntry;
+  replace(mongoose, "startSession", async () => withTransactionMock());
+  replace(RiderCashRemittance, "findOne", async () => remittance);
+  replace(RiderCashRemittance, "findOneAndUpdate", async (filter, update) => {
+    assert.equal(filter.providerOrderId, "order_cod_captured");
+    Object.assign(remittance, update.$set);
+    return remittance;
+  });
+  replace(Rider, "updateOne", async () => ({ modifiedCount: 1 }));
+  replace(RiderCashCollection, "find", () => ({
+    sort: () => ({ session: async () => [collection] }),
+  }));
+  replace(RiderCashCollection, "updateOne", async (_filter, update) => {
+    collection.remittedAmountPaise += update.$inc.remittedAmountPaise;
+    if (update.$set) Object.assign(collection, update.$set);
+    return { modifiedCount: 1 };
+  });
+  replace(FinancialLedgerEntry, "findOneAndUpdate", (filter, update) => {
+    ledgerEntry = { ...update.$setOnInsert, vendorType: "vendor" };
+    assert.ok(filter.idempotencyKey.startsWith("rider-cash-deposit:"));
+    return {
+      session() {
+        return this;
+      },
+      lean: async () => ledgerEntry,
+    };
+  });
+  const provider = {
+    payments: {
+      fetch: async (paymentId) => ({
+        id: paymentId,
+        order_id: "order_cod_captured",
+        amount: 1200,
+        currency: "INR",
+        status: "captured",
+      }),
+    },
+  };
+
+  try {
+    const result = await captureRiderCashSettlementFromProvider(
+      { id: "payment_cod_captured", order_id: "order_cod_captured" },
+      provider,
+    );
+    assert.equal(result, true);
+    assert.equal(remittance.status, "confirmed");
+    assert.equal(remittance.paymentStatus, "captured");
+    assert.equal(remittance.providerPaymentId, "payment_cod_captured");
+    assert.equal(collection.status, "remitted");
+    assert.equal(collection.remittedAmountPaise, 1200);
+    assert.equal(ledgerEntry.entryType, "rider_cash_deposit");
+    assert.equal(ledgerEntry.amountPaise, 1200);
+    assert.equal(ledgerEntry.providerReference, "payment_cod_captured");
+  } finally {
+    restore();
+  }
+};
+
 await testConcurrentCodReservationsAllowOnlyOne();
 await testPartialDepositAllocatesOldestCollectionsFirst();
 await testCollectionRetryAndDeliveryGuard();
 await testDepositSubmissionIsIdempotent();
+await testOnlineSettlementOrderIsIdempotent();
+await testFailedPaymentAttemptKeepsSettlementRetryable();
+await testUnknownProviderOrderIsReconciledByReceipt();
+await testCapturedOnlineSettlementPostsLedgerAndAllocatesCash();
 console.log("Rider COD financial tests passed");

@@ -12,6 +12,7 @@ import {
   downloadFinanceReportApi,
   getFinanceCommissionApi,
   getFinanceDashboardApi,
+  getFinanceLedgerApi,
   getFinancePaymentsApi,
   getFinanceReconciliationApi,
 } from "../../../src/api/adminApi";
@@ -25,6 +26,7 @@ const reportTypes = [
   ["daily", "Daily finance"],
   ["monthly", "Monthly finance"],
   ["payments", "Online payments"],
+  ["ledger", "Financial ledger"],
   ["vendor-settlements", "Vendor settlements"],
   ["commission", "Platform commission"],
   ["rider-cod", "Rider COD"],
@@ -33,6 +35,7 @@ const reportTypes = [
 ];
 const tabs = [
   ["overview", "Overview"],
+  ["ledger", "Transactions"],
   ["payments", "Online payments"],
   ["commission", "Commission"],
   ["reconciliation", "Reconciliation"],
@@ -60,6 +63,15 @@ export default function AdminFinanceCentre() {
   const [reportType, setReportType] = useState("daily");
   const [dashboard, setDashboard] = useState(null);
   const [payments, setPayments] = useState(null);
+  const [ledger, setLedger] = useState(null);
+  const [ledgerFilters, setLedgerFilters] = useState({
+    type: "",
+    direction: "",
+    vendorId: "",
+    riderId: "",
+    orderId: "",
+  });
+  const [ledgerFilterDraft, setLedgerFilterDraft] = useState(ledgerFilters);
   const [commission, setCommission] = useState(null);
   const [reconciliation, setReconciliation] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -89,6 +101,16 @@ export default function AdminFinanceCentre() {
           limit: 25,
         });
         setPayments(response?.data);
+      } else if (tab === "ledger") {
+        const response = await getFinanceLedgerApi({
+          ...dateFilters,
+          ...Object.fromEntries(
+            Object.entries(ledgerFilters).filter(([, value]) => value),
+          ),
+          page,
+          limit: 25,
+        });
+        setLedger(response?.data);
       } else if (tab === "commission") {
         const response = await getFinanceCommissionApi({
           ...dateFilters,
@@ -109,7 +131,17 @@ export default function AdminFinanceCentre() {
     } finally {
       setLoading(false);
     }
-  }, [tab, startDate, endDate, status, paymentMethod, vendorId, orderId, page]);
+  }, [
+    tab,
+    startDate,
+    endDate,
+    status,
+    paymentMethod,
+    vendorId,
+    orderId,
+    ledgerFilters,
+    page,
+  ]);
 
   useEffect(() => {
     Promise.resolve().then(loadTab);
@@ -229,6 +261,24 @@ export default function AdminFinanceCentre() {
           {tab === "overview" && (
             <Overview data={dashboard} reconciliation={reconciliation} />
           )}
+          {tab === "ledger" && (
+            <Ledger
+              data={ledger}
+              filters={ledgerFilterDraft}
+              setFilters={setLedgerFilterDraft}
+              applyFilters={() => {
+                setPage(1);
+                setLedgerFilters({
+                  ...ledgerFilterDraft,
+                  vendorId: ledgerFilterDraft.vendorId.trim(),
+                  riderId: ledgerFilterDraft.riderId.trim(),
+                  orderId: ledgerFilterDraft.orderId.trim(),
+                });
+              }}
+              page={page}
+              setPage={setPage}
+            />
+          )}
           {tab === "payments" && (
             <Payments
               data={payments}
@@ -337,13 +387,15 @@ function Overview({ data, reconciliation }) {
         <Metric label="Route fees + tax" value={money(Number(platform.routeFeePaise || 0) + Number(platform.routeTaxPaise || 0))} />
         <Metric label="Completed refunds" value={money(refunds.completedPaise)} />
         <Metric label="Rider COD outstanding" value={money(cod.currentOutstandingBalancePaise)} note="Current balance snapshot" />
-        <Metric label="COD deposits pending review" value={money(cod.pendingVerificationPaise)} note="Not platform revenue" />
+        <Metric label="COD settlements pending" value={money(cod.pendingVerificationPaise)} note="Provider payment or physical-cash verification pending" />
         <Metric label="COD collected in period" value={money(cod.periodCollectionsPaise)} note="Cash collection flow" />
-        <Metric label="Verified COD deposits" value={money(cod.verifiedDepositsPaise)} note="Period deposit flow" />
+        <Metric label="Completed COD remittances" value={money(cod.verifiedDepositsPaise)} note="Cash and provider-confirmed flows" />
       </section>
       <div className="flex flex-wrap gap-3">
+        <Link className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700" to="/admin/receiving-accounts">Receiving accounts & provider</Link>
         <Link className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white" to="/admin/rider/payouts">Open Rider COD & deposits</Link>
         <Link className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700" to="/admin/vendor/settlements">Vendor settlements</Link>
+        <Link className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700" to="/admin/feature-subscriptions">Vendor feature subscriptions</Link>
         <Link className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700" to="/admin/refunds">Refund management</Link>
       </div>
       <div className="text-xs text-slate-500">
@@ -364,6 +416,121 @@ function Pagination({ pagination, page, setPage }) {
         <button disabled={page >= pages} onClick={() => setPage(page + 1)} className="rounded-md border px-3 py-1.5 disabled:opacity-40">Next</button>
       </div>
     </div>
+  );
+}
+
+function Ledger({ data, filters, setFilters, applyFilters, page, setPage }) {
+  const rows = data?.entries || [];
+  return (
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="grid gap-2 border-b border-slate-100 p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <label className="sr-only" htmlFor="ledger-entry-type">Entry type</label>
+        <select
+          id="ledger-entry-type"
+          value={filters.type}
+          onChange={(event) => setFilters({ ...filters, type: event.target.value })}
+          className="rounded-lg border px-3 py-2 text-sm"
+        >
+          <option value="">All ledger types</option>
+          {(data?.entryTypes || []).map((type) => (
+            <option key={type} value={type}>{type.replaceAll("_", " ")}</option>
+          ))}
+        </select>
+        <label className="sr-only" htmlFor="ledger-direction">Direction</label>
+        <select
+          id="ledger-direction"
+          value={filters.direction}
+          onChange={(event) => setFilters({ ...filters, direction: event.target.value })}
+          className="rounded-lg border px-3 py-2 text-sm"
+        >
+          <option value="">Debit and credit</option>
+          <option value="debit">Debit</option>
+          <option value="credit">Credit</option>
+        </select>
+        <input
+          aria-label="Filter ledger by vendor ID"
+          placeholder="Vendor ID"
+          value={filters.vendorId}
+          onChange={(event) => setFilters({ ...filters, vendorId: event.target.value })}
+          className="rounded-lg border px-3 py-2 text-sm"
+        />
+        <input
+          aria-label="Filter ledger by rider ID"
+          placeholder="Rider ID"
+          value={filters.riderId}
+          onChange={(event) => setFilters({ ...filters, riderId: event.target.value })}
+          className="rounded-lg border px-3 py-2 text-sm"
+        />
+        <input
+          aria-label="Filter ledger by order ID"
+          placeholder="Order ID"
+          value={filters.orderId}
+          onChange={(event) => setFilters({ ...filters, orderId: event.target.value })}
+          className="rounded-lg border px-3 py-2 text-sm"
+        />
+        <button
+          type="button"
+          onClick={applyFilters}
+          className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-bold text-white"
+        >
+          Apply
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[1100px] text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <tr>
+              {["Recorded", "Entry", "Related record", "Vendor / rider", "Direction", "Amount", "Provider reference", "Description"].map((label) => (
+                <th key={label} className="px-4 py-3 font-semibold">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((entry) => {
+              const order =
+                entry.orderId?.orderNumber ||
+                entry.parentOrderId?.orderNumber ||
+                String(
+                  entry.orderId?._id ||
+                    entry.orderId ||
+                    entry.parentOrderId?._id ||
+                    entry.parentOrderId ||
+                    "",
+                );
+              const relatedRecord =
+                order ||
+                String(
+                  entry.cashRemittanceId ||
+                    entry.roomReservationId ||
+                    entry.refundId ||
+                    "",
+                );
+              const riderName = entry.riderId
+                ? `${entry.riderId.firstName || ""} ${entry.riderId.lastName || ""}`.trim()
+                : "";
+              return (
+                <tr key={entry._id} className="text-slate-700">
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {entry.recordedAt ? new Date(entry.recordedAt).toLocaleString("en-IN") : "—"}
+                  </td>
+                  <td className="px-4 py-3 capitalize">{entry.entryType?.replaceAll("_", " ") || "—"}</td>
+                  <td className="px-4 py-3">{relatedRecord || "—"}</td>
+                  <td className="px-4 py-3">{entry.vendorId ? entry.vendorName || "Vendor" : riderName || "—"}</td>
+                  <td className="px-4 py-3 capitalize">{entry.direction || "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3 font-semibold">{money(entry.amountPaise)}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{entry.paymentId?.razorpayPaymentId || entry.providerReference || "—"}</td>
+                  <td className="max-w-72 px-4 py-3 text-xs text-slate-500">{entry.description || "—"}</td>
+                </tr>
+              );
+            })}
+            {!rows.length && (
+              <tr><td colSpan="8" className="px-4 py-12 text-center text-slate-500">No ledger entries match these filters.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <Pagination pagination={data?.pagination} page={page} setPage={setPage} />
+    </section>
   );
 }
 

@@ -158,6 +158,7 @@ router.get(
   "/nearby",
   cacheResponse({
     namespace: "nearby-vendors",
+    scope: () => "serviceability-v2",
     ttlSeconds: CACHE_TTL_SECONDS.nearbyVendors,
     keyData: (req) => normalizeLocationCacheQuery(req.query),
   }),

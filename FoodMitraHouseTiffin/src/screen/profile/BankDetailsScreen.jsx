@@ -25,6 +25,7 @@ const BankDetailsScreen = ({ navigation }) => {
     upiId: '',
   });
   const [hasBankDetails, setHasBankDetails] = useState(false);
+  const [accountNumberLast4, setAccountNumberLast4] = useState('');
   const [isVerified, setIsVerified] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -37,11 +38,12 @@ const BankDetailsScreen = ({ navigation }) => {
       setBank({
         accountHolderName: data.accountHolderName || '',
         bankName: data.bankName || '',
-        accountNumber: data.accountNumber || '',
+        accountNumber: '',
         ifscCode: data.ifscCode || '',
         upiId: data.upiId || '',
       });
-      setHasBankDetails(Boolean(data.accountNumber || data.upiId));
+      setAccountNumberLast4(data.accountNumberLast4 || '');
+      setHasBankDetails(Boolean(data.hasAccountNumber || data.upiId));
       setIsVerified(Boolean(data.isVerified));
     } catch (error) {
       Alert.alert('Bank details unavailable', error.message || 'Unable to load details');
@@ -55,14 +57,28 @@ const BankDetailsScreen = ({ navigation }) => {
   }, []);
 
   const handleSave = async () => {
-    if (!bank.accountHolderName.trim() || !bank.accountNumber.trim() || !bank.ifscCode.trim()) {
-      Alert.alert('Missing details', 'Account holder, account number and IFSC are required.');
+    if (
+      !bank.accountHolderName.trim() ||
+      (!accountNumberLast4 && !bank.accountNumber.trim()) ||
+      !bank.ifscCode.trim()
+    ) {
+      Alert.alert(
+        'Missing details',
+        'Account holder, account number and IFSC are required.',
+      );
       return;
     }
     setSaving(true);
     try {
-      const response = await tiffinHouseApi.saveBankDetails(bank, hasBankDetails);
-      setHasBankDetails(true);
+      const payload = {
+        ...bank,
+        accountNumber: bank.accountNumber.trim() || undefined,
+      };
+      const response = await tiffinHouseApi.saveBankDetails(payload, hasBankDetails);
+      const savedDetails = response.data?.data || {};
+      setAccountNumberLast4(savedDetails.accountNumberLast4 || accountNumberLast4);
+      setBank(current => ({ ...current, accountNumber: '' }));
+      setHasBankDetails(Boolean(savedDetails.hasAccountNumber || savedDetails.upiId));
       setIsVerified(Boolean(response.data?.data?.isVerified));
       Alert.alert('Saved', 'Bank details saved. Provider verification has not been confirmed.');
     } catch (error) {
@@ -108,11 +124,18 @@ const BankDetailsScreen = ({ navigation }) => {
 
           <View style={styles.field}>
             <Text style={styles.label}>Account Number</Text>
+            {accountNumberLast4 ? (
+              <Text style={styles.accountHint}>
+                Current account ends in {accountNumberLast4}. Leave blank to keep it.
+              </Text>
+            ) : null}
             <TextInput
               style={styles.input}
               value={bank.accountNumber}
               onChangeText={text => setBank({ ...bank, accountNumber: text })}
               keyboardType="numeric"
+              secureTextEntry
+              placeholder={accountNumberLast4 ? 'Enter a new account number' : ''}
             />
           </View>
 
@@ -215,6 +238,7 @@ const styles = StyleSheet.create({
   },
   saveText: { color: COLORS.white, fontSize: 16, fontWeight: '700' },
   verificationStatus: { color: COLORS.muted, fontSize: 13, marginTop: 4 },
+  accountHint: { color: COLORS.muted, fontSize: 12, marginBottom: 6 },
   loader: { flex: 1, marginTop: 40 },
 });
 

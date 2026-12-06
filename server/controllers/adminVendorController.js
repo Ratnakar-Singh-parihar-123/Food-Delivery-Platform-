@@ -15,6 +15,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import { getCustomerCoverImage } from "../services/vendorGalleryService.js";
 import { fetchRouteLinkedAccount } from "../services/razorpayRouteService.js";
+import { maskBankAccountNumber } from "../services/bankAccountEncryption.js";
 import { resolveVendorRegistrationDocumentPath } from "../utils/vendorRegistrationDocuments.js";
 import axios from "axios";
 // ... (existing imports and code remain unchanged)
@@ -303,7 +304,13 @@ export const getAllTiffinHouses = asyncHandler(async (req, res) => {
   const [mealCounts, orderCounts] = ids.length
     ? await Promise.all([
         Tiffin.aggregate([
-          { $match: { tiffinHouse: { $in: ids }, isAvailable: true } },
+          {
+            $match: {
+              tiffinHouse: { $in: ids },
+              isAvailable: true,
+              price: { $gt: 0 },
+            },
+          },
           { $group: { _id: "$tiffinHouse", count: { $sum: 1 } } },
         ]),
         Order.aggregate([
@@ -339,7 +346,11 @@ export const getTiffinHouseById = asyncHandler(async (req, res) => {
   if (!house) throw new ApiError(404, "Tiffin House not found");
 
   const [availableMeals, totalOrders] = await Promise.all([
-    Tiffin.countDocuments({ tiffinHouse: house._id, isAvailable: true }),
+    Tiffin.countDocuments({
+      tiffinHouse: house._id,
+      isAvailable: true,
+      price: { $gt: 0 },
+    }),
     Order.countDocuments({ vendorType: "tiffinHouse", vendor: house._id }),
   ]);
   res.status(200).json({
@@ -837,11 +848,18 @@ export const getVendorById = asyncHandler(async (req, res) => {
   if (!vendor) {
     throw new ApiError(404, "Vendor not found");
   }
+  const vendorData = vendor.toObject();
+  const bankDetails = { ...(vendorData.bankDetails || {}) };
+  delete bankDetails.accountNumber;
+  vendorData.bankDetails = {
+    ...bankDetails,
+    ...maskBankAccountNumber(vendor.bankDetails?.accountNumber),
+  };
 
   res.status(200).json({
     success: true,
     data: {
-      vendor,
+      vendor: vendorData,
     },
   });
 });
@@ -870,6 +888,9 @@ export const verifyVendorBankDetails = asyncHandler(async (req, res) => {
   if (!vendor) throw new ApiError(404, "Vendor not found");
 
   const bankBefore = vendor.bankDetails ? vendor.bankDetails.toObject() : {};
+  const bankBeforeAccountNumber = String(vendor.bankDetails?.accountNumber || "");
+  delete bankBefore.accountNumber;
+  Object.assign(bankBefore, maskBankAccountNumber(bankBeforeAccountNumber));
   const actorId = req.admin?._id || req.user?.id || null;
   const actorName =
     `${req.admin?.firstName || ""} ${req.admin?.lastName || ""}`.trim() ||

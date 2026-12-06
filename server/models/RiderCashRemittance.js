@@ -9,6 +9,26 @@ const riderCashRemittanceSchema = new mongoose.Schema(
       index: true,
     },
     amountPaise: { type: Number, min: 1, required: true },
+    settlementMethod: {
+      type: String,
+      enum: ["cash", "razorpay"],
+      default: "cash",
+      index: true,
+    },
+    paymentStatus: {
+      type: String,
+      enum: [
+        "not_required",
+        "creating",
+        "order_created",
+        "order_creation_unknown",
+        "captured",
+        "failed",
+      ],
+      default: "not_required",
+    },
+    providerOrderId: { type: String, trim: true, default: undefined },
+    providerPaymentId: { type: String, trim: true, default: undefined },
     idempotencyKey: {
       type: String,
       trim: true,
@@ -46,6 +66,14 @@ riderCashRemittanceSchema.index(
     unique: true,
     partialFilterExpression: { idempotencyKey: { $type: "string" } },
   },
+);
+riderCashRemittanceSchema.index(
+  { providerOrderId: 1 },
+  { unique: true, sparse: true },
+);
+riderCashRemittanceSchema.index(
+  { providerPaymentId: 1 },
+  { unique: true, sparse: true },
 );
 
 export default mongoose.models.RiderCashRemittance ||

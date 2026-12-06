@@ -58,21 +58,27 @@ const KitchenProfileScreen = ({ navigation }) => {
       if (
         Array.isArray(coordinates) &&
         coordinates.length === 2 &&
-        Number.isFinite(Number(coordinates[1])) &&
-        Number.isFinite(Number(coordinates[0]))
+        typeof coordinates[1] === 'number' &&
+        Number.isFinite(coordinates[1]) &&
+        typeof coordinates[0] === 'number' &&
+        Number.isFinite(coordinates[0])
       ) {
         setLocation({
-          lat: Number(coordinates[1]),
-          lng: Number(coordinates[0]),
+          lat: coordinates[1],
+          lng: coordinates[0],
         });
       } else if (
-        Number.isFinite(Number(data.latitude)) &&
-        Number.isFinite(Number(data.longitude))
+        typeof data.latitude === 'number' &&
+        Number.isFinite(data.latitude) &&
+        typeof data.longitude === 'number' &&
+        Number.isFinite(data.longitude)
       ) {
         setLocation({
-          lat: Number(data.latitude),
-          lng: Number(data.longitude),
+          lat: data.latitude,
+          lng: data.longitude,
         });
+      } else {
+        setLocation(null);
       }
     } catch (error) {
       Alert.alert(
@@ -136,21 +142,16 @@ const KitchenProfileScreen = ({ navigation }) => {
         ownerLastName: ownerLastName.join(' '),
         email: profile.email?.trim() || undefined,
         description: profile.description || '',
-        address: {
-          addressLine: profile.addressLine.trim(),
-          landmark: profile.address?.landmark || '',
-          city: profile.city || '',
-          state: profile.state || '',
-          pincode: profile.pincode || '',
-        },
       });
+      let updatedHouse = response.data?.data || {};
       if (location) {
-        await tiffinHouseApi.updateLocation({
+        const locationResponse = await tiffinHouseApi.updateLocation({
           lat: location.lat,
           lng: location.lng,
         });
+        updatedHouse = locationResponse.data?.data || updatedHouse;
       }
-      await tiffinHouseApi.updateAddress({
+      const addressResponse = await tiffinHouseApi.updateAddress({
         addressLine: profile.addressLine.trim(),
         houseNumber: profile.houseNumber || '',
         street: profile.street || '',
@@ -163,7 +164,8 @@ const KitchenProfileScreen = ({ navigation }) => {
         pincode: profile.pincode || '',
         country: 'India',
       });
-      setProfile(current => ({ ...current, ...response.data?.data }));
+      updatedHouse = addressResponse.data?.data || updatedHouse;
+      setProfile(current => ({ ...current, ...updatedHouse }));
       Alert.alert('Saved', 'Business profile updated.');
     } catch (error) {
       Alert.alert('Save failed', error.message || 'Unable to update profile');
@@ -371,6 +373,40 @@ const KitchenProfileScreen = ({ navigation }) => {
                   Drag the pin to correct the exact kitchen location.
                 </Text>
               ) : null}
+              <View
+                style={[
+                  styles.locationReview,
+                  profile.locationStatus === 'verified' &&
+                    styles.locationReviewVerified,
+                  profile.locationStatus === 'needs_correction' &&
+                    styles.locationReviewCorrection,
+                ]}
+              >
+                <Text style={styles.locationReviewTitle}>
+                  Location review:{' '}
+                  {profile.locationStatus === 'verified'
+                    ? 'Verified'
+                    : profile.locationStatus === 'needs_correction'
+                      ? 'Correction required'
+                      : profile.locationStatus === 'submitted'
+                        ? 'Awaiting FoodMitra verification'
+                        : profile.locationStatus === 'pending'
+                          ? 'Not submitted'
+                          : 'Review status unavailable'}
+                </Text>
+                <Text style={styles.locationReviewText}>
+                  {profile.locationStatus === 'verified'
+                    ? 'Your kitchen pin and address are verified for discovery.'
+                    : profile.locationStatus === 'needs_correction'
+                      ? profile.locationCorrection?.reason ||
+                        'FoodMitra requested a correction. Contact support for details.'
+                      : profile.locationStatus === 'submitted'
+                        ? 'Customers cannot discover your house until this location is verified.'
+                        : profile.locationStatus === 'pending'
+                          ? 'Save your kitchen pin and address to submit them for review.'
+                          : 'Refresh your profile or contact FoodMitra support.'}
+                </Text>
+              </View>
             </View>
 
             <View style={styles.field}>
@@ -580,6 +616,30 @@ const styles = StyleSheet.create({
     padding: 10,
     fontSize: 11,
     color: COLORS.muted,
+  },
+  locationReview: {
+    margin: 10,
+    marginTop: 0,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#fff7ed',
+  },
+  locationReviewVerified: {
+    backgroundColor: '#f0fdf4',
+  },
+  locationReviewCorrection: {
+    backgroundColor: '#fef2f2',
+  },
+  locationReviewTitle: {
+    color: COLORS.title,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  locationReviewText: {
+    color: COLORS.text,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 3,
   },
   saveBtn: { marginTop: 8, borderRadius: 12, overflow: 'hidden' },
   saveGradient: { paddingVertical: 14, alignItems: 'center' },

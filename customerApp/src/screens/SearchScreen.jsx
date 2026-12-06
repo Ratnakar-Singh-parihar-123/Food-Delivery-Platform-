@@ -34,6 +34,7 @@ import ImageWithFallback from '../components/common/ImageWithFallback';
 import VoiceSearchModal from '../components/VoiceSearchModal';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getFormattedDistance } from '../utils/distanceUtils';
+import { getAddressServiceabilityParams } from '../utils/locationUtils';
 import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
 import { deduplicateSearchCategories } from '../utils/searchUtils';
 import { useVegFilter } from '../context/VegFilterContext';
@@ -59,11 +60,16 @@ export default function SearchScreen({ navigation, route }) {
     useVegFilter();
   const {
     locationCoords,
+    selectedAddress,
     addToCart,
     cartItems,
     decreaseCartItem,
     removeFromCart,
   } = useAppUI();
+  const serviceabilityParams = useMemo(
+    () => getAddressServiceabilityParams(selectedAddress, locationCoords),
+    [locationCoords, selectedAddress],
+  );
 
   const [searchValue, setSearchValue] = useState(() =>
     typeof route?.params?.query === 'string' ? route.params.query : '',
@@ -258,6 +264,7 @@ export default function SearchScreen({ navigation, route }) {
           q: query.trim() || selectedCategory?.name || '',
           foodType: apiFoodType,
           limit: 30,
+          ...serviceabilityParams,
         };
 
         if (
@@ -309,6 +316,7 @@ export default function SearchScreen({ navigation, route }) {
       applyVegFilter,
       foodType,
       locationCoords,
+      serviceabilityParams,
       selectedCategory,
       vegFilterEnabled,
     ],

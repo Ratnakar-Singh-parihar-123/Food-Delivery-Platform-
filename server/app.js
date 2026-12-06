@@ -30,6 +30,7 @@ import { iconRoutes } from "./routes/iconRoutes.js";
 
 import paymentRoutes from "./routes/paymentRoutes.js";
 import adminPaymentRoutes from "./routes/adminPaymentRoutes.js";
+import adminReceivingAccountRoutes from "./routes/adminReceivingAccountRoutes.js";
 import adminFinancialConfigurationRoutes from "./routes/adminFinancialConfigurationRoutes.js";
 
 import adminVendorRoutes from "./routes/adminVendorRoutes.js";
@@ -316,6 +317,7 @@ app.use("/api/2026/admin/dashboard", adminDashboardRoutes);
 app.use("/api/2026/admin/analytics", adminAnalyticsRoutes);
 
 app.use("/api/2026/admin/payments", adminPaymentRoutes);
+app.use("/api/2026/admin/receiving-accounts", adminReceivingAccountRoutes);
 app.use("/api/2026/admin/financial-config", adminFinancialConfigurationRoutes);
 
 /*

@@ -4,6 +4,7 @@ import axios from "axios";
 import mongoose from "mongoose";
 
 import Vendor from "../models/vendor.js";
+import ServiceArea from "../models/serviceArea.js";
 import { buildVendorRegistrationDocuments } from "../utils/vendorRegistrationDocuments.js";
 import { assertVendorPathOwnership } from "../utils/vendorRouteAuthorization.js";
 import MenuItem from "../models/MenuItem.js";
@@ -24,6 +25,7 @@ import {
   getCustomerCoverImage,
   getCustomerVisibleGallery,
 } from "../services/vendorGalleryService.js";
+import { isBankAccountEncryptionConfigured } from "../services/bankAccountEncryption.js";
 import { isVendorServiceable, validateCoordinates } from "../utils/geoUtils.js";
 
 // ─── Cookie options ──────────────────────────────────────
@@ -239,6 +241,12 @@ export const registerVendor = asyncHandler(async (req, res) => {
     !businessType
   ) {
     throw new ApiError(400, "Required fields missing");
+  }
+  if (accountNumber?.trim() && !isBankAccountEncryptionConfigured()) {
+    throw new ApiError(
+      503,
+      "Bank account updates are unavailable until encryption is configured",
+    );
   }
   if (password.length < 8) {
     throw new ApiError(400, "Password must be at least 8 characters");
@@ -635,7 +643,9 @@ export const revokeAllVendorSessions = asyncHandler(async (req, res) => {
 
 // ─── GET PROFILE ────────────────────────────────────────────
 export const getVendorProfile = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findById(req.vendor._id);
+  const vendor = await Vendor.findById(req.vendor._id).select(
+    "+bankDetails.accountNumber",
+  );
   if (!vendor) throw new ApiError(404, "Vendor not found");
   res.status(200).json({
     success: true,
@@ -1046,6 +1056,12 @@ export const updateVendorBank = asyncHandler(async (req, res) => {
     !/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(ifscCode.trim())
   )
     throw new ApiError(400, "Required bank details missing");
+  if (!isBankAccountEncryptionConfigured()) {
+    throw new ApiError(
+      503,
+      "Bank account updates are unavailable until encryption is configured",
+    );
+  }
   const vendor = await Vendor.findById(req.vendor._id);
   if (!vendor) throw new ApiError(404, "Vendor not found");
   vendor.bankDetails = {
@@ -1285,9 +1301,17 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
   if (!validCoordinates)
     throw new ApiError(400, "Invalid coordinates");
 
-  const parsedRadius = parseFloat(radius) * 1000; // km → meters
-  const skip = (parseInt(page) - 1) * parseInt(limit);
-  const parsedLimit = parseInt(limit);
+  const radiusKm = Number(radius);
+  if (!Number.isFinite(radiusKm) || radiusKm <= 0) {
+    throw new ApiError(400, "Invalid search radius");
+  }
+  const parsedPage = Math.max(Number.parseInt(page, 10) || 1, 1);
+  const parsedLimit = Math.min(
+    Math.max(Number.parseInt(limit, 10) || 10, 1),
+    50,
+  );
+  const skip = (parsedPage - 1) * parsedLimit;
+  const parsedRadius = radiusKm * 1000;
 
   const match = {
     approvalStatus: "approved",
@@ -1351,15 +1375,17 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
     pipeline.push({ $sort: { isTop: -1, distance: 1 } });
   }
 
-  pipeline.push({
-    $facet: {
-      metadata: [{ $count: "total" }],
-      data: [{ $skip: skip }, { $limit: parsedLimit }],
-    },
-  });
-
-  const result = await Vendor.aggregate(pipeline);
-  const candidates = result[0]?.data || [];
+  const candidates = await Vendor.aggregate(pipeline);
+  let serviceAreas = [];
+  if (candidates.length > 0) {
+    serviceAreas = await ServiceArea.find({
+      isActive: true,
+      $or: [
+        { vendorId: { $in: candidates.map((vendor) => vendor._id) } },
+        { vendorId: null },
+      ],
+    }).lean();
+  }
   const serviceabilityResults = await Promise.all(
     candidates.map(async (vendor) =>
       isVendorServiceable({
@@ -1371,20 +1397,22 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
         },
         pinCode,
         locality,
+        serviceAreas,
       }),
     ),
   );
-  const vendors = candidates.filter(
+  const serviceableVendors = candidates.filter(
     (_vendor, index) => serviceabilityResults[index].serviceable,
   );
-  const total = vendors.length;
+  const total = serviceableVendors.length;
+  const vendors = serviceableVendors.slice(skip, skip + parsedLimit);
 
   res.status(200).json({
     success: true,
     data: {
       vendors,
       pagination: {
-        page: parseInt(page),
+        page: parsedPage,
         limit: parsedLimit,
         total,
         pages: Math.ceil(total / parsedLimit),
@@ -1590,7 +1618,9 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
 // ─── GET VENDOR BY ID (public) ────────────────────────────
 export const getVendorById = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
-  const vendor = await Vendor.findById(vendorId).select("-password");
+  const vendor = await Vendor.findById(vendorId).select(
+    "-password -bankDetails",
+  );
   if (!vendor) throw new ApiError(404, "Vendor not found");
 
   let categoryQuery = Category.find({ vendorId, isActive: true });

@@ -187,8 +187,8 @@ const EarningsScreen = ({ navigation }) => {
           <View style={styles.payoutCard}>
             <Text style={styles.sectionTitle}>Bank account for payouts</Text>
             <Text style={styles.mutedText}>
-              {bankDetails?.accountNumber
-                ? `Bank account ending ${String(bankDetails.accountNumber).slice(-4)}`
+              {bankDetails?.accountNumberLast4
+                ? `Bank account ending ${bankDetails.accountNumberLast4}`
                 : 'No bank account on file'}
             </Text>
             <Pressable

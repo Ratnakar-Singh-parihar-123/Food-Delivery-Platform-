@@ -136,11 +136,13 @@ export default function CustomerHomeScreen({ navigation }) {
     loading,
     nearbyPopularFoods,
     nearbyVendors,
+    nearbyVendorsError,
+    nearbyVendorsLoading,
     profile,
     tiffinError,
     tiffinHouses,
     tiffinLoading,
-  } = useCustomerHomeData(locationCoords);
+  } = useCustomerHomeData(locationCoords, selectedAddress);
 
   const { width: liveWidth } = useWindowDimensions();
   const styles = useMemo(
@@ -166,7 +168,11 @@ export default function CustomerHomeScreen({ navigation }) {
     searchResults,
     searchValue,
     setSearchValue,
-  } = useCustomerHomeSearch(vegFilterEnabled ? 'veg' : 'all', locationCoords);
+  } = useCustomerHomeSearch(
+    vegFilterEnabled ? 'veg' : 'all',
+    locationCoords,
+    selectedAddress,
+  );
   const [selectedFilter, setSelectedFilter] = useState(null);
   const [avatarError, setAvatarError] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -1436,7 +1442,56 @@ export default function CustomerHomeScreen({ navigation }) {
               </ScrollView>
 
               <View style={styles.restaurantsContainer}>
-                {vendorsToShow.length > 0 ? (
+                {!appliedFilter &&
+                vendorFoodType === 'all' &&
+                nearbyVendorsLoading ? (
+                  <View style={styles.tiffinSkeletonRow}>
+                    {[0, 1].map(item => (
+                      <View key={item} style={styles.tiffinSkeletonCard}>
+                        <View style={styles.tiffinSkeletonImage} />
+                        <View style={styles.tiffinSkeletonLine} />
+                        <View style={styles.tiffinSkeletonShortLine} />
+                      </View>
+                    ))}
+                  </View>
+                ) : !appliedFilter &&
+                  vendorFoodType === 'all' &&
+                  nearbyVendorsError ? (
+                  <View style={styles.emptyVendors}>
+                    <View style={styles.emptyVendorsIcon}>
+                      <Ionicons
+                        name="cloud-offline-outline"
+                        size={26}
+                        color="#FF6B00"
+                      />
+                    </View>
+                    <AppText style={styles.emptyVendorsTitle}>
+                      Could not load kitchens
+                    </AppText>
+                    <AppText
+                      style={[styles.emptyVendorsText, { color: colors.muted }]}
+                    >
+                      {nearbyVendorsError}
+                    </AppText>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        loadLocationDependentData(
+                          locationCoords.lat,
+                          locationCoords.lng,
+                        )
+                      }
+                      style={({ pressed }) => [
+                        styles.emptyVendorsAction,
+                        pressed && styles.cardPressed,
+                      ]}
+                    >
+                      <AppText style={styles.emptyVendorsActionText}>
+                        Retry
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ) : vendorsToShow.length > 0 ? (
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}

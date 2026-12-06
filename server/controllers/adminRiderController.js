@@ -2,6 +2,7 @@ import Rider from "../models/rider.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { isBankAccountEncryptionConfigured } from "../services/bankAccountEncryption.js";
 
 const getFilePath = (file, folder) =>
   file ? `/uploads/riders/${folder}/${file.filename}` : "";
@@ -143,6 +144,12 @@ export const createRiderByAdmin = asyncHandler(async (req, res) => {
     throw new ApiError(
       400,
       "First name, email, phone and password are required",
+    );
+  }
+  if (accountNumber?.trim() && !isBankAccountEncryptionConfigured()) {
+    throw new ApiError(
+      503,
+      "Bank account updates are unavailable until encryption is configured",
     );
   }
 

@@ -41,9 +41,11 @@ import { buildRiderAssignmentPayload } from "../utils/riderAssignmentPayload.js"
 import { createAdminEventNotification } from "../services/notificationService.js";
 import {
   calculateDistance,
+  findServiceAreaForLocation,
   findNearbyRiders,
   generateOrderNumber,
   isVendorServiceable,
+  validateCoordinates,
 } from "../utils/geoUtils.js";
 
 // ─── Helper: Emit order update via socket to all parties ──
@@ -2219,21 +2221,15 @@ export const toggleServiceAreaStatus = asyncHandler(async (req, res) => {
 export const checkServiceAreaCoverage = asyncHandler(async (req, res) => {
   const { latitude, longitude } = req.query;
 
-  if (!latitude || !longitude) {
+  if (latitude === undefined || longitude === undefined) {
     throw new ApiError(400, "Latitude and longitude are required");
   }
 
-  const area = await ServiceArea.findOne({
-    location: {
-      $near: {
-        $geometry: {
-          type: "Point",
-          coordinates: [parseFloat(longitude), parseFloat(latitude)],
-        },
-        $maxDistance: 50000,
-      },
-    },
-    isActive: true,
+  const coordinates = validateCoordinates(latitude, longitude);
+  if (!coordinates) throw new ApiError(400, "Invalid coordinates");
+  const area = await findServiceAreaForLocation({
+    type: "Point",
+    coordinates: [coordinates.longitude, coordinates.latitude],
   });
 
   res.json({

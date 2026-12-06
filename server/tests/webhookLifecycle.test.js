@@ -4,6 +4,7 @@ import Order from "../models/order.js";
 import ParentOrder from "../models/ParentOrder.js";
 import Payment from "../models/payment.js";
 import RoomReservation from "../models/RoomReservation.js";
+import RiderCashRemittance from "../models/RiderCashRemittance.js";
 import RazorpayWebhookEvent from "../models/RazorpayWebhookEvent.js";
 import { handleRazorpayWebhook } from "../controllers/webhookController.js";
 
@@ -82,6 +83,10 @@ const run = async () => {
     return null;
   });
   replace(RoomReservation, "findOneAndUpdate", async () => null);
+  replace(RiderCashRemittance, "updateOne", async () => ({ modifiedCount: 0 }));
+  replace(RiderCashRemittance, "findOne", () => ({
+    lean: async () => null,
+  }));
   replace(ParentOrder, "updateMany", async () => ({ modifiedCount: 1 }));
   replace(Order, "updateMany", async () => ({ modifiedCount: 1 }));
 

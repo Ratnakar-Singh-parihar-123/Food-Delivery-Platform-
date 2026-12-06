@@ -15,10 +15,15 @@ import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
 import ImageWithFallback from '../../components/common/ImageWithFallback';
 import { getFormattedDistance } from '../../utils/distanceUtils';
+import { getAddressServiceabilityParams } from '../../utils/locationUtils';
 
 export default function FastDeliveryListScreen({ navigation }) {
   const { colors, isDark } = useAppTheme();
-  const { locationCoords } = useAppUI();
+  const { locationCoords, selectedAddress } = useAppUI();
+  const serviceabilityParams = useMemo(
+    () => getAddressServiceabilityParams(selectedAddress, locationCoords),
+    [locationCoords, selectedAddress],
+  );
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
 
@@ -47,6 +52,7 @@ export default function FastDeliveryListScreen({ navigation }) {
           onlineOnly: true,
           sortBy: 'distance',
           limit: 50,
+          ...serviceabilityParams,
         },
         { signal },
       );
@@ -84,7 +90,7 @@ export default function FastDeliveryListScreen({ navigation }) {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [locationCoords]);
+  }, [locationCoords, serviceabilityParams]);
 
   useFocusEffect(
     useCallback(() => {

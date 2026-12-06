@@ -13,6 +13,10 @@ import { releaseSettlementForDeliveredOrder, createFinancialRecords } from "./pa
 import { getIO } from "../socket/socket.js";
 import { appendFinancialLedgerEntries } from "./financialLedgerService.js";
 import { ApiError } from "../utils/ApiError.js";
+import {
+  getRazorpayClient,
+  isRazorpayConfigured,
+} from "./razorpayClient.js";
 
 const runInTransaction = async (work) => {
   const session = await mongoose.startSession();
@@ -333,7 +337,11 @@ export const submitRiderCashDeposit = async ({
   reference = "",
   notes = "",
   idempotencyKey,
+  settlementMethod = "cash",
 }) => {
+  if (!["cash", "razorpay"].includes(settlementMethod)) {
+    throw new ApiError(400, "Unsupported rider COD settlement method");
+  }
   try {
     return await runInTransaction(async (session) => {
       const existing = await RiderCashRemittance.findOne({
@@ -344,7 +352,8 @@ export const submitRiderCashDeposit = async ({
         if (
           existing.amountPaise !== amountPaise ||
           existing.reference !== reference ||
-          existing.notes !== notes
+          existing.notes !== notes ||
+          (existing.settlementMethod || "cash") !== settlementMethod
         ) {
           throw new ApiError(409, "Deposit idempotency key was reused with different details");
         }
@@ -386,6 +395,9 @@ export const submitRiderCashDeposit = async ({
             reference,
             notes,
             idempotencyKey,
+            settlementMethod,
+            paymentStatus:
+              settlementMethod === "razorpay" ? "creating" : "not_required",
             status: "pending",
           },
         ],
@@ -403,7 +415,8 @@ export const submitRiderCashDeposit = async ({
         if (
           remittance.amountPaise !== amountPaise ||
           remittance.reference !== reference ||
-          remittance.notes !== notes
+          remittance.notes !== notes ||
+          (remittance.settlementMethod || "cash") !== settlementMethod
         ) {
           throw new ApiError(409, "Deposit idempotency key was reused with different details");
         }
@@ -412,6 +425,165 @@ export const submitRiderCashDeposit = async ({
     }
     throw error;
   }
+};
+
+export const createRiderCashSettlementOrder = async ({
+  riderId,
+  amountPaise,
+  idempotencyKey,
+  provider,
+}) => {
+  if (!provider && !isRazorpayConfigured()) {
+    throw new ApiError(503, "Razorpay is not configured for COD settlement");
+  }
+  const razorpay = provider || getRazorpayClient();
+  const { remittance, alreadySubmitted } = await submitRiderCashDeposit({
+    riderId,
+    amountPaise,
+    idempotencyKey,
+    settlementMethod: "razorpay",
+  });
+
+  if (
+    alreadySubmitted &&
+    !remittance.providerOrderId &&
+    ["creating", "order_creation_unknown"].includes(remittance.paymentStatus)
+  ) {
+    const receipt = `rider_cod_${remittance._id}`;
+    const providerOrders = await razorpay.orders.all({ receipt, count: 100 });
+    const matchingOrders = (providerOrders?.items || []).filter(
+      (item) => item.receipt === receipt,
+    );
+    if (matchingOrders.length !== 1) {
+      throw new ApiError(
+        409,
+        matchingOrders.length > 1
+          ? "Multiple Razorpay orders use this COD receipt. Contact support before retrying."
+          : "COD payment order was not found at Razorpay. Contact support before retrying.",
+      );
+    }
+    const [reconciledOrder] = matchingOrders;
+    if (
+      !reconciledOrder.id ||
+      Number(reconciledOrder.amount) !== amountPaise ||
+      reconciledOrder.currency !== "INR"
+    ) {
+      throw new ApiError(
+        409,
+        "Razorpay order does not match the COD settlement. Contact support.",
+      );
+    }
+    const linked = await RiderCashRemittance.updateOne(
+      {
+        _id: remittance._id,
+        status: "pending",
+        paymentStatus: { $in: ["creating", "order_creation_unknown"] },
+        providerOrderId: { $in: [null, ""] },
+      },
+      {
+        $set: {
+          providerOrderId: reconciledOrder.id,
+          paymentStatus: "order_created",
+        },
+      },
+    );
+    if (linked.modifiedCount !== 1) {
+      throw new ApiError(
+        409,
+        "Razorpay order was found but could not be linked; contact support.",
+      );
+    }
+    remittance.providerOrderId = reconciledOrder.id;
+    remittance.paymentStatus = "order_created";
+  }
+
+  if (remittance.providerOrderId) {
+    const existing = await razorpay.orders.fetch(remittance.providerOrderId);
+    if (
+      existing.id !== remittance.providerOrderId ||
+      Number(existing.amount) !== amountPaise ||
+      existing.currency !== "INR"
+    ) {
+      throw new ApiError(
+        409,
+        "Existing Razorpay order does not match the COD settlement amount",
+      );
+    }
+    return {
+      remittance,
+      order: existing,
+      alreadySubmitted,
+    };
+  }
+
+  if (remittance.paymentStatus !== "creating") {
+    throw new ApiError(
+      409,
+      "COD payment order creation needs reconciliation before retrying",
+    );
+  }
+
+  let order;
+  try {
+    order = await razorpay.orders.create({
+      amount: amountPaise,
+      currency: "INR",
+      receipt: `rider_cod_${remittance._id}`,
+      notes: {
+        riderCashRemittanceId: String(remittance._id),
+        riderId: String(riderId),
+      },
+    });
+    if (
+      !order?.id ||
+      Number(order.amount) !== amountPaise ||
+      order.currency !== "INR"
+    ) {
+      throw new Error("Razorpay returned an invalid COD settlement order");
+    }
+  } catch (error) {
+    await RiderCashRemittance.updateOne(
+      {
+        _id: remittance._id,
+        status: "pending",
+        paymentStatus: "creating",
+      },
+      { $set: { paymentStatus: "order_creation_unknown" } },
+    );
+    console.error("Rider COD Razorpay order creation needs reconciliation:", {
+      remittanceId: String(remittance._id),
+      errorName: error?.name,
+      errorCode: error?.code,
+    });
+    throw new ApiError(
+      503,
+      "Payment order status could not be confirmed. Contact support before retrying.",
+    );
+  }
+
+  const linked = await RiderCashRemittance.updateOne(
+    {
+      _id: remittance._id,
+      status: "pending",
+      paymentStatus: "creating",
+      providerOrderId: { $in: [null, ""] },
+    },
+    {
+      $set: {
+        providerOrderId: order.id,
+        paymentStatus: "order_created",
+      },
+    },
+  );
+  if (linked.modifiedCount !== 1) {
+    throw new ApiError(
+      409,
+      "Razorpay order was created but could not be linked; reconcile before retrying",
+    );
+  }
+  remittance.providerOrderId = order.id;
+  remittance.paymentStatus = "order_created";
+  return { remittance, order, alreadySubmitted };
 };
 
 export const allocateDepositToCollections = async ({
@@ -467,18 +639,58 @@ export const allocateDepositToCollections = async ({
   return allocations;
 };
 
-export const approveRiderCashDeposit = async ({
+const completeRiderCashRemittance = async ({
   remittanceId,
   processedBy,
+  settlementMethod,
+  providerOrderId,
+  providerPaymentId,
 }) =>
   runInTransaction(async (session) => {
+    const filter = {
+      _id: remittanceId,
+      status: "pending",
+    };
+    if (settlementMethod === "cash") {
+      filter.$or = [
+        { settlementMethod: "cash" },
+        { settlementMethod: { $exists: false } },
+      ];
+    } else {
+      filter.paymentStatus = "order_created";
+      filter.settlementMethod = "razorpay";
+      filter.providerOrderId = providerOrderId;
+    }
     const remittance = await RiderCashRemittance.findOneAndUpdate(
-      { _id: remittanceId, status: "pending" },
-      { $set: { status: "processing", processedBy } },
+      filter,
+      {
+        $set: {
+          status: "processing",
+          ...(settlementMethod === "razorpay" ? { failureReason: "" } : {}),
+          ...(processedBy ? { processedBy } : {}),
+          ...(settlementMethod === "razorpay"
+            ? {
+                paymentStatus: "captured",
+                providerPaymentId,
+              }
+            : {}),
+        },
+      },
       { new: true, session },
     );
     if (!remittance) {
-      throw new ApiError(409, "Deposit is missing or is no longer pending");
+      const current = await RiderCashRemittance.findById(remittanceId).session(
+        session,
+      );
+      if (
+        settlementMethod === "razorpay" &&
+        current?.status === "confirmed" &&
+        current.providerPaymentId === providerPaymentId &&
+        current.providerOrderId === providerOrderId
+      ) {
+        return current;
+      }
+      throw new ApiError(409, "COD remittance is missing or is no longer pending");
     }
 
     const amountPaise = remittance.amountPaise;
@@ -518,20 +730,98 @@ export const approveRiderCashDeposit = async ({
           amountPaise,
           riderId: remittance.riderId,
           cashRemittanceId: remittance._id,
-          description: "Admin-verified rider COD cash deposit",
-          metadata: { allocations },
+          providerReference: providerPaymentId || "",
+          description:
+            settlementMethod === "razorpay"
+              ? "Provider-verified rider COD online settlement"
+              : "Admin-verified rider COD cash deposit",
+          metadata: {
+            allocations,
+            settlementMethod,
+            ...(providerOrderId ? { providerOrderId } : {}),
+          },
         },
       ],
       { session },
     );
 
     remittance.status = "confirmed";
-    remittance.processedBy = processedBy;
+    if (processedBy) remittance.processedBy = processedBy;
     remittance.processedAt = processedAt;
     remittance.allocations = allocations;
     await remittance.save({ session });
     return remittance;
   });
+
+export const approveRiderCashDeposit = async ({
+  remittanceId,
+  processedBy,
+}) =>
+  completeRiderCashRemittance({
+    remittanceId,
+    processedBy,
+    settlementMethod: "cash",
+  });
+
+export const captureRiderCashSettlementFromProvider = async (
+  paymentEntity,
+  provider,
+) => {
+  if (!paymentEntity?.order_id || !paymentEntity?.id) return false;
+  const remittance = await RiderCashRemittance.findOne({
+    providerOrderId: paymentEntity.order_id,
+    settlementMethod: "razorpay",
+  });
+  if (!remittance) return false;
+  if (
+    remittance.status === "confirmed" &&
+    remittance.providerPaymentId === paymentEntity.id
+  ) {
+    return true;
+  }
+
+  const payment = await (provider || getRazorpayClient()).payments.fetch(
+    paymentEntity.id,
+  );
+  if (
+    payment.status !== "captured" ||
+    payment.order_id !== remittance.providerOrderId ||
+    Number(payment.amount) !== remittance.amountPaise ||
+    payment.currency !== "INR"
+  ) {
+    throw new ApiError(400, "Razorpay payment does not match the COD remittance");
+  }
+  await completeRiderCashRemittance({
+    remittanceId: remittance._id,
+    settlementMethod: "razorpay",
+    providerOrderId: payment.order_id,
+    providerPaymentId: payment.id,
+  });
+  return true;
+};
+
+export const failRiderCashSettlementFromProvider = async (paymentEntity) => {
+  if (!paymentEntity?.order_id) return false;
+  const updated = await RiderCashRemittance.updateOne(
+    {
+      providerOrderId: paymentEntity.order_id,
+      settlementMethod: "razorpay",
+      status: "pending",
+      paymentStatus: "order_created",
+    },
+    {
+      $set: {
+        failureReason: "A payment attempt failed. Retry the settlement or contact support.",
+      },
+    },
+  );
+  if (updated.modifiedCount === 1) return true;
+  const existing = await RiderCashRemittance.findOne({
+    providerOrderId: paymentEntity.order_id,
+    settlementMethod: "razorpay",
+  }).lean();
+  return Boolean(existing?.status === "confirmed");
+};
 
 export const rejectRiderCashDeposit = async ({
   remittanceId,
@@ -540,7 +830,14 @@ export const rejectRiderCashDeposit = async ({
 }) =>
   runInTransaction(async (session) => {
     const remittance = await RiderCashRemittance.findOneAndUpdate(
-      { _id: remittanceId, status: "pending" },
+      {
+        _id: remittanceId,
+        status: "pending",
+        $or: [
+          { settlementMethod: "cash" },
+          { settlementMethod: { $exists: false } },
+        ],
+      },
       {
         $set: {
           status: "rejected",

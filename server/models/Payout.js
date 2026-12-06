@@ -1,4 +1,8 @@
 import mongoose from "mongoose";
+import {
+  decryptBankAccountNumber,
+  encryptBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
 
 const payoutSchema = new mongoose.Schema({
   tiffinHouse: {
@@ -16,7 +20,12 @@ const payoutSchema = new mongoose.Schema({
   bankDetails: {
     accountHolderName: String,
     bankName: String,
-    accountNumber: String,
+    accountNumber: {
+      type: String,
+      select: false,
+      get: decryptBankAccountNumber,
+      set: encryptBankAccountNumber,
+    },
     ifscCode: String,
   },
 

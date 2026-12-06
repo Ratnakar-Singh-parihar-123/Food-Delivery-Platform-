@@ -16,6 +16,7 @@ import NotificationRead from "../models/notificationRead.js";
 import VendorSettlement from "../models/VendorSettlement.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { findServiceAreaForLocation } from "../utils/geoUtils.js";
 import Vendor from "../models/vendor.js";
 import { getFinancialSettingsAt } from "../services/financialConfigurationService.js";
 import {
@@ -27,6 +28,282 @@ import { transitionParentedSubOrder } from "../services/multiVendorOrderService.
 import { requestRefundForOrder } from "../services/orderFinancialService.js";
 import { releaseSettlementForDeliveredOrder } from "../services/paymentService.js";
 import { createAdminEventNotification } from "../services/notificationService.js";
+import {
+  isBankAccountEncryptionConfigured,
+  maskBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
+import { TIFFIN_DISCOVERY_MAX_RADIUS_KM } from "../config/discovery.js";
+
+const isDetailedTiffinDiagnosticsEnabled = () =>
+  process.env.NODE_ENV !== "production" ||
+  process.env.TIFFIN_DISCOVERY_DIAGNOSTICS === "true";
+
+const logTiffinDiscovery = async ({
+  latitude,
+  longitude,
+  radiusKm,
+  page,
+  limit,
+  serviceAreaCovered,
+  returnedCount,
+  eligibleTotal,
+}) => {
+  const summary = {
+    radiusKm,
+    page,
+    limit,
+    serviceAreaCovered,
+    returnedCount,
+    eligibleTotal,
+  };
+  if (
+    eligibleTotal > 0 ||
+    !serviceAreaCovered ||
+    !isDetailedTiffinDiagnosticsEnabled()
+  ) {
+    console.info("tiffin_discovery", summary);
+    return;
+  }
+
+  try {
+    const [statusGroups, [radiusEligibility = {}]] = await Promise.all([
+      TiffinHouse.aggregate([
+        {
+          $addFields: {
+            _tiffinCoordinates: {
+              $cond: [
+                { $isArray: "$location.coordinates" },
+                "$location.coordinates",
+                [],
+              ],
+            },
+          },
+        },
+        {
+          $addFields: {
+            _coordinatesValid: {
+              $and: [
+                { $eq: [{ $size: "$_tiffinCoordinates" }, 2] },
+                { $isNumber: { $arrayElemAt: ["$_tiffinCoordinates", 0] } },
+                { $isNumber: { $arrayElemAt: ["$_tiffinCoordinates", 1] } },
+                { $gte: [{ $arrayElemAt: ["$_tiffinCoordinates", 0] }, -180] },
+                { $lte: [{ $arrayElemAt: ["$_tiffinCoordinates", 0] }, 180] },
+                { $gte: [{ $arrayElemAt: ["$_tiffinCoordinates", 1] }, -90] },
+                { $lte: [{ $arrayElemAt: ["$_tiffinCoordinates", 1] }, 90] },
+              ],
+            },
+          },
+        },
+        {
+          $group: {
+            _id: {
+              approvalStatus: { $ifNull: ["$approvalStatus", "missing"] },
+              isActive: { $ifNull: ["$isActive", "missing"] },
+              isOnline: { $ifNull: ["$isOnline", "missing"] },
+              locationStatus: { $ifNull: ["$locationStatus", "missing"] },
+            },
+            count: { $sum: 1 },
+            validCoordinates: {
+              $sum: { $cond: ["$_coordinatesValid", 1, 0] },
+            },
+            invalidOrMissingCoordinates: {
+              $sum: { $cond: ["$_coordinatesValid", 0, 1] },
+            },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            approvalStatus: "$_id.approvalStatus",
+            isActive: "$_id.isActive",
+            isOnline: "$_id.isOnline",
+            locationStatus: "$_id.locationStatus",
+            count: 1,
+            validCoordinates: 1,
+            invalidOrMissingCoordinates: 1,
+          },
+        },
+      ]),
+      TiffinHouse.aggregate([
+        {
+          $geoNear: {
+            near: {
+              type: "Point",
+              coordinates: [longitude, latitude],
+            },
+            key: "location",
+            distanceField: "distanceMeters",
+            maxDistance: radiusKm * 1000,
+            spherical: true,
+          },
+        },
+        {
+          $lookup: {
+            from: "tiffins",
+            let: { houseId: "$_id" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: ["$tiffinHouse", "$$houseId"] },
+                  isAvailable: true,
+                  price: { $gt: 0 },
+                },
+              },
+              {
+                $group: {
+                  _id: null,
+                  count: { $sum: 1 },
+                  startingPrice: { $min: "$price" },
+                },
+              },
+            ],
+            as: "availableMealCounts",
+          },
+        },
+        {
+          $addFields: {
+            _availableMealCount: {
+              $ifNull: [
+                { $arrayElemAt: ["$availableMealCounts.count", 0] },
+                0,
+              ],
+            },
+            _startingPrice: {
+              $arrayElemAt: ["$availableMealCounts.startingPrice", 0],
+            },
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            withinRadius: { $sum: 1 },
+            approved: {
+              $sum: {
+                $cond: [{ $eq: ["$approvalStatus", "approved"] }, 1, 0],
+              },
+            },
+            approvedAndActive: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$approvalStatus", "approved"] },
+                      { $eq: ["$isActive", true] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            approvedActiveAndOnline: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$approvalStatus", "approved"] },
+                      { $eq: ["$isActive", true] },
+                      { $eq: ["$isOnline", true] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            locationEligible: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$approvalStatus", "approved"] },
+                      { $eq: ["$isActive", true] },
+                      { $eq: ["$isOnline", true] },
+                      {
+                        $or: [
+                          { $eq: ["$locationStatus", "verified"] },
+                          {
+                            $eq: [
+                              { $type: "$locationStatus" },
+                              "missing",
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            eligibleWithAvailableMeals: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$approvalStatus", "approved"] },
+                      { $eq: ["$isActive", true] },
+                      { $eq: ["$isOnline", true] },
+                      {
+                        $or: [
+                          { $eq: ["$locationStatus", "verified"] },
+                          {
+                            $eq: [
+                              { $type: "$locationStatus" },
+                              "missing",
+                            ],
+                          },
+                        ],
+                      },
+                      { $gt: ["$_availableMealCount", 0] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            lowestEligibleStartingPrice: {
+              $min: {
+                $cond: [
+                  { $gt: ["$_availableMealCount", 0] },
+                  "$_startingPrice",
+                  null,
+                ],
+              },
+            },
+          },
+        },
+        { $project: { _id: 0 } },
+      ]),
+    ]);
+
+    console.info("tiffin_discovery", {
+      ...summary,
+      statusGroups,
+      radiusEligibility: radiusEligibility.withinRadius
+        ? radiusEligibility
+        : {
+            withinRadius: 0,
+            approved: 0,
+            approvedAndActive: 0,
+            approvedActiveAndOnline: 0,
+            locationEligible: 0,
+            eligibleWithAvailableMeals: 0,
+            lowestEligibleStartingPrice: null,
+          },
+    });
+  } catch (error) {
+    console.error("tiffin_discovery_diagnostics_failed", {
+      radiusKm,
+      serviceAreaCovered,
+      errorName: error?.name || "Error",
+      errorCode: error?.code || "UNKNOWN",
+    });
+    console.info("tiffin_discovery", summary);
+  }
+};
 
 // ─── Helper: Send OTP (mock) ──────────────────────────────
 // In production, integrate with SMS/email gateway.
@@ -435,6 +712,12 @@ export const updateProfile = async (req, res) => {
         .filter((field) => Object.hasOwn(req.body, field))
         .map((field) => [field, req.body[field]]),
     );
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "At least one bank detail field is required",
+      });
+    }
     if (typeof updates.address === "string") {
       updates.address = { addressLine: updates.address };
     }
@@ -525,18 +808,36 @@ export const updateLocation = async (req, res) => {
       });
     }
 
+    const existingHouse = await TiffinHouse.findById(req.user._id);
+    if (!existingHouse) {
+      return res.status(404).json({ success: false, message: "Tiffin House not found" });
+    }
+    const currentCoordinates = existingHouse.location?.coordinates;
+    const hasCurrentCoordinates =
+      Array.isArray(currentCoordinates) &&
+      currentCoordinates.length === 2 &&
+      typeof currentCoordinates[0] === "number" &&
+      Number.isFinite(currentCoordinates[0]) &&
+      typeof currentCoordinates[1] === "number" &&
+      Number.isFinite(currentCoordinates[1]);
+    const locationChanged =
+      !hasCurrentCoordinates ||
+      currentCoordinates[0] !== longitude ||
+      currentCoordinates[1] !== latitude;
+    const locationUpdate = {
+      location: { type: "Point", coordinates: [longitude, latitude] },
+      latitude,
+      longitude,
+      updatedAt: Date.now(),
+    };
+    if (locationChanged) {
+      locationUpdate.locationStatus = "submitted";
+      locationUpdate.locationUpdatedAt = new Date();
+    }
+
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
-      {
-        $set: {
-          location: { type: "Point", coordinates: [longitude, latitude] },
-          latitude,
-          longitude,
-          locationStatus: "submitted",
-          locationUpdatedAt: new Date(),
-          updatedAt: Date.now(),
-        },
-      },
+      { $set: locationUpdate },
       { new: true, runValidators: true },
     );
     if (!tiffinHouse) {
@@ -610,21 +911,29 @@ export const updateAddress = async (req, res) => {
     normalizedAddress.addressLine = addressLine;
     normalizedAddress.fullAddress =
       normalizedAddress.fullAddress || addressLine;
+    const existingHouse = await TiffinHouse.findById(req.user._id);
+    if (!existingHouse) {
+      return res.status(404).json({ success: false, message: "Tiffin House not found" });
+    }
+    const addressChanged = Object.entries(normalizedAddress).some(
+      ([field, value]) => (existingHouse.address?.[field] || "") !== value,
+    );
+    const addressUpdate = {
+      ...Object.fromEntries(
+        Object.entries(normalizedAddress).map(([field, value]) => [
+          `address.${field}`,
+          value,
+        ]),
+      ),
+      updatedAt: Date.now(),
+    };
+    if (addressChanged) {
+      addressUpdate.locationStatus = "submitted";
+      addressUpdate.locationUpdatedAt = new Date();
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
-      {
-        $set: {
-          ...Object.fromEntries(
-            Object.entries(normalizedAddress).map(([field, value]) => [
-              `address.${field}`,
-              value,
-            ]),
-          ),
-          locationStatus: "submitted",
-          locationUpdatedAt: new Date(),
-          updatedAt: Date.now(),
-        },
-      },
+      { $set: addressUpdate },
       { new: true, runValidators: true },
     );
     if (!tiffinHouse) {
@@ -699,6 +1008,18 @@ export const createTiffin = async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "Name and price are required" });
+    }
+
+    const houseExists = await TiffinHouse.exists({
+      _id: req.user._id,
+      approvalStatus: "approved",
+      isActive: true,
+    });
+    if (!houseExists) {
+      return res.status(403).json({
+        success: false,
+        message: "Only active, approved Tiffin Houses can add meals",
+      });
     }
 
     const tiffin = new Tiffin({
@@ -1054,25 +1375,71 @@ export const updateKyc = async (req, res) => {
 
 // ─── BANK DETAILS ──────────────────────────────────────────
 
+const sanitizeBankDetails = (bankDetails) => {
+  if (!bankDetails) return null;
+  const details = bankDetails.toObject?.() || bankDetails;
+  const accountNumber = String(
+    bankDetails.accountNumber || details.accountNumber || "",
+  ).replace(/\s/g, "");
+  const safeDetails = { ...details };
+  delete safeDetails.accountNumber;
+  return {
+    ...safeDetails,
+    ...maskBankAccountNumber(accountNumber),
+  };
+};
+
+const sanitizePayout = (payout) => {
+  if (!payout) return null;
+  const details = payout.toObject?.() || payout;
+  const safeDetails = { ...details };
+  delete safeDetails.bankDetails;
+  return safeDetails;
+};
+
+const isValidBankAccount = (accountNumber) =>
+  /^\d{6,18}$/.test(String(accountNumber || "").replace(/\s/g, ""));
+
+const normalizeIfsc = (ifscCode) => String(ifscCode || "").trim().toUpperCase();
+
+const isValidIfsc = (ifscCode) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode);
+
 export const addBankDetails = async (req, res) => {
   try {
     const { accountHolderName, bankName, accountNumber, ifscCode, upiId } =
       req.body;
-    if (!accountNumber || !ifscCode || !accountHolderName) {
+    const normalizedHolderName =
+      typeof accountHolderName === "string" ? accountHolderName.trim() : "";
+    const normalizedAccountNumber =
+      typeof accountNumber === "string" ? accountNumber.replace(/\s/g, "") : "";
+    const normalizedIfsc = normalizeIfsc(ifscCode);
+    if (!normalizedHolderName || !normalizedAccountNumber || !normalizedIfsc) {
       return res.status(400).json({
         success: false,
         message: "Account holder, account number and IFSC are required",
+      });
+    }
+    if (!isValidBankAccount(normalizedAccountNumber) || !isValidIfsc(normalizedIfsc)) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid account number and IFSC code",
+      });
+    }
+    if (!isBankAccountEncryptionConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: "Bank account updates are unavailable until encryption is configured",
       });
     }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       {
         bankDetails: {
-          accountHolderName,
-          bankName,
-          accountNumber,
-          ifscCode,
-          upiId,
+          accountHolderName: normalizedHolderName,
+          bankName: typeof bankName === "string" ? bankName.trim() : "",
+          accountNumber: normalizedAccountNumber,
+          ifscCode: normalizedIfsc,
+          upiId: typeof upiId === "string" ? upiId.trim() : "",
           isVerified: false,
         },
         razorpayLinkedAccountId: "",
@@ -1090,7 +1457,10 @@ export const addBankDetails = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Bank details added",
-      data: tiffinHouse.bankDetails,
+      data: sanitizeBankDetails({
+        ...(tiffinHouse.bankDetails?.toObject?.() || tiffinHouse.bankDetails || {}),
+        accountNumber: normalizedAccountNumber,
+      }),
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1112,16 +1482,45 @@ export const updateBankDetails = async (req, res) => {
         .map((field) => [field, req.body[field]]),
     );
     if (
+      Object.entries(updates).some(
+        ([field, value]) => field !== "accountNumber" && typeof value !== "string",
+      ) ||
+      (Object.hasOwn(updates, "accountHolderName") &&
+        !updates.accountHolderName.trim()) ||
       (Object.hasOwn(updates, "accountNumber") &&
-        !String(updates.accountNumber).trim()) ||
-      (Object.hasOwn(updates, "ifscCode") && !String(updates.ifscCode).trim())
+        typeof updates.accountNumber !== "string")
     ) {
       return res.status(400).json({
         success: false,
-        message: "Account number and IFSC cannot be empty",
+        message: "Bank detail fields must be valid text values",
       });
     }
-    const tiffinHouse = await TiffinHouse.findById(req.user._id);
+    if (
+      (Object.hasOwn(updates, "accountNumber") &&
+        !isValidBankAccount(updates.accountNumber)) ||
+      (Object.hasOwn(updates, "ifscCode") &&
+        !isValidIfsc(normalizeIfsc(updates.ifscCode)))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid account number and IFSC code",
+      });
+    }
+    if (!isBankAccountEncryptionConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: "Bank account updates are unavailable until encryption is configured",
+      });
+    }
+    if (Object.hasOwn(updates, "accountNumber")) {
+      updates.accountNumber = String(updates.accountNumber).replace(/\s/g, "");
+    }
+    if (Object.hasOwn(updates, "ifscCode")) {
+      updates.ifscCode = normalizeIfsc(updates.ifscCode);
+    }
+    const tiffinHouse = await TiffinHouse.findById(req.user._id).select(
+      "+bankDetails.accountNumber",
+    );
     if (!tiffinHouse) {
       return res
         .status(404)
@@ -1144,7 +1543,7 @@ export const updateBankDetails = async (req, res) => {
     res.status(200).json({
       success: true,
       message: "Bank details updated",
-      data: tiffinHouse.bankDetails,
+      data: sanitizeBankDetails(tiffinHouse.bankDetails),
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1154,14 +1553,16 @@ export const updateBankDetails = async (req, res) => {
 export const getBankDetails = async (req, res) => {
   try {
     const tiffinHouse = await TiffinHouse.findById(req.user._id).select(
-      "bankDetails",
+      "+bankDetails.accountNumber",
     );
     if (!tiffinHouse) {
       return res
         .status(404)
         .json({ success: false, message: "User not found" });
     }
-    res.status(200).json({ success: true, data: tiffinHouse.bankDetails });
+    res
+      .status(200)
+      .json({ success: true, data: sanitizeBankDetails(tiffinHouse.bankDetails) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2133,7 +2534,7 @@ export const getPayoutHistory = async (req, res) => {
     const payouts = await Payout.find({ tiffinHouse: req.user._id }).sort({
       requestDate: -1,
     });
-    res.status(200).json({ success: true, data: payouts });
+    res.status(200).json({ success: true, data: payouts.map(sanitizePayout) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2145,7 +2546,7 @@ export const getPendingPayout = async (req, res) => {
       tiffinHouse: req.user._id,
       status: "pending",
     });
-    res.status(200).json({ success: true, data: payout || null });
+    res.status(200).json({ success: true, data: sanitizePayout(payout) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2158,6 +2559,12 @@ export const requestPayout = async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "Valid amount in paise required" });
+    }
+    if (!isBankAccountEncryptionConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: "Payout requests are unavailable until bank encryption is configured",
+      });
     }
 
     // Check if pending payout exists
@@ -2231,7 +2638,7 @@ export const requestPayout = async (req, res) => {
 
     // Check bank details
     const tiffinHouse = await TiffinHouse.findById(req.user._id).select(
-      "bankDetails",
+      "+bankDetails.accountNumber",
     );
     if (!tiffinHouse.bankDetails || !tiffinHouse.bankDetails.accountNumber) {
       return res
@@ -2251,7 +2658,7 @@ export const requestPayout = async (req, res) => {
 
     res
       .status(201)
-      .json({ success: true, message: "Payout requested", data: payout });
+      .json({ success: true, message: "Payout requested", data: sanitizePayout(payout) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2410,7 +2817,7 @@ export const markAllNotificationsRead = async (req, res) => {
 export const getDashboard = async (req, res) => {
   try {
     const tiffinHouse = await TiffinHouse.findById(req.user._id).select(
-      "totalOrders totalEarnings rating isOnline",
+      "totalOrders totalEarnings rating approvalStatus isActive isOnline location locationStatus locationCorrection",
     );
 
     // Today's orders
@@ -2428,9 +2835,50 @@ export const getDashboard = async (req, res) => {
       vendorType: "tiffinHouse",
       status: "placed",
     });
-    const totalTiffins = await Tiffin.countDocuments({
-      tiffinHouse: req.user._id,
-    });
+    const [totalTiffins, availableMeals] = await Promise.all([
+      Tiffin.countDocuments({ tiffinHouse: req.user._id }),
+      Tiffin.countDocuments({
+        tiffinHouse: req.user._id,
+        isAvailable: true,
+        price: { $gt: 0 },
+      }),
+    ]);
+
+    const coordinates = tiffinHouse.location?.coordinates;
+    const hasValidLocation =
+      tiffinHouse.location?.type === "Point" &&
+      Array.isArray(coordinates) &&
+      coordinates.length === 2 &&
+      typeof coordinates[0] === "number" &&
+      Number.isFinite(coordinates[0]) &&
+      coordinates[0] >= -180 &&
+      coordinates[0] <= 180 &&
+      typeof coordinates[1] === "number" &&
+      Number.isFinite(coordinates[1]) &&
+      coordinates[1] >= -90 &&
+      coordinates[1] <= 90;
+    const discoveryBlockers = [];
+    if (tiffinHouse.approvalStatus !== "approved") {
+      discoveryBlockers.push("approval_required");
+    }
+    if (tiffinHouse.isActive !== true) {
+      discoveryBlockers.push("house_inactive");
+    }
+    if (!hasValidLocation) {
+      discoveryBlockers.push("location_missing");
+    }
+    if (
+      tiffinHouse.locationStatus !== "verified" &&
+      tiffinHouse.locationStatus !== undefined
+    ) {
+      discoveryBlockers.push("location_not_verified");
+    }
+    if (availableMeals === 0) {
+      discoveryBlockers.push("no_available_meals");
+    }
+    if (tiffinHouse.isOnline !== true) {
+      discoveryBlockers.push("offline");
+    }
 
     // Recent orders
     const recentOrders = await Order.find({
@@ -2449,9 +2897,20 @@ export const getDashboard = async (req, res) => {
           totalEarnings: tiffinHouse.totalEarnings || 0,
           rating: tiffinHouse.rating || 0,
           isOnline: tiffinHouse.isOnline || false,
+          availableMeals,
           todayOrders,
           pendingOrders,
           totalTiffins,
+        },
+        discoveryReadiness: {
+          eligibleForNearbyDiscovery: discoveryBlockers.length === 0,
+          blockers: discoveryBlockers,
+          locationStatus: tiffinHouse.locationStatus || "missing",
+          locationCorrectionReason:
+            tiffinHouse.locationStatus === "needs_correction"
+              ? tiffinHouse.locationCorrection?.reason || ""
+              : "",
+          availableMeals,
         },
         recentOrders,
       },
@@ -2467,7 +2926,7 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
   const {
     lat,
     lng,
-    radius = 10,
+    radius = TIFFIN_DISCOVERY_MAX_RADIUS_KM,
     page = 1,
     limit = 20,
     sortBy = "distance",
@@ -2482,7 +2941,10 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
   const latitude = Number(lat);
   const longitude = Number(lng);
   const requestedRadiusKm = Number(radius);
-  const parsedRadiusKm = Math.min(requestedRadiusKm, 10);
+  const parsedRadiusKm = Math.min(
+    requestedRadiusKm,
+    TIFFIN_DISCOVERY_MAX_RADIUS_KM,
+  );
   const parsedPage = Math.max(Number.parseInt(page, 10) || 1, 1);
   const parsedLimit = Math.min(
     Math.max(Number.parseInt(limit, 10) || 20, 1),
@@ -2505,6 +2967,36 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
 
   if (!Number.isFinite(requestedRadiusKm) || requestedRadiusKm <= 0) {
     throw new ApiError(400, "Invalid radius");
+  }
+
+  const serviceArea = await findServiceAreaForLocation({
+    type: "Point",
+    coordinates: [longitude, latitude],
+  });
+  if (!serviceArea) {
+    await logTiffinDiscovery({
+      latitude,
+      longitude,
+      radiusKm: parsedRadiusKm,
+      page: parsedPage,
+      limit: parsedLimit,
+      serviceAreaCovered: false,
+      returnedCount: 0,
+      eligibleTotal: 0,
+    });
+    return res.status(200).json({
+      success: true,
+      data: {
+        vendors: [],
+        pagination: {
+          page: parsedPage,
+          limit: parsedLimit,
+          total: 0,
+          hasMore: false,
+          radius: parsedRadiusKm,
+        },
+      },
+    });
   }
 
   // ─── Aggregation Pipeline ──────────────────────────────────
@@ -2572,9 +3064,16 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
             $match: {
               $expr: { $eq: ["$tiffinHouse", "$$houseId"] },
               isAvailable: true,
+              price: { $gt: 0 },
             },
           },
-          { $count: "count" },
+          {
+            $group: {
+              _id: null,
+              count: { $sum: 1 },
+              startingPrice: { $min: "$price" },
+            },
+          },
         ],
         as: "availableMealCounts",
       },
@@ -2583,6 +3082,12 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
       $addFields: {
         availableMeals: {
           $ifNull: [{ $arrayElemAt: ["$availableMealCounts.count", 0] }, 0],
+        },
+        startingPrice: {
+          $ifNull: [
+            { $arrayElemAt: ["$availableMealCounts.startingPrice", 0] },
+            null,
+          ],
         },
       },
     },
@@ -2601,6 +3106,7 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
         weeklyAvailability: 1,
         distance: 1,
         availableMeals: 1,
+        startingPrice: 1,
       },
     },
     {
@@ -2625,10 +3131,16 @@ export const getNearbyTiffinHouses = asyncHandler(async (req, res) => {
   const vendors = result.vendors || [];
   const total = result.pagination?.[0]?.total || 0;
 
-  // ─── Debug log ─────────────────────────────────────────────
-  console.log(
-    `🔍 Found ${vendors.length} tiffin houses within ${parsedRadiusKm} km`,
-  );
+  await logTiffinDiscovery({
+    latitude,
+    longitude,
+    radiusKm: parsedRadiusKm,
+    page: parsedPage,
+    limit: parsedLimit,
+    serviceAreaCovered: Boolean(serviceArea),
+    returnedCount: vendors.length,
+    eligibleTotal: total,
+  });
 
   res.status(200).json({
     success: true,

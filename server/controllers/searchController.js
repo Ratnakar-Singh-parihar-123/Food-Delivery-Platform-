@@ -2,15 +2,21 @@
 import Vendor from "../models/vendor.js";
 import MenuItem from "../models/MenuItem.js";
 import VendorCategory from "../models/VendorCategory.js";
+import ServiceArea from "../models/serviceArea.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import { calculateDistance } from "../utils/geoUtils.js";
+import {
+  calculateDistance,
+  isVendorServiceable,
+  validateCoordinates,
+} from "../utils/geoUtils.js";
 
 // ─── Helper: build vendor filter with foodType ──────────
 const buildVendorFilter = (foodType) => {
   const filter = {
     isActive: true,
     approvalStatus: "approved",
+    isBlocked: false,
   };
   if (foodType === "veg") filter.foodType = "veg";
   else if (foodType === "non-veg") filter.foodType = "non-veg";
@@ -33,14 +39,18 @@ export const search = asyncHandler(async (req, res) => {
   }
 
   const searchTerm = q.trim();
-  const parsedLimit = parseInt(limit);
-  const hasLocation =
-    lat !== undefined &&
-    lng !== undefined &&
-    Number.isFinite(Number(lat)) &&
-    Number.isFinite(Number(lng));
-  const userLat = hasLocation ? parseFloat(lat) : null;
-  const userLng = hasLocation ? parseFloat(lng) : null;
+  const parsedLimit = Math.min(
+    Math.max(Number.parseInt(limit, 10) || 20, 1),
+    50,
+  );
+  const hasLocationInput = lat !== undefined || lng !== undefined;
+  const coordinates = hasLocationInput ? validateCoordinates(lat, lng) : null;
+  if (hasLocationInput && !coordinates) {
+    throw new ApiError(400, "Invalid coordinates");
+  }
+  const hasLocation = Boolean(coordinates);
+  const userLat = coordinates?.latitude ?? null;
+  const userLng = coordinates?.longitude ?? null;
   const radiusKm = Number(radius);
 
   if (
@@ -65,12 +75,11 @@ export const search = asyncHandler(async (req, res) => {
   };
 
   // ─── 2. Fetch vendors ──────────────────────────────────
-  let vendors = await Vendor.find(vendorFilter)
-    .limit(parsedLimit)
-    .select(
-      "businessName description cuisine foodType address profileImage rating",
-    )
-    .lean();
+  let vendorQuery = Vendor.find(vendorFilter).select(
+    "businessName description cuisine foodType address profileImage rating",
+  );
+  if (!hasLocation) vendorQuery = vendorQuery.limit(parsedLimit);
+  let vendors = await vendorQuery.lean();
 
   // ─── 3. Fetch menu items with aggregation ─────────────
   const itemPipeline = [
@@ -98,6 +107,7 @@ export const search = asyncHandler(async (req, res) => {
       $match: {
         "vendor.isActive": true,
         "vendor.approvalStatus": "approved",
+        "vendor.isBlocked": false,
       },
     },
     {
@@ -118,7 +128,7 @@ export const search = asyncHandler(async (req, res) => {
         },
       },
     },
-    { $limit: parsedLimit * 2 }, // fetch extra for sorting later
+    ...(!hasLocation ? [{ $limit: parsedLimit * 2 }] : []),
   ];
 
   let menuItems = await MenuItem.aggregate(itemPipeline);
@@ -150,10 +160,53 @@ export const search = asyncHandler(async (req, res) => {
       (item) => Number.isFinite(item.distance) && item.distance <= radiusKm,
     );
 
+    const candidateVendors = new Map(
+      [...vendors, ...menuItems.map((item) => item.vendor)]
+        .filter((vendor) => vendor?._id)
+        .map((vendor) => [String(vendor._id), vendor]),
+    );
+    const candidateList = [...candidateVendors.values()];
+    const serviceAreas = candidateList.length
+      ? await ServiceArea.find({
+          isActive: true,
+          $or: [
+            { vendorId: { $in: candidateList.map((vendor) => vendor._id) } },
+            { vendorId: null },
+          ],
+        }).lean()
+      : [];
+    const serviceabilityResults = await Promise.all(
+      candidateList.map((vendor) =>
+        isVendorServiceable({
+          vendorId: vendor._id,
+          vendorLocation: vendor.address?.location,
+          deliveryLocation: {
+            type: "Point",
+            coordinates: [userLng, userLat],
+          },
+          pinCode: req.query.pinCode,
+          locality: req.query.locality,
+          serviceAreas,
+        }),
+      ),
+    );
+    const serviceableVendorIds = new Set(
+      candidateList
+        .filter((_vendor, index) => serviceabilityResults[index].serviceable)
+        .map((vendor) => String(vendor._id)),
+    );
+    vendors = vendors.filter((vendor) =>
+      serviceableVendorIds.has(String(vendor._id)),
+    );
+    menuItems = menuItems.filter((item) =>
+      serviceableVendorIds.has(String(item.vendor?._id)),
+    );
+
     vendors.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
     menuItems.sort(
       (a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity),
     );
+    vendors = vendors.slice(0, parsedLimit);
   }
 
   // Trim to requested limit

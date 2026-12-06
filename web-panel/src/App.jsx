@@ -89,6 +89,7 @@ import AdminSalesAnalytics from "../adminPanel/pages/AdminSalesAnalytics";
 import AdminOrderAnalytics from "../adminPanel/pages/AdminOrderAnalytics";
 import AdminPayments from "../adminPanel/pages/Payments/AdminPayments";
 import AdminFinanceCentre from "../adminPanel/pages/Payments/AdminFinanceCentre";
+import AdminReceivingAccounts from "../adminPanel/pages/Payments/AdminReceivingAccounts";
 import AdminEventSettlements from "../adminPanel/pages/Payments/AdminEventSettlements";
 import AdminRoomReservationSettlements from "../adminPanel/pages/Payments/AdminRoomReservationSettlements";
 import AdminVendorSettlements from "../adminPanel/pages/Payments/AdminVendorSettlements";
@@ -255,6 +256,10 @@ function App() {
           <Route path="order/analytics" element={<AdminOrderAnalytics />} />
           <Route path="payments" element={<AdminPayments />} />
           <Route path="finance" element={<AdminFinanceCentre />} />
+          <Route
+            path="receiving-accounts"
+            element={<AdminReceivingAccounts />}
+          />
           <Route
             path="vendor/settlements"
             element={<AdminVendorSettlements />}

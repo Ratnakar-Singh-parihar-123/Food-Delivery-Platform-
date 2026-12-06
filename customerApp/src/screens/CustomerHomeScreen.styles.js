@@ -722,6 +722,12 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
       color: colors.muted,
       marginTop: 2,
     },
+    tiffinPrice: {
+      color: colors.primary,
+      fontSize: 12,
+      fontWeight: '800',
+      marginTop: 4,
+    },
     tiffinMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',

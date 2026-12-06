@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
+import {
+  decryptBankAccountNumber,
+  encryptBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
 
 /* =====================================================
    ADDRESS
@@ -262,7 +266,14 @@ const documentSchema = new mongoose.Schema(
 const bankSchema = new mongoose.Schema(
   {
     accountHolderName: { type: String, trim: true, default: "" },
-    accountNumber: { type: String, trim: true, default: "", select: false },
+    accountNumber: {
+      type: String,
+      trim: true,
+      default: "",
+      select: false,
+      get: decryptBankAccountNumber,
+      set: encryptBankAccountNumber,
+    },
     ifscCode: { type: String, uppercase: true, trim: true, default: "" },
     bankName: { type: String, trim: true, default: "" },
     branchName: { type: String, trim: true, default: "" },

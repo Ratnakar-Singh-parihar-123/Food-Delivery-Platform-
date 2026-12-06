@@ -22,8 +22,10 @@ import {
   getReconciliation,
   getPaymentAnalytics,
 } from "../controllers/adminPaymentController.js";
+import { getRazorpayProviderStatus } from "../controllers/adminReceivingAccountController.js";
 import {
   getFinanceDashboard,
+  getFinanceLedger,
   getFinancePayments,
   getFinanceCommission,
   getFinanceReconciliation,
@@ -44,7 +46,9 @@ const router = express.Router();
 router.use(protectAdmin, requireAdminPermission("payments:read"));
 
 router.get("/overview", getPaymentOverview);
+router.get("/gateway/status", getRazorpayProviderStatus);
 router.get("/finance/overview", getFinanceDashboard);
+router.get("/finance/ledger", getFinanceLedger);
 router.get("/finance/payments", getFinancePayments);
 router.get("/finance/commission", getFinanceCommission);
 router.get("/finance/reconciliation", getFinanceReconciliation);

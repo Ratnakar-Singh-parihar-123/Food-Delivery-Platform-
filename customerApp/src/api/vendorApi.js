@@ -1,6 +1,9 @@
 import api from './axios';
 
-export const TIFFIN_HOUSE_SEARCH_RADIUS_KM = 10;
+export {
+  TIFFIN_SEARCH_RADIUS_KM as TIFFIN_HOUSE_SEARCH_RADIUS_KM,
+  TIFFIN_SEARCH_RADIUS_KM,
+} from './houseTiffin';
 
 export const getNearbyVendors = async (params, config = {}) => {
   const response = await api.get('/vendors/nearby', { params, ...config });

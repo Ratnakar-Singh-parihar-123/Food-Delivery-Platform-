@@ -3,10 +3,15 @@ import Order from "../models/order.js";
 import ParentOrder from "../models/ParentOrder.js";
 import Tiffin from "../models/Tiffin.js";
 import TiffinHouse from "../models/TiffinHouse.js";
+import ServiceArea from "../models/serviceArea.js";
 import Vendor from "../models/vendor.js";
 import VendorSettlement from "../models/VendorSettlement.js";
 import Notification from "../models/notification.js";
 import NotificationRead from "../models/notificationRead.js";
+import {
+  DEFAULT_TIFFIN_DISCOVERY_MAX_RADIUS_KM,
+  parseTiffinDiscoveryMaxRadiusKm,
+} from "../config/discovery.js";
 import {
   requireApprovedTiffinHouse,
   requireTiffinHouse,
@@ -22,13 +27,17 @@ import { protectAdmin } from "../middleware/adminAuth.js";
 import {
   createSubscriptionPlan,
   createProfile,
+  createTiffin,
+  getDashboard,
   updateLocation,
   updateAddress,
   getNearbyTiffinHouses,
   getPublicTiffinHouseById,
+  getBankDetails,
   getOrderById,
   getTotalEarnings,
   requestPayout,
+  updateOnlineStatus,
   updateMealTimings,
   updateWeeklyAvailability,
 } from "../controllers/houseTiffinController.js";
@@ -243,6 +252,7 @@ const testTiffinHouseRegistrationProfileSave = async () => {
 };
 
 const testVendorLocationAndAddressPersistencePayloads = async () => {
+  const originalFindById = TiffinHouse.findById;
   const originalFindByIdAndUpdate = TiffinHouse.findByIdAndUpdate;
   const existingAddress = {
     addressLine: "Old Road",
@@ -254,6 +264,10 @@ const testVendorLocationAndAddressPersistencePayloads = async () => {
     location: { type: "Point", coordinates: [73.8, 18.5] },
   };
   const updates = [];
+  TiffinHouse.findById = async id => {
+    assert.equal(id, "tiffin-vendor-id");
+    return persisted;
+  };
   TiffinHouse.findByIdAndUpdate = async (id, update, options) => {
     assert.equal(id, "tiffin-vendor-id");
     updates.push({ update, options });
@@ -307,23 +321,62 @@ const testVendorLocationAndAddressPersistencePayloads = async () => {
     assert.equal(updates[1].update.$set["address.city"], "Bengaluru");
     assert.equal(updates[1].update.$set.address, undefined);
     assert.equal(addressResponse.body.data.address.city, "Bengaluru");
+
+    persisted.locationStatus = "verified";
+    const unchangedLocationResponse = responseRecorder();
+    await updateLocation(
+      {
+        user: { _id: "tiffin-vendor-id" },
+        body: { lat: 12.9716, lng: 77.5946 },
+      },
+      unchangedLocationResponse,
+    );
+    assert.equal(updates[2].update.$set.locationStatus, undefined);
+    assert.equal(persisted.locationStatus, "verified");
+
+    const unchangedAddressResponse = responseRecorder();
+    await updateAddress(
+      {
+        user: { _id: "tiffin-vendor-id" },
+        body: {
+          address: {
+            addressLine: "22 Updated Street",
+            fullAddress: "22 Updated Street, Bengaluru",
+            locality: "Central",
+            city: "Bengaluru",
+          },
+        },
+      },
+      unchangedAddressResponse,
+    );
+    assert.equal(updates[3].update.$set.locationStatus, undefined);
+    assert.equal(persisted.locationStatus, "verified");
   } finally {
+    TiffinHouse.findById = originalFindById;
     TiffinHouse.findByIdAndUpdate = originalFindByIdAndUpdate;
   }
 };
 
 const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
   const originalAggregate = TiffinHouse.aggregate;
+  const originalServiceAreaFind = ServiceArea.find;
   let pipeline;
   TiffinHouse.aggregate = async value => {
     pipeline = value;
     return [
       {
-        vendors: [{ _id: "available-house", availableMeals: 2 }],
+        vendors: [
+          {
+            _id: "available-house",
+            availableMeals: 2,
+            startingPrice: 75,
+          },
+        ],
         pagination: [{ total: 2 }],
       },
     ];
   };
+  ServiceArea.find = () => ({ lean: async () => [] });
   try {
     const response = responseRecorder();
     await invokeHandler(
@@ -352,15 +405,27 @@ const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
           ),
       ),
     );
+    assert.deepEqual(pipeline[1].$lookup.pipeline.at(-1).$group, {
+      _id: null,
+      count: { $sum: 1 },
+      startingPrice: { $min: "$price" },
+    });
+    assert.equal(pipeline[1].$lookup.pipeline[0].$match.price.$gt, 0);
     assert.equal(pipeline.some(stage => stage.$match?.availableMeals?.$gt === 0), true);
+    assert.equal(pipeline[0].$geoNear.maxDistance, 10000);
     assert.equal(pipeline[4].$project.ownerFirstName, undefined);
     assert.equal(pipeline[4].$project.ownerLastName, undefined);
+    assert.equal(pipeline[4].$project.startingPrice, 1);
     assert.deepEqual(pipeline.at(-1).$facet.vendors.slice(1), [
       { $skip: 0 },
       { $limit: 1 },
     ]);
     assert.deepEqual(response.body.data.vendors, [
-      { _id: "available-house", availableMeals: 2 },
+      {
+        _id: "available-house",
+        availableMeals: 2,
+        startingPrice: 75,
+      },
     ]);
     assert.deepEqual(response.body.data.pagination, {
       page: 1,
@@ -369,6 +434,40 @@ const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
       hasMore: true,
       radius: 10,
     });
+
+    const overBoundaryResponse = responseRecorder();
+    await invokeHandler(
+      getNearbyTiffinHouses,
+      {
+        query: {
+          lat: "18.5",
+          lng: "73.8",
+          radius: "10.01",
+          page: "1",
+          limit: "1",
+        },
+      },
+      overBoundaryResponse,
+    );
+    assert.equal(pipeline[0].$geoNear.maxDistance, 10000);
+    assert.equal(overBoundaryResponse.body.data.pagination.radius, 10);
+
+    const belowBoundaryResponse = responseRecorder();
+    await invokeHandler(
+      getNearbyTiffinHouses,
+      {
+        query: {
+          lat: "18.5",
+          lng: "73.8",
+          radius: "9.99",
+          page: "1",
+          limit: "1",
+        },
+      },
+      belowBoundaryResponse,
+    );
+    assert.equal(pipeline[0].$geoNear.maxDistance, 9990);
+    assert.equal(belowBoundaryResponse.body.data.pagination.radius, 9.99);
 
     const secondPageResponse = responseRecorder();
     await invokeHandler(
@@ -388,9 +487,285 @@ const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
       { $limit: 1 },
     ]);
     assert.equal(secondPageResponse.body.data.pagination.hasMore, false);
+
+    ServiceArea.find = () => ({
+      lean: async () => [
+        {
+          location: { type: "Point", coordinates: [73.8, 18.5] },
+          radius: 100,
+          isActive: true,
+        },
+      ],
+    });
+    TiffinHouse.aggregate = async () => {
+      throw new Error("Unserviceable locations should skip the Tiffin query");
+    };
+    const outsideCoverageResponse = responseRecorder();
+    await invokeHandler(
+      getNearbyTiffinHouses,
+      {
+        query: {
+          lat: "18.6",
+          lng: "73.8",
+          radius: "10",
+        },
+      },
+      outsideCoverageResponse,
+    );
+    assert.deepEqual(outsideCoverageResponse.body.data.vendors, []);
+    assert.equal(outsideCoverageResponse.body.data.pagination.total, 0);
   } finally {
     TiffinHouse.aggregate = originalAggregate;
+    ServiceArea.find = originalServiceAreaFind;
   }
+};
+
+const testTiffinDiscoveryRadiusConfigurationAndDiagnostics = async () => {
+  assert.equal(DEFAULT_TIFFIN_DISCOVERY_MAX_RADIUS_KM, 10);
+  assert.equal(parseTiffinDiscoveryMaxRadiusKm(undefined), 10);
+  assert.equal(parseTiffinDiscoveryMaxRadiusKm("12.5"), 12.5);
+  assert.throws(() => parseTiffinDiscoveryMaxRadiusKm("0"), /positive number/);
+  assert.throws(
+    () => parseTiffinDiscoveryMaxRadiusKm("invalid"),
+    /positive number/,
+  );
+
+  const originalAggregate = TiffinHouse.aggregate;
+  const originalServiceAreaFind = ServiceArea.find;
+  const originalConsoleInfo = console.info;
+  let discoveryLog;
+  TiffinHouse.aggregate = async pipeline => {
+    if (pipeline[0]?.$geoNear?.query) {
+      return [{ vendors: [], pagination: [] }];
+    }
+    if (pipeline[0]?.$geoNear) {
+      return [
+        {
+          withinRadius: 2,
+          approved: 2,
+          approvedAndActive: 2,
+          approvedActiveAndOnline: 0,
+          locationEligible: 0,
+          eligibleWithAvailableMeals: 0,
+          lowestEligibleStartingPrice: null,
+        },
+      ];
+    }
+    return [
+      {
+        approvalStatus: "approved",
+        isActive: true,
+        isOnline: false,
+        locationStatus: "verified",
+        count: 2,
+        validCoordinates: 2,
+        invalidOrMissingCoordinates: 0,
+      },
+    ];
+  };
+
+  const testTiffinDashboardReadinessAndMealCreationGuard = async () => {
+    const originals = {
+      houseFindById: TiffinHouse.findById,
+      houseExists: TiffinHouse.exists,
+      orderCount: Order.countDocuments,
+      orderFind: Order.find,
+      tiffinCount: Tiffin.countDocuments,
+    };
+    let house = {
+      _id: "dashboard-house",
+      approvalStatus: "approved",
+      isActive: true,
+      isOnline: true,
+      locationStatus: "verified",
+      location: { type: "Point", coordinates: [77.6, 12.9] },
+    };
+    let availableMeals = 2;
+    let availabilityFilter;
+    TiffinHouse.findById = id => {
+      assert.equal(id, "dashboard-house");
+      return {
+        select: async fields => {
+          assert.ok(fields.includes("locationStatus"));
+          return house;
+        },
+      };
+    };
+    Order.countDocuments = async () => 0;
+    Order.find = () => ({
+      sort() {
+        return this;
+      },
+      limit() {
+        return this;
+      },
+      populate: async () => [],
+    });
+    Tiffin.countDocuments = async filter => {
+      if (filter.isAvailable) {
+        availabilityFilter = filter;
+        return availableMeals;
+      }
+      return 3;
+    };
+
+    try {
+      const readyResponse = responseRecorder();
+      await invokeHandler(
+        getDashboard,
+        { user: { _id: "dashboard-house" } },
+        readyResponse,
+      );
+      assert.deepEqual(availabilityFilter, {
+        tiffinHouse: "dashboard-house",
+        isAvailable: true,
+        price: { $gt: 0 },
+      });
+      assert.equal(
+        readyResponse.body.data.discoveryReadiness.eligibleForNearbyDiscovery,
+        true,
+      );
+      assert.equal(readyResponse.body.data.stats.availableMeals, 2);
+
+      house = {
+        ...house,
+        isOnline: false,
+        locationStatus: "submitted",
+      };
+      availableMeals = 0;
+      const blockedResponse = responseRecorder();
+      await invokeHandler(
+        getDashboard,
+        { user: { _id: "dashboard-house" } },
+        blockedResponse,
+      );
+      assert.deepEqual(
+        blockedResponse.body.data.discoveryReadiness.blockers,
+        ["location_not_verified", "no_available_meals", "offline"],
+      );
+
+      TiffinHouse.exists = async filter => {
+        assert.deepEqual(filter, {
+          _id: "dashboard-house",
+          approvalStatus: "approved",
+          isActive: true,
+        });
+        return null;
+      };
+      const createResponse = responseRecorder();
+      await invokeHandler(
+        createTiffin,
+        {
+          user: { _id: "dashboard-house" },
+          body: { name: "Lunch", price: 123 },
+        },
+        createResponse,
+      );
+      assert.equal(createResponse.statusCode, 403);
+      assert.match(createResponse.body.message, /active, approved/);
+    } finally {
+      TiffinHouse.findById = originals.houseFindById;
+      TiffinHouse.exists = originals.houseExists;
+      Order.countDocuments = originals.orderCount;
+      Order.find = originals.orderFind;
+      Tiffin.countDocuments = originals.tiffinCount;
+    }
+  };
+
+  const testTiffinOnlineStatusTransitionsKeepApprovalGate = async () => {
+    const originalFindOneAndUpdate = TiffinHouse.findOneAndUpdate;
+    const originalFindById = TiffinHouse.findById;
+    const filters = [];
+    TiffinHouse.findOneAndUpdate = async (filter, update) => {
+      filters.push(filter);
+      return { ...filter, isOnline: update.isOnline };
+    };
+
+    try {
+      const onlineResponse = responseRecorder();
+      await invokeHandler(
+        updateOnlineStatus,
+        { user: { _id: "status-house" }, body: { isOnline: true } },
+        onlineResponse,
+      );
+      assert.deepEqual(filters[0], {
+        _id: "status-house",
+        approvalStatus: "approved",
+        isActive: true,
+      });
+      assert.equal(onlineResponse.body.data.isOnline, true);
+
+      const offlineResponse = responseRecorder();
+      await invokeHandler(
+        updateOnlineStatus,
+        { user: { _id: "status-house" }, body: { isOnline: false } },
+        offlineResponse,
+      );
+      assert.deepEqual(filters[1], { _id: "status-house" });
+      assert.equal(offlineResponse.body.data.isOnline, false);
+
+      TiffinHouse.findOneAndUpdate = async () => null;
+      TiffinHouse.findById = () => ({
+        select: async () => ({ _id: "status-house", isActive: true }),
+      });
+      const rejectedResponse = responseRecorder();
+      await invokeHandler(
+        updateOnlineStatus,
+        { user: { _id: "status-house" }, body: { isOnline: true } },
+        rejectedResponse,
+      );
+      assert.equal(rejectedResponse.statusCode, 403);
+    } finally {
+      TiffinHouse.findOneAndUpdate = originalFindOneAndUpdate;
+      TiffinHouse.findById = originalFindById;
+    }
+  };
+  ServiceArea.find = () => ({ lean: async () => [] });
+  console.info = (event, details) => {
+    if (event === "tiffin_discovery") discoveryLog = details;
+  };
+
+  try {
+    const response = responseRecorder();
+    await invokeHandler(
+      getNearbyTiffinHouses,
+      {
+        query: {
+          lat: "18.5",
+          lng: "73.8",
+          radius: "10",
+          page: "1",
+          limit: "6",
+        },
+      },
+      response,
+    );
+
+    assert.deepEqual(response.body.data.vendors, []);
+    assert.equal(discoveryLog.returnedCount, 0);
+    assert.equal(discoveryLog.eligibleTotal, 0);
+    assert.equal(
+      discoveryLog.radiusEligibility.approvedActiveAndOnline,
+      0,
+    );
+    assert.deepEqual(discoveryLog.statusGroups[0], {
+      approvalStatus: "approved",
+      isActive: true,
+      isOnline: false,
+      locationStatus: "verified",
+      count: 2,
+      validCoordinates: 2,
+      invalidOrMissingCoordinates: 0,
+    });
+    assert.equal(Object.hasOwn(discoveryLog, "latitude"), false);
+    assert.equal(Object.hasOwn(discoveryLog, "longitude"), false);
+  } finally {
+    TiffinHouse.aggregate = originalAggregate;
+    ServiceArea.find = originalServiceAreaFind;
+    console.info = originalConsoleInfo;
+  }
+  await testTiffinDashboardReadinessAndMealCreationGuard();
+  await testTiffinOnlineStatusTransitionsKeepApprovalGate();
 };
 
 const testPublicTiffinHouseDetailsAreEligibleAndReturnAvailableMeals = async () => {
@@ -986,6 +1361,43 @@ const testEarningsUseTiffinSettlementsInPaise = async () => {
   }
 };
 
+const testTiffinBankDetailsAreMasked = async () => {
+  const originalFindById = TiffinHouse.findById;
+  let selectedFields;
+  TiffinHouse.findById = id => ({
+    select: async fields => {
+      assert.equal(id, "tiffin-house-bank-id");
+      selectedFields = fields;
+      return {
+        bankDetails: {
+          accountHolderName: "House Owner",
+          accountNumber: "123456789876",
+          ifscCode: "ABCD0123456",
+        },
+      };
+    },
+  });
+
+  try {
+    const response = responseRecorder();
+    await getBankDetails(
+      { user: { _id: "tiffin-house-bank-id" } },
+      response,
+    );
+    assert.equal(selectedFields, "+bankDetails.accountNumber");
+    assert.equal(response.body.data.hasAccountNumber, true);
+    assert.equal(response.body.data.accountNumberLast4, "9876");
+    assert.equal(response.body.data.accountNumberMasked, "****9876");
+    assert.equal(Object.hasOwn(response.body.data, "accountNumber"), false);
+    assert.equal(
+      TiffinHouse.schema.path("bankDetails.accountNumber").options.select,
+      false,
+    );
+  } finally {
+    TiffinHouse.findById = originalFindById;
+  }
+};
+
 await testInvalidPlanAndPayoutAmounts();
 await testScheduleInputValidation();
 testHouseRoutesRejectOtherRoles();
@@ -994,6 +1406,7 @@ await testAdminApprovalRequiresAuthentication();
 await testTiffinHouseRegistrationProfileSave();
 await testVendorLocationAndAddressPersistencePayloads();
 await testNearbyTiffinHouseEligibilityAndLocationQuery();
+await testTiffinDiscoveryRadiusConfigurationAndDiagnostics();
 await testPublicTiffinHouseDetailsAreEligibleAndReturnAvailableMeals();
 await testCustomerOrderPagesAreSeparatedByLifecycleType();
 await testCustomerNotificationsArePaginated();
@@ -1003,4 +1416,5 @@ await testAdminLocationSavePreservesVerificationAndAttribution();
 await testVendorApprovalStillUsesVendorCollection();
 await testOrderLookupIsTenantScoped();
 await testEarningsUseTiffinSettlementsInPaise();
+await testTiffinBankDetailsAreMasked();
 console.log("Tiffin House API contract and tenant scoping checks ok");

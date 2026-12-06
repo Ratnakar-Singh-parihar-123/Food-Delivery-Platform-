@@ -52,26 +52,73 @@ export const normalizeGeoPoint = (location) => {
   };
 };
 
+export const findServiceAreaForLocation = async (location) => {
+  const point = normalizeGeoPoint(location);
+  if (!point) return null;
+
+  const serviceAreas = await ServiceArea.find({ isActive: true }).lean();
+  if (serviceAreas.length === 0) {
+    return {
+      name: "Default Service Area",
+      deliveryCharge: 0,
+      minOrderAmount: 0,
+      estimatedDeliveryTime: 30,
+    };
+  }
+
+  return serviceAreas
+    .map((serviceArea) => {
+      const areaPoint = normalizeGeoPoint(serviceArea.location);
+      if (!areaPoint) return null;
+      const distanceKm = calculateDistance(
+        point.coordinates[1],
+        point.coordinates[0],
+        areaPoint.coordinates[1],
+        areaPoint.coordinates[0],
+      );
+      const radiusMeters = Number(serviceArea.radius ?? 5000);
+      return Number.isFinite(radiusMeters) &&
+        radiusMeters >= 0 &&
+        distanceKm * 1000 <= radiusMeters
+        ? { serviceArea, distanceKm }
+        : null;
+    })
+    .filter(Boolean)
+    .sort((left, right) => left.distanceKm - right.distanceKm)[0]
+    ?.serviceArea ?? null;
+};
+
 export const isVendorServiceable = async ({
   vendorId,
   vendorLocation,
   deliveryLocation,
   pinCode,
   locality,
+  serviceAreas: providedServiceAreas,
 }) => {
   const point = normalizeGeoPoint(deliveryLocation);
   if (!point) return { serviceable: false, reason: "Delivery location is invalid" };
 
   const pin = String(pinCode || "").trim();
   const area = String(locality || "").trim().toLowerCase();
-  let vendorAreas = [];
-  try {
-    vendorAreas = await ServiceArea.find({
-      isActive: true,
-      $or: [{ vendorId }, { vendorId: null }],
-    }).lean();
-  } catch (error) {
-    console.warn("Could not load service areas; using vendor coordinate fallback");
+  let vendorAreas = Array.isArray(providedServiceAreas)
+    ? providedServiceAreas.filter(
+        (zone) =>
+          zone.isActive !== false &&
+          (zone.vendorId === null ||
+            zone.vendorId === undefined ||
+            String(zone.vendorId) === String(vendorId)),
+      )
+    : [];
+  if (!Array.isArray(providedServiceAreas)) {
+    try {
+      vendorAreas = await ServiceArea.find({
+        isActive: true,
+        $or: [{ vendorId }, { vendorId: null }],
+      }).lean();
+    } catch (error) {
+      console.warn("Could not load service areas; using vendor coordinate fallback");
+    }
   }
 
   if (pin || area) {

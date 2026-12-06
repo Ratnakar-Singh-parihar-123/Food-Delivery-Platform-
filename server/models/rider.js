@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
+import {
+  decryptBankAccountNumber,
+  encryptBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
 
 const riderSchema = new mongoose.Schema(
   {
@@ -138,7 +142,14 @@ const riderSchema = new mongoose.Schema(
 
     bankDetails: {
       accountHolderName: { type: String, trim: true, default: "" },
-      accountNumber: { type: String, trim: true, default: "", select: false },
+      accountNumber: {
+        type: String,
+        trim: true,
+        default: "",
+        select: false,
+        get: decryptBankAccountNumber,
+        set: encryptBankAccountNumber,
+      },
       ifscCode: { type: String, trim: true, uppercase: true, default: "" },
       bankName: { type: String, trim: true, default: "" },
       upiId: { type: String, trim: true, lowercase: true, default: "" },

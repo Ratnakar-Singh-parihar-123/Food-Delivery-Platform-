@@ -10,6 +10,10 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { generateToken } from "../utils/generateToken.js";
 import { calculateDistance } from "../utils/geoUtils.js";
 import crypto from "crypto";
+import {
+  isBankAccountEncryptionConfigured,
+  maskBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
 
 // ─── Helper: Get Socket.IO instance ─────────────────────
 const getIO = (req) => {
@@ -732,10 +736,18 @@ export const getBankDetails = asyncHandler(async (req, res) => {
   const riderId = req.user.id || req.user._id;
   const rider = await Rider.findById(riderId).select("+bankDetails.accountNumber");
   if (!rider) throw new ApiError(404, "Rider not found");
+  const bankDetails = rider.bankDetails?.toObject?.() || rider.bankDetails || {};
+  const accountNumber = String(rider.bankDetails?.accountNumber || "");
+  delete bankDetails.accountNumber;
 
   res.status(200).json({
     success: true,
-    data: { bankDetails: rider.bankDetails || {} },
+    data: {
+      bankDetails: {
+        ...bankDetails,
+        ...maskBankAccountNumber(accountNumber),
+      },
+    },
   });
 });
 
@@ -744,7 +756,13 @@ export const addBankDetails = asyncHandler(async (req, res) => {
   const riderId = req.user.id || req.user._id;
   const { accountHolderName, accountNumber, ifscCode, bankName, upiId } = req.body;
 
-  const rider = await Rider.findById(riderId);
+  if (!isBankAccountEncryptionConfigured()) {
+    throw new ApiError(
+      503,
+      "Bank account updates are unavailable until encryption is configured",
+    );
+  }
+  const rider = await Rider.findById(riderId).select("+bankDetails.accountNumber");
   if (!rider) throw new ApiError(404, "Rider not found");
 
   rider.bankDetails = {
@@ -758,10 +776,18 @@ export const addBankDetails = asyncHandler(async (req, res) => {
 
   await rider.save();
 
+  const bankDetails = rider.bankDetails?.toObject?.() || rider.bankDetails || {};
+  const savedAccountNumber = String(rider.bankDetails?.accountNumber || "");
+  delete bankDetails.accountNumber;
   res.status(200).json({
     success: true,
     message: "Bank details saved successfully",
-    data: { bankDetails: rider.bankDetails },
+    data: {
+      bankDetails: {
+        ...bankDetails,
+        ...maskBankAccountNumber(savedAccountNumber),
+      },
+    },
   });
 });
 

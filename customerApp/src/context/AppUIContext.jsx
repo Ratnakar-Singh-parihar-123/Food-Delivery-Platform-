@@ -14,6 +14,7 @@ import {
   getCustomerToken,
   subscribeToCustomerSession,
 } from '../utils/authStorage';
+import { getAddressCoordinates } from '../utils/locationUtils';
 
 const CART_VISIBILITY_KEY = '@khaoji/show-floating-cart';
 const CART_KEY = '@khaoji/cart'; // new
@@ -23,30 +24,6 @@ const FAVOURITES_KEY = '@foodmitra/favourites';
 const SELECTED_ADDRESS_KEY = '@foodmitra/selected-delivery-address';
 const LOCATION_COORDS_KEY = '@foodmitra/location-coordinates';
 const getUserStorageKey = (key, customerId) => `${key}:${customerId}`;
-
-const getAddressCoordinates = address => {
-  const latitude = Number(
-    address?.latitude ??
-      address?.lat ??
-      address?.coordinates?.latitude ??
-      address?.location?.coordinates?.[1],
-  );
-  const longitude = Number(
-    address?.longitude ??
-      address?.lng ??
-      address?.coordinates?.longitude ??
-      address?.location?.coordinates?.[0],
-  );
-  return Number.isFinite(latitude) &&
-    Number.isFinite(longitude) &&
-    latitude >= -90 &&
-    latitude <= 90 &&
-    longitude >= -180 &&
-    longitude <= 180 &&
-    !(latitude === 0 && longitude === 0)
-    ? { lat: latitude, lng: longitude }
-    : null;
-};
 
 export const normalizeDeliveryAddress = address => {
   if (!address || typeof address !== 'object') return null;

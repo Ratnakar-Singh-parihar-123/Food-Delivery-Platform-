@@ -27,7 +27,9 @@ import {
 } from "../controllers/riderController.js";
 import {
   getRiderEarnings,
+  createRiderCashSettlementPaymentOrder,
   submitRiderCashRemittance,
+  verifyRiderCashSettlementPayment,
 } from "../controllers/riderFinancialController.js";
 import {
   getNearbyOrders as getRiderNearbyOrders,
@@ -65,6 +67,14 @@ router.patch("/change-password", changeRiderPassword);
 
 router.get("/earnings", getRiderEarnings);
 router.post("/cash/remittances", submitRiderCashRemittance);
+router.post(
+  "/cash/settlements/payment-order",
+  createRiderCashSettlementPaymentOrder,
+);
+router.post(
+  "/cash/settlements/:remittanceId/verify",
+  verifyRiderCashSettlementPayment,
+);
 router.post("/withdraw", requestWithdrawal);
 
 router.get("/bank-details", getBankDetails);

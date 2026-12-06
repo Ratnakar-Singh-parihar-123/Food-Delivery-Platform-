@@ -22,6 +22,7 @@ import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
 import { getUserData } from '../../utils/storage';
 import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import { getDiscoveryReadinessPresentation } from '../../utils/discoveryReadiness';
 
 const { width } = Dimensions.get('window');
 
@@ -113,6 +114,7 @@ const HomeScreen = ({ navigation }) => {
   const [profileName, setProfileName] = useState('Tiffin House');
   const [todayEarnings, setTodayEarnings] = useState('₹0');
   const [todayOrdersCount, setTodayOrdersCount] = useState(0);
+  const [discoveryReadiness, setDiscoveryReadiness] = useState(null);
 
   // Animations
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -139,6 +141,7 @@ const HomeScreen = ({ navigation }) => {
 
       setProfileName(nextProfileName);
       setIsOnline(Boolean(statsData.isOnline));
+      setDiscoveryReadiness(dashboard.discoveryReadiness || null);
       setTodayOrdersCount(Number(statsData.todayOrders || 0));
       setTodayEarnings(
         typeof statsData.totalEarnings === 'number'
@@ -205,6 +208,11 @@ const HomeScreen = ({ navigation }) => {
     scaleAnim.setValue(0.95);
     await fetchData();
   };
+
+  const readinessPresentation = getDiscoveryReadinessPresentation(
+    discoveryReadiness,
+    isOnline,
+  );
 
   // ─── HANDLERS ────────────────────────────────────────────
   const handleAccept = async id => {
@@ -287,7 +295,11 @@ const HomeScreen = ({ navigation }) => {
             {isOnline ? 'Online' : 'Offline'}
           </Text>
           <Text style={[styles.statusSub, { color: 'rgba(255,255,255,0.85)' }]}>
-            {isOnline ? 'Accepting orders' : 'Not accepting orders'}
+            {isOnline
+              ? readinessPresentation.ready
+                ? 'Eligible for nearby discovery'
+                : 'Online, but not discoverable yet'
+              : 'Not accepting orders'}
           </Text>
         </View>
         <Switch
@@ -488,6 +500,43 @@ const HomeScreen = ({ navigation }) => {
             {/* Status Toggle */}
             {renderStatusToggle()}
 
+            <View
+              style={[
+                styles.discoveryReadinessCard,
+                readinessPresentation.ready && styles.discoveryReadinessReady,
+              ]}
+            >
+              <View style={styles.discoveryReadinessHeader}>
+                <Ionicons
+                  name={
+                    readinessPresentation.ready
+                      ? 'checkmark-circle'
+                      : 'information-circle'
+                  }
+                  size={20}
+                  color={readinessPresentation.ready ? COLORS.success : COLORS.primary}
+                />
+                <Text style={styles.discoveryReadinessTitle}>
+                  {readinessPresentation.ready
+                    ? 'Customer visibility: ready'
+                    : 'Customer visibility: action needed'}
+                </Text>
+              </View>
+              {readinessPresentation.messages.map((message, index) => (
+                <Text
+                  key={`${index}-${message}`}
+                  style={styles.discoveryReadinessMessage}
+                >
+                  {message}
+                </Text>
+              ))}
+              {readinessPresentation.ready ? (
+                <Text style={styles.discoveryReadinessHint}>
+                  Customers must still be within the configured service area and radius.
+                </Text>
+              ) : null}
+            </View>
+
             {/* Banner */}
             {renderBanner()}
 
@@ -663,6 +712,41 @@ const styles = StyleSheet.create({
   statusSub: {
     fontSize: 11,
     marginTop: 1,
+  },
+  discoveryReadinessCard: {
+    backgroundColor: '#fff7ed',
+    borderColor: '#fed7aa',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+  },
+  discoveryReadinessReady: {
+    backgroundColor: '#f0fdf4',
+    borderColor: '#bbf7d0',
+  },
+  discoveryReadinessHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  discoveryReadinessTitle: {
+    marginLeft: 8,
+    color: COLORS.title,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  discoveryReadinessMessage: {
+    color: COLORS.text,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 3,
+  },
+  discoveryReadinessHint: {
+    color: COLORS.muted,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 6,
   },
 
   // ─── BANNER ──────────────────────────────────────────────

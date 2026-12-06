@@ -321,7 +321,7 @@ export const normalizeLocationCacheQuery = (query) => {
   const normalized = { ...query };
   for (const coordinate of ["lat", "lng"]) {
     const value = Number(normalized[coordinate]);
-    if (Number.isFinite(value)) normalized[coordinate] = value.toFixed(5);
+    if (Number.isFinite(value)) normalized[coordinate] = value;
   }
   return normalized;
 };

@@ -546,6 +546,11 @@ export function TiffinHouseCard({
             <AppText numberOfLines={1} style={styles.tiffinCuisine}>
               {item.cuisine}
             </AppText>
+            {Number.isFinite(item.startingPrice) ? (
+              <AppText style={styles.tiffinPrice}>
+                From ₹{item.startingPrice.toLocaleString('en-IN')}
+              </AppText>
+            ) : null}
             <View style={styles.tiffinMetaRow}>
               {item.rating ? (
                 <RatingBadge rating={item.rating} size="sm" />

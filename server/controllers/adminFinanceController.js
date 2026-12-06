@@ -40,6 +40,7 @@ const REPORT_TYPES = [
   "daily",
   "monthly",
   "payments",
+  "ledger",
   "vendor-settlements",
   "commission",
   "rider-cod",
@@ -48,6 +49,8 @@ const REPORT_TYPES = [
 ];
 const MAX_PAGE_SIZE = 100;
 const MAX_REPORT_ROWS = 5000;
+const LEDGER_ENTRY_TYPES =
+  FinancialLedgerEntry.schema.path("entryType").enumValues;
 
 const amountPaiseExpression = (paiseField, rupeeField) => ({
   $ifNull: [
@@ -508,6 +511,63 @@ export const getFinanceDashboard = asyncHandler(async (req, res) => {
       startDate: req.query.startDate || null,
       endDate: req.query.endDate || null,
     }),
+  });
+});
+
+export const getFinanceLedger = asyncHandler(async (req, res) => {
+  const range = dateRangeFromQuery(req.query);
+  const page = safePage(req.query.page);
+  const limit = safeLimit(req.query.limit);
+  const vendorId = assertObjectId(req.query.vendorId, "vendorId");
+  const riderId = assertObjectId(req.query.riderId, "riderId");
+  const orderId = assertObjectId(req.query.orderId, "orderId");
+  if (req.query.type && !LEDGER_ENTRY_TYPES.includes(req.query.type)) {
+    throw new ApiError(400, "Invalid financial ledger entry type");
+  }
+  if (req.query.direction && !["debit", "credit"].includes(req.query.direction)) {
+    throw new ApiError(400, "Invalid financial ledger direction");
+  }
+
+  const conditions = [];
+  if (req.query.type) conditions.push({ entryType: req.query.type });
+  if (req.query.direction) conditions.push({ direction: req.query.direction });
+  if (vendorId) conditions.push({ vendorId });
+  if (riderId) conditions.push({ riderId });
+  if (orderId) {
+    conditions.push({
+      $or: [{ orderId }, { parentOrderId: orderId }],
+    });
+  }
+  if (range) conditions.push({ recordedAt: range });
+  const filter = conditions.length ? { $and: conditions } : {};
+  const [entries, total] = await Promise.all([
+    FinancialLedgerEntry.find(filter)
+      .select(
+        "_id entryType direction amountPaise currency orderId parentOrderId paymentId vendorId vendorType refundId settlementId roomReservationId roomSettlementId riderId cashCollectionId cashRemittanceId providerReference description metadata recordedAt",
+      )
+      .populate("orderId", "orderNumber")
+      .populate("parentOrderId", "orderNumber")
+      .populate("paymentId", "razorpayPaymentId paymentMethod status capturedAt")
+      .populate("riderId", "firstName lastName phone")
+      .sort({ recordedAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    FinancialLedgerEntry.countDocuments(filter),
+  ]);
+  const rows = await enrichVendorNames(entries);
+  res.json({
+    success: true,
+    data: {
+      entries: rows,
+      entryTypes: LEDGER_ENTRY_TYPES,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    },
   });
 });
 
@@ -1032,6 +1092,45 @@ const getReportRows = async (type, query) => {
         amountPaise: Number(payment.amountPaise ?? Math.round(payment.amount * 100)),
         gatewayFeePaise: Number(payment.gatewayFeePaise || 0),
       })),
+      summary: { exportedRows: rows.length, maximumRows: MAX_REPORT_ROWS },
+    };
+  }
+  if (type === "ledger") {
+    const riderId = assertObjectId(query.riderId, "riderId");
+    const orderId = assertObjectId(query.orderId, "orderId");
+    const filter = withConditions(
+      {},
+      dateClause("recordedAt", null, range),
+      vendorId ? { vendorId } : null,
+      riderId ? { riderId } : null,
+      orderId
+        ? { $or: [{ orderId }, { parentOrderId: orderId }] }
+        : null,
+    );
+    const entries = await FinancialLedgerEntry.find(filter)
+      .populate("orderId", "orderNumber")
+      .populate("parentOrderId", "orderNumber")
+      .populate("riderId", "firstName lastName")
+      .sort({ recordedAt: -1, _id: -1 })
+      .limit(MAX_REPORT_ROWS)
+      .lean();
+    const namedEntries = await enrichVendorNames(entries);
+    const rows = namedEntries.map((entry) => ({
+      recordedAt: entry.recordedAt,
+      entryType: entry.entryType,
+      direction: entry.direction,
+      amountPaise: entry.amountPaise,
+      orderNumber:
+        entry.orderId?.orderNumber || entry.parentOrderId?.orderNumber || "",
+      vendorName: entry.vendorId ? entry.vendorName : "",
+      rider: entry.riderId
+        ? `${entry.riderId.firstName || ""} ${entry.riderId.lastName || ""}`.trim()
+        : "",
+      providerReference: entry.providerReference || "",
+      description: entry.description || "",
+    }));
+    return {
+      rows,
       summary: { exportedRows: rows.length, maximumRows: MAX_REPORT_ROWS },
     };
   }

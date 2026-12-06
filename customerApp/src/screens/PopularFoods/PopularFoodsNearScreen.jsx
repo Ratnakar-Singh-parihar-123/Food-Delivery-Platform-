@@ -30,6 +30,7 @@ import QuantityStepper from '../../components/QuantityStepper';
 import EmptyState from '../../components/EmptyState';
 import FloatingCartBar from '../FloatingCartBar';
 import { getFormattedDistance } from '../../utils/distanceUtils';
+import { getAddressServiceabilityParams } from '../../utils/locationUtils';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 import { useVegFilter } from '../../context/VegFilterContext';
 
@@ -39,7 +40,9 @@ export default function PopularFoodsNearScreen({ navigation, route }) {
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const {
+    isAddressReady,
     locationCoords: contextCoords,
+    selectedAddress,
     addToCart,
     decreaseCartItem,
     removeFromCart,
@@ -48,7 +51,13 @@ export default function PopularFoodsNearScreen({ navigation, route }) {
     toggleFavourite,
   } = useAppUI();
   const routeCoords = route.params?.coords;
-  const locationCoords = routeCoords || contextCoords;
+  const locationCoords = isAddressReady
+    ? contextCoords
+    : routeCoords || contextCoords;
+  const serviceabilityParams = useMemo(
+    () => getAddressServiceabilityParams(selectedAddress, locationCoords),
+    [locationCoords, selectedAddress],
+  );
 
   const [popularFoods, setPopularFoods] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -94,6 +103,7 @@ export default function PopularFoodsNearScreen({ navigation, route }) {
         lng: longitude,
         radius: 15,
         limit: 30,
+        ...serviceabilityParams,
       });
 
       if (requestId !== requestSequence.current) return;
@@ -118,7 +128,7 @@ export default function PopularFoodsNearScreen({ navigation, route }) {
         }).start();
       }
     }
-  }, [applyVegFilter, fadeAnim, locationCoords]);
+  }, [applyVegFilter, fadeAnim, locationCoords, serviceabilityParams]);
 
   useEffect(() => {
     fetchPopularFoods();

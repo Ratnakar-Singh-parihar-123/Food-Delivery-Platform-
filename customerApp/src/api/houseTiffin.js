@@ -1,9 +1,22 @@
 // src/api/houseTiffin.js
+import Config from 'react-native-config';
+
 import api from './axios';
 import { getFormattedDistance } from '../utils/distanceUtils';
 import { buildImageUrl } from '../utils/foodImageHelper';
 
-export const TIFFIN_SEARCH_RADIUS_KM = 50;
+const DEFAULT_TIFFIN_SEARCH_RADIUS_KM = 10;
+const configuredSearchRadius = Config.TIFFIN_DISCOVERY_MAX_RADIUS_KM;
+const parsedSearchRadius =
+  configuredSearchRadius == null || String(configuredSearchRadius).trim() === ''
+    ? DEFAULT_TIFFIN_SEARCH_RADIUS_KM
+    : Number(configuredSearchRadius);
+
+if (!Number.isFinite(parsedSearchRadius) || parsedSearchRadius <= 0) {
+  throw new Error('TIFFIN_DISCOVERY_MAX_RADIUS_KM must be a positive number');
+}
+
+export const TIFFIN_SEARCH_RADIUS_KM = parsedSearchRadius;
 export const DEFAULT_TIFFIN_PAGE_SIZE = 20;
 
 /**

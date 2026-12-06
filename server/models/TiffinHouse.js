@@ -1,5 +1,9 @@
 // models/TiffinHouse.js
 import mongoose from "mongoose";
+import {
+  decryptBankAccountNumber,
+  encryptBankAccountNumber,
+} from "../services/bankAccountEncryption.js";
 
 // ─── Location Schema ──────────────────────────────────────────
 const locationSchema = new mongoose.Schema({
@@ -44,7 +48,12 @@ const kycSchema = new mongoose.Schema({
 const bankSchema = new mongoose.Schema({
   accountHolderName: String,
   bankName: String,
-  accountNumber: String,
+  accountNumber: {
+    type: String,
+    select: false,
+    get: decryptBankAccountNumber,
+    set: encryptBankAccountNumber,
+  },
   ifscCode: String,
   upiId: String,
   isVerified: { type: Boolean, default: false },

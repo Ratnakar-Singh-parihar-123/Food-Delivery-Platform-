@@ -11,12 +11,19 @@ import ParentOrder from "../models/ParentOrder.js";
 import RazorpayWebhookEvent from "../models/RazorpayWebhookEvent.js";
 import { confirmEventTransferFromProvider } from "../services/eventSettlementService.js";
 import {
+  captureFeatureSubscriptionPaymentFromProvider,
+} from "./featureSubscriptionController.js";
+import {
   captureRoomReservationPaymentFromProvider,
   failRoomReservationPaymentFromProvider,
   confirmRoomReservationRefundFromProvider,
   failRoomReservationRefundFromProvider,
 } from "./roomReservationController.js";
 import { confirmRoomReservationTransferFromProvider } from "../services/roomReservationSettlementService.js";
+import {
+  captureRiderCashSettlementFromProvider,
+  failRiderCashSettlementFromProvider,
+} from "../services/riderFinancialService.js";
 
 export const verifyWebhookSignature = (rawBody, signature, secret) => {
   if (!Buffer.isBuffer(rawBody) || !signature || !secret) {
@@ -135,10 +142,17 @@ export const handleRazorpayWebhook = async (req, res) => {
       if (!paymentEntity) {
         throw new Error("Missing payment entity");
       }
-      const roomReservation =
-        await captureRoomReservationPaymentFromProvider(paymentEntity);
-      if (!roomReservation) {
-        await capturePayment(paymentEntity.id, paymentEntity.order_id);
+      const featureSubscription =
+        await captureFeatureSubscriptionPaymentFromProvider(paymentEntity);
+      if (!featureSubscription) {
+        const roomReservation =
+          await captureRoomReservationPaymentFromProvider(paymentEntity);
+        const riderCashSettlement = roomReservation
+          ? true
+          : await captureRiderCashSettlementFromProvider(paymentEntity);
+        if (!roomReservation && !riderCashSettlement) {
+          await capturePayment(paymentEntity.id, paymentEntity.order_id);
+        }
       }
     } else if (event === "payment.failed") {
       const paymentEntity = payload?.payment?.entity;
@@ -147,6 +161,7 @@ export const handleRazorpayWebhook = async (req, res) => {
         paymentEntity?.error_reason ||
         "Payment failed";
       if (paymentEntity?.id) {
+        await failRiderCashSettlementFromProvider(paymentEntity);
         await failRoomReservationPaymentFromProvider(paymentEntity);
         await Payment.findOneAndUpdate(
           {

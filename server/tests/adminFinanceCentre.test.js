@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import {
   dashboardAggregations,
   dateRangeFromQuery,
+  getFinanceLedger,
   summarizeFinanceDashboard,
 } from "../controllers/adminFinanceController.js";
 import Payment from "../models/payment.js";
@@ -131,6 +132,66 @@ const testCapturedPaymentAggregationStatusFilter = async () => {
   }
 };
 
+const testFinanceLedgerFilteringAndResponseShape = async () => {
+  const originalFind = FinancialLedgerEntry.find;
+  const originalCount = FinancialLedgerEntry.countDocuments;
+  const entry = {
+    _id: "ledger-cod-1",
+    entryType: "rider_cash_deposit",
+    direction: "credit",
+    amountPaise: 1200,
+    providerReference: "payment_cod_1",
+    recordedAt: new Date("2026-03-15T12:00:00.000Z"),
+  };
+  let capturedFilter;
+  FinancialLedgerEntry.find = (filter) => {
+    capturedFilter = filter;
+    const query = {
+      select() { return this; },
+      populate() { return this; },
+      sort() { return this; },
+      skip() { return this; },
+      limit() { return this; },
+      lean: async () => [entry],
+    };
+    return query;
+  };
+  FinancialLedgerEntry.countDocuments = async () => 1;
+  let responseBody;
+  let nextError;
+  try {
+    await getFinanceLedger(
+      {
+        query: {
+          type: "rider_cash_deposit",
+          direction: "credit",
+          startDate: "2026-03-01",
+          endDate: "2026-03-31",
+          page: "1",
+          limit: "25",
+        },
+      },
+      {
+        json: (body) => {
+          responseBody = body;
+        },
+      },
+      (error) => {
+        nextError = error;
+      },
+    );
+    assert.equal(nextError, undefined);
+    assert.equal(capturedFilter.$and[0].entryType, "rider_cash_deposit");
+    assert.equal(capturedFilter.$and[1].direction, "credit");
+    assert.equal(responseBody.data.entries[0].providerReference, "payment_cod_1");
+    assert.equal(responseBody.data.pagination.total, 1);
+    assert.ok(responseBody.data.entryTypes.includes("rider_cash_deposit"));
+  } finally {
+    FinancialLedgerEntry.find = originalFind;
+    FinancialLedgerEntry.countDocuments = originalCount;
+  }
+};
+
 const testFinanceRoutesRequireAdminReadPermission = async () => {
   const originalSecret = process.env.JWT_ADMIN_SECRET;
   const originalFindById = Admin.findById;
@@ -192,6 +253,7 @@ const testCsvEscapingAndPdfStructure = () => {
 testStatusSeparatedDashboardMetrics();
 testDateRangeBoundariesAndValidation();
 await testCapturedPaymentAggregationStatusFilter();
+await testFinanceLedgerFilteringAndResponseShape();
 await testFinanceRoutesRequireAdminReadPermission();
 testCsvEscapingAndPdfStructure();
 console.log("Admin finance centre tests passed");

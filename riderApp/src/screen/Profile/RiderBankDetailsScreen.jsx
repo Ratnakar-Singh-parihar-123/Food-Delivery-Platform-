@@ -37,6 +37,7 @@ export default function RiderBankDetailsScreen({ navigation }) {
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState('bank'); // 'bank' or 'upi'
   const [focusedInput, setFocusedInput] = useState(null);
+  const [accountNumberLast4, setAccountNumberLast4] = useState('');
 
   const [form, setForm] = useState({
     accountHolderName: '',
@@ -54,17 +55,22 @@ export default function RiderBankDetailsScreen({ navigation }) {
     try {
       setLoading(true);
       const res = await getBankDetails();
+      const bankDetails = res?.data?.bankDetails || {};
       if (res?.data) {
         setForm({
-          accountHolderName: res.data.accountHolderName || '',
-          accountNumber: res.data.accountNumber || '',
-          ifscCode: res.data.ifscCode || '',
-          bankName: res.data.bankName || '',
-          upiId: res.data.upiId || '',
+          accountHolderName: bankDetails.accountHolderName || '',
+          accountNumber: '',
+          ifscCode: bankDetails.ifscCode || '',
+          bankName: bankDetails.bankName || '',
+          upiId: bankDetails.upiId || '',
         });
+        setAccountNumberLast4(bankDetails.accountNumberLast4 || '');
       }
     } catch (error) {
-      console.warn('Bank details not found');
+      Alert.alert(
+        'Bank details unavailable',
+        error.response?.data?.message || 'Unable to load payout details.',
+      );
     } finally {
       setLoading(false);
     }
@@ -73,7 +79,12 @@ export default function RiderBankDetailsScreen({ navigation }) {
   const handleSave = async () => {
     if (activeTab === 'bank') {
       const { accountHolderName, accountNumber, ifscCode, bankName } = form;
-      if (!accountHolderName || !accountNumber || !ifscCode || !bankName) {
+      if (
+        !accountHolderName ||
+        (!accountNumberLast4 && !accountNumber) ||
+        !ifscCode ||
+        !bankName
+      ) {
         Alert.alert(
           'Incomplete Form',
           'Please fill all required bank account fields.',
@@ -92,7 +103,10 @@ export default function RiderBankDetailsScreen({ navigation }) {
 
     try {
       setSaving(true);
-      await addBankDetails(form);
+      await addBankDetails({
+        ...form,
+        accountNumber: form.accountNumber.trim() || undefined,
+      });
       Alert.alert('Success', 'Bank payout details updated successfully!');
       navigation.goBack();
     } catch (error) {
@@ -106,7 +120,11 @@ export default function RiderBankDetailsScreen({ navigation }) {
   };
 
   const maskAccountNumber = accNo => {
-    if (!accNo || accNo.length < 4) return '•••• •••• ••••';
+    if (!accNo || accNo.length < 4) {
+      return accountNumberLast4
+        ? `•••• •••• ${accountNumberLast4}`
+        : '•••• •••• ••••';
+    }
     return `•••• •••• ${accNo.slice(-4)}`;
   };
 
@@ -278,6 +296,7 @@ export default function RiderBankDetailsScreen({ navigation }) {
                     placeholder="e.g. 01234567890"
                     placeholderTextColor={COLORS.lightMuted}
                     keyboardType="number-pad"
+                    secureTextEntry
                   />
                 </View>
               </View>

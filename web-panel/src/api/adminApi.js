@@ -971,6 +971,11 @@ export const getFinancePaymentsApi = async (params = {}) => {
   return response.data;
 };
 
+export const getFinanceLedgerApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/ledger", { params });
+  return response.data;
+};
+
 export const getFinanceCommissionApi = async (params = {}) => {
   const response = await api.get("/admin/payments/finance/commission", { params });
   return response.data;
@@ -996,6 +1001,49 @@ export const downloadFinanceReportApi = async (params = {}) => {
     responseType: "blob",
   });
   return response;
+};
+
+export const getPlatformReceivingAccountsApi = async () => {
+  const response = await api.get("/admin/receiving-accounts");
+  return response.data;
+};
+
+export const createPlatformReceivingAccountApi = async (data) => {
+  const response = await api.post("/admin/receiving-accounts", data);
+  return response.data;
+};
+
+export const updatePlatformReceivingAccountApi = async (accountId, data) => {
+  const response = await api.patch(
+    `/admin/receiving-accounts/${accountId}`,
+    data,
+  );
+  return response.data;
+};
+
+export const setPlatformReceivingAccountPrimaryApi = async (
+  accountId,
+  purpose,
+  reason,
+) => {
+  const response = await api.post(
+    `/admin/receiving-accounts/${accountId}/primary/${purpose}`,
+    { reason },
+  );
+  return response.data;
+};
+
+export const setPlatformReceivingAccountStatusApi = async (accountId, data) => {
+  const response = await api.patch(
+    `/admin/receiving-accounts/${accountId}/status`,
+    data,
+  );
+  return response.data;
+};
+
+export const getRazorpayProviderStatusApi = async () => {
+  const response = await api.get("/admin/payments/gateway/status");
+  return response.data;
 };
 
 export const getAdminEventSettlementsApi = async (params = {}) => {

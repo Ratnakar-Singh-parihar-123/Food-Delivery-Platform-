@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { search } from '../api/customerApi';
+import { getAddressServiceabilityParams } from '../utils/locationUtils';
 
 const isCanceled = error =>
   error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
 
-export default function useCustomerHomeSearch(foodType, locationCoords) {
+export default function useCustomerHomeSearch(
+  foodType,
+  locationCoords,
+  selectedAddress,
+) {
   const [searchValue, setSearchValue] = useState('');
   const [searchResults, setSearchResults] = useState(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -23,6 +28,10 @@ export default function useCustomerHomeSearch(foodType, locationCoords) {
       try {
         setSearchLoading(true);
         setSearchError('');
+        const serviceabilityParams = getAddressServiceabilityParams(
+          selectedAddress,
+          locationCoords,
+        );
         const response = await search(
           {
             q: query,
@@ -36,6 +45,7 @@ export default function useCustomerHomeSearch(foodType, locationCoords) {
             lng: locationCoords.lng,
             radius: 10,
             limit: 30,
+            ...serviceabilityParams,
           },
           { signal },
         );
@@ -61,7 +71,7 @@ export default function useCustomerHomeSearch(foodType, locationCoords) {
         if (!signal.aborted) setSearchLoading(false);
       }
     },
-    [foodType, locationCoords],
+    [foodType, locationCoords, selectedAddress],
   );
 
   useEffect(() => {

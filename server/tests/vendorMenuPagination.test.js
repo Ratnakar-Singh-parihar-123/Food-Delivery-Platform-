@@ -32,10 +32,19 @@ const invoke = (handler, params, query, body = {}) =>
 
 try {
   Vendor.findById = () => ({
-    select: async () => ({
-      _id: "vendor-1",
-      toObject: () => ({ _id: "vendor-1", businessName: "Kitchen" }),
-    }),
+    select: async fields => {
+      assert.match(fields, /-bankDetails/);
+      return {
+        _id: "vendor-1",
+        toObject: () => {
+          const vendor = { _id: "vendor-1", businessName: "Kitchen" };
+          if (!fields.includes("-bankDetails")) {
+            vendor.bankDetails = { bankName: "Private Bank" };
+          }
+          return vendor;
+        },
+      };
+    },
   });
   Category.find = () => ({
     sort: async () => [
@@ -64,6 +73,7 @@ try {
   assert.deepEqual(summary.data.vendor.categories, [
     { _id: "category-1", name: "Meals", items: [], itemCount: 57 },
   ]);
+  assert.equal("bankDetails" in summary.data.vendor, false);
 } finally {
   Vendor.findById = originalVendorFindById;
   Category.find = originalCategoryFind;

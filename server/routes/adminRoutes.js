@@ -178,10 +178,11 @@ router.get(
   "/service/areas/check/coverage",
   cacheResponse({
     namespace: "service-area-coverage",
+    scope: () => "configured-radius-v2",
     ttlSeconds: CACHE_TTL_SECONDS.serviceAreaCoverage,
     keyData: (req) => ({
-      latitude: Number(req.query.latitude).toFixed(6),
-      longitude: Number(req.query.longitude).toFixed(6),
+      latitude: Number(req.query.latitude),
+      longitude: Number(req.query.longitude),
     }),
   }),
   checkServiceAreaCoverage,

@@ -17,11 +17,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
+import RazorpayCheckout from 'react-native-razorpay';
 
 import {
   getRiderEarnings,
   requestWithdrawal,
-  submitRiderCashDeposit,
+  createRiderCashSettlementPaymentOrder,
+  verifyRiderCashSettlementPayment,
 } from '../../api/riderApi';
 
 const { width } = Dimensions.get('window');
@@ -53,8 +55,6 @@ export default function RiderEarningsScreen({ navigation }) {
   const [withdrawLoading, setWithdrawLoading] = useState(false);
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [depositAmount, setDepositAmount] = useState('');
-  const [depositReference, setDepositReference] = useState('');
-  const [depositNotes, setDepositNotes] = useState('');
   const [depositLoading, setDepositLoading] = useState(false);
   const [depositRequestKey, setDepositRequestKey] = useState('');
 
@@ -113,27 +113,60 @@ export default function RiderEarningsScreen({ navigation }) {
     setDepositRequestKey(idempotencyKey);
     try {
       setDepositLoading(true);
-      const response = await submitRiderCashDeposit({
+      const response = await createRiderCashSettlementPaymentOrder({
         amountPaise,
-        reference: depositReference.trim(),
-        notes: depositNotes.trim(),
         idempotencyKey,
       });
-      Alert.alert(
-        'Deposit submitted',
-        response?.message || 'Your deposit is waiting for admin verification.',
-      );
+      const payment = response?.data?.payment;
+      const remittanceId = response?.data?.remittance?._id;
+      if (
+        !payment?.keyId ||
+        !payment?.razorpayOrderId ||
+        !remittanceId ||
+        !Number.isSafeInteger(Number(payment.amount))
+      ) {
+        throw new Error('The server returned incomplete COD payment details');
+      }
+      const result = await RazorpayCheckout.open({
+        key: payment.keyId,
+        order_id: payment.razorpayOrderId,
+        amount: Number(payment.amount),
+        currency: payment.currency || 'INR',
+        name: 'FoodMitra',
+        description: 'Rider COD settlement',
+        theme: { color: COLORS.primary },
+      });
+      await verifyRiderCashSettlementPayment(remittanceId, {
+        razorpayOrderId: result.razorpay_order_id,
+        razorpayPaymentId: result.razorpay_payment_id,
+        razorpaySignature: result.razorpay_signature,
+      });
+      Alert.alert('Settlement paid', 'Your COD payment has been verified.');
       setShowDepositModal(false);
       setDepositAmount('');
-      setDepositReference('');
-      setDepositNotes('');
       setDepositRequestKey('');
       await fetchEarnings();
     } catch (error) {
+      const paymentError =
+        typeof error === 'object' && error !== null ? error : {};
+      const cancelled =
+        paymentError.code === 2 ||
+        /cancelled|closed/i.test(
+          paymentError.description || paymentError.message || '',
+        );
+      if (!cancelled) setDepositRequestKey('');
       Alert.alert(
-        'Deposit not submitted',
-        error.response?.data?.message || 'Could not submit COD deposit.',
+        cancelled ? 'Payment not completed' : 'Settlement not confirmed',
+        cancelled
+          ? 'You can try the same COD settlement again.'
+          : error.response?.data?.message ||
+              paymentError.description ||
+              paymentError.message ||
+              'Could not verify the COD payment. Refresh to check the latest status.',
       );
+      if (!cancelled) {
+        await fetchEarnings();
+      }
     } finally {
       setDepositLoading(false);
     }
@@ -297,7 +330,8 @@ export default function RiderEarningsScreen({ navigation }) {
             <View>
               <Text style={styles.historyTitle}>COD cash ledger</Text>
               <Text style={styles.codSubtext}>
-                Cash assignments stay restricted until deposits are verified.
+                Settle collected COD online. Balances clear after provider
+                confirmation.
               </Text>
             </View>
             <Pressable
@@ -308,7 +342,7 @@ export default function RiderEarningsScreen({ navigation }) {
                 !earnings?.cash?.availableForDepositPaise && styles.disabledBtn,
               ]}
             >
-              <Text style={styles.depositButtonText}>Submit deposit</Text>
+              <Text style={styles.depositButtonText}>Settle COD</Text>
             </Pressable>
           </View>
           <View style={styles.codStatsRow}>
@@ -325,7 +359,7 @@ export default function RiderEarningsScreen({ navigation }) {
               </Text>
             </View>
             <View style={styles.codStatCard}>
-              <Text style={styles.codStatLabel}>Deposit verification pending</Text>
+              <Text style={styles.codStatLabel}>Settlement pending</Text>
               <Text style={styles.codStatValue}>
                 {formatPaise(earnings?.cash?.remittancePendingPaise)}
               </Text>
@@ -383,7 +417,7 @@ export default function RiderEarningsScreen({ navigation }) {
               {earnings.cashCollectionsPagination.total} collections.
             </Text>
           )}
-          <Text style={styles.codListTitle}>Deposit history</Text>
+          <Text style={styles.codListTitle}>COD settlement history</Text>
           {earnings?.recentRemittances?.length ? (
             earnings.recentRemittances.map(item => (
               <View key={item._id} style={styles.codCollectionRow}>
@@ -391,12 +425,19 @@ export default function RiderEarningsScreen({ navigation }) {
                   <Text style={styles.codOrderTitle}>
                     {formatPaise(item.amountPaise)} ·{' '}
                     {item.status === 'confirmed'
-                      ? 'Approved'
+                      ? 'Settled'
+                      : item.settlementMethod === 'razorpay' &&
+                          item.paymentStatus === 'order_created'
+                        ? 'Payment pending'
                       : item.status.charAt(0).toUpperCase() + item.status.slice(1)}
                   </Text>
                   <Text style={styles.historyDate}>
                     {new Date(item.createdAt).toLocaleDateString('en-IN')}
-                    {item.reference ? ` · ${item.reference}` : ''}
+                    {item.settlementMethod === 'razorpay'
+                      ? ' · Online via Razorpay'
+                      : item.reference
+                        ? ` · ${item.reference}`
+                        : ''}
                   </Text>
                   {item.failureReason ? (
                     <Text style={styles.codRejectedReason}>{item.failureReason}</Text>
@@ -600,9 +641,10 @@ export default function RiderEarningsScreen({ navigation }) {
           <View style={styles.bottomSheetContent}>
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>Submit COD deposit</Text>
+                <Text style={styles.modalTitle}>Settle collected COD</Text>
                 <Text style={styles.modalSubTitle}>
-                  Admin verification is required before your balance is cleared.
+                  Pay securely online. Your COD balance clears after payment
+                  confirmation.
                 </Text>
               </View>
               <Pressable
@@ -613,7 +655,7 @@ export default function RiderEarningsScreen({ navigation }) {
               </Pressable>
             </View>
             <View style={styles.availCard}>
-              <Text style={styles.availCardLabel}>Available to submit</Text>
+              <Text style={styles.availCardLabel}>Available to settle</Text>
               <Text style={styles.availCardAmount}>
                 {formatPaise(earnings?.cash?.availableForDepositPaise)}
               </Text>
@@ -624,24 +666,11 @@ export default function RiderEarningsScreen({ navigation }) {
               placeholderTextColor={COLORS.lightMuted}
               keyboardType="decimal-pad"
               value={depositAmount}
-              onChangeText={setDepositAmount}
-            />
-            <TextInput
-              style={styles.depositInput}
-              placeholder="Deposit reference (optional)"
-              placeholderTextColor={COLORS.lightMuted}
-              value={depositReference}
-              maxLength={120}
-              onChangeText={setDepositReference}
-            />
-            <TextInput
-              style={[styles.depositInput, styles.depositNotesInput]}
-              placeholder="Notes (optional)"
-              placeholderTextColor={COLORS.lightMuted}
-              value={depositNotes}
-              maxLength={300}
-              multiline
-              onChangeText={setDepositNotes}
+              editable={!depositLoading}
+              onChangeText={value => {
+                setDepositAmount(value);
+                setDepositRequestKey('');
+              }}
             />
             <Pressable
               style={[styles.modalWithdrawBtn, depositLoading && styles.disabledBtn]}
@@ -657,7 +686,7 @@ export default function RiderEarningsScreen({ navigation }) {
                 {depositLoading ? (
                   <ActivityIndicator color="#FFF" />
                 ) : (
-                  <Text style={styles.modalWithdrawText}>Submit for verification</Text>
+                  <Text style={styles.modalWithdrawText}>Pay securely</Text>
                 )}
               </LinearGradient>
             </Pressable>

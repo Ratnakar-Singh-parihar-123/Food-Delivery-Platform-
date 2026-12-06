@@ -190,21 +190,33 @@ console.log("Starting Backend Audit & Security Integration Test Suite...\n");
 
   // 3c: addBankDetails
   resData = null;
-  await addBankDetails(
-    {
-      user: { id: "rider-endpoints-1" },
-      body: {
-        accountHolderName: "John Updated",
-        accountNumber: "9876543210",
-        ifscCode: "sbin0005678",
-        bankName: "State Bank of India",
-        upiId: "john.new@okaxis",
+  const originalBankEncryptionKey = process.env.BANK_DETAILS_ENCRYPTION_KEY;
+  process.env.BANK_DETAILS_ENCRYPTION_KEY = "a".repeat(64);
+  try {
+    await addBankDetails(
+      {
+        user: { id: "rider-endpoints-1" },
+        body: {
+          accountHolderName: "John Updated",
+          accountNumber: "9876543210",
+          ifscCode: "sbin0005678",
+          bankName: "State Bank of India",
+          upiId: "john.new@okaxis",
+        },
       },
-    },
-    mockRes,
-  );
+      mockRes,
+    );
+  } finally {
+    if (originalBankEncryptionKey === undefined) {
+      delete process.env.BANK_DETAILS_ENCRYPTION_KEY;
+    } else {
+      process.env.BANK_DETAILS_ENCRYPTION_KEY = originalBankEncryptionKey;
+    }
+  }
   assert.equal(resData.code, 200);
   assert.equal(mockRiderDoc.bankDetails.ifscCode, "SBIN0005678");
+  assert.equal(Object.hasOwn(resData.data.bankDetails, "accountNumber"), false);
+  assert.equal(resData.data.bankDetails.accountNumberLast4, "3210");
 
   // 3d: requestWithdrawal
   const origCreate = RiderPayout.create;

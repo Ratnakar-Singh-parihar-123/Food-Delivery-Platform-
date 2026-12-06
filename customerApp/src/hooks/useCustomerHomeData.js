@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import {
   getOrderDetails,
@@ -17,6 +18,7 @@ import {
   getFoodItemImageUri,
 } from '../utils/foodImageHelper';
 import { getFormattedDistance } from '../utils/distanceUtils';
+import { getAddressServiceabilityParams } from '../utils/locationUtils';
 import { isTerminalOrderStatus } from '../utils/activeOrderUtils';
 
 const isCanceled = error =>
@@ -52,16 +54,32 @@ const formatVendor = (vendor, userCoords = null) => ({
         : 'Offline'
       : null,
   deliveryFee: vendor.deliveryFee != null ? String(vendor.deliveryFee) : null,
-  promoted: vendor.isPromoted === true,
+  promoted: vendor.isTop === true || vendor.isPromoted === true,
   badge: vendor.badge || null,
 });
 
-export default function useCustomerHomeData(locationCoords) {
+export default function useCustomerHomeData(locationCoords, selectedAddress) {
+  const latitude = locationCoords?.lat;
+  const longitude = locationCoords?.lng;
+  const { pinCode, locality } = getAddressServiceabilityParams(
+    selectedAddress,
+    { lat: latitude, lng: longitude },
+  );
+  const serviceabilityParams = useMemo(
+    () => ({
+      ...(pinCode ? { pinCode } : {}),
+      ...(locality ? { locality } : {}),
+    }),
+    [locality, pinCode],
+  );
+
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState({ name: 'Customer', avatar: null });
   const [activeOrders, setActiveOrders] = useState([]);
   const [foodCategories, setFoodCategories] = useState([]);
   const [nearbyVendors, setNearbyVendors] = useState([]);
+  const [nearbyVendorsLoading, setNearbyVendorsLoading] = useState(false);
+  const [nearbyVendorsError, setNearbyVendorsError] = useState('');
   const [nearbyPopularFoods, setNearbyPopularFoods] = useState([]);
   const [tiffinHouses, setTiffinHouses] = useState([]);
   const [tiffinLoading, setTiffinLoading] = useState(false);
@@ -174,39 +192,64 @@ export default function useCustomerHomeData(locationCoords) {
     }
   }, []);
 
-  const fetchNearbyVendors = useCallback(async (lat, lng, requestId, signal) => {
-    try {
-      const response = await getNearbyVendors(
-        {
-          lat,
-          lng,
-          radius: 10,
-          sortBy: 'distance',
-          limit: 10,
-        },
-        { signal },
-      );
-      if (
-        signal.aborted ||
-        requestId !== locationRequestId.current ||
-        !mountedRef.current
-      ) {
-        return;
+  const fetchNearbyVendors = useCallback(
+    async (lat, lng, requestId, signal) => {
+      if (requestId === locationRequestId.current && mountedRef.current) {
+        setNearbyVendorsLoading(true);
+        setNearbyVendorsError('');
       }
-      const vendors =
-        response.data?.vendors || response.data?.data?.vendors || [];
-      const userCoords = { lat, lng };
-      setNearbyVendors(vendors.map(v => formatVendor(v, userCoords)));
-    } catch (error) {
-      if (!isCanceled(error)) console.error('Nearby vendors error:', error);
-    }
-  }, []);
+      try {
+        const response = await getNearbyVendors(
+          {
+            lat,
+            lng,
+            radius: 10,
+            sortBy: 'distance',
+            limit: 10,
+            ...serviceabilityParams,
+          },
+          { signal },
+        );
+        if (
+          signal.aborted ||
+          requestId !== locationRequestId.current ||
+          !mountedRef.current
+        ) {
+          return;
+        }
+        const vendors =
+          response.data?.vendors || response.data?.data?.vendors || [];
+        const userCoords = { lat, lng };
+        setNearbyVendors(vendors.map(v => formatVendor(v, userCoords)));
+      } catch (error) {
+        if (!isCanceled(error) && requestId === locationRequestId.current) {
+          console.error('Nearby vendors error:', error);
+          setNearbyVendorsError(
+            error?.response
+              ? 'Could not load kitchens for this location.'
+              : 'Connection problem. Check your internet and try again.',
+          );
+        }
+      } finally {
+        if (requestId === locationRequestId.current && mountedRef.current) {
+          setNearbyVendorsLoading(false);
+        }
+      }
+    },
+    [serviceabilityParams],
+  );
 
   const fetchNearbyPopularFood = useCallback(
     async (lat, lng, requestId, signal) => {
       try {
         const response = await getNearbyPopularFoods(
-          { lat, lng, radius: 10, limit: 12 },
+          {
+            lat,
+            lng,
+            radius: 10,
+            limit: 12,
+            ...serviceabilityParams,
+          },
           { signal },
         );
         if (
@@ -228,7 +271,7 @@ export default function useCustomerHomeData(locationCoords) {
         }
       }
     },
-    [],
+    [serviceabilityParams],
   );
 
   const fetchTiffinHouses = useCallback(
@@ -271,6 +314,10 @@ export default function useCustomerHomeData(locationCoords) {
                 : null,
             distance: getFormattedDistance(vendor, userCoords),
             availableMeals: Number(vendor.availableMeals) || 0,
+            startingPrice: Number.isFinite(vendor.startingPrice)
+              ? vendor.startingPrice
+              : null,
+            mealTimings: vendor.mealTimings,
             address: vendor.address,
             location: vendor.location,
           })),
@@ -309,6 +356,7 @@ export default function useCustomerHomeData(locationCoords) {
             limit: 10,
             maxTime: 30,
             onlineOnly: true,
+            ...serviceabilityParams,
           },
           { signal },
         );
@@ -347,7 +395,7 @@ export default function useCustomerHomeData(locationCoords) {
         if (!isCanceled(error)) console.warn('Fast delivery error:', error);
       }
     },
-    [],
+    [serviceabilityParams],
   );
 
   const loadLocationDependentData = useCallback(
@@ -359,6 +407,8 @@ export default function useCustomerHomeData(locationCoords) {
       const requestId = ++locationRequestId.current;
 
       setNearbyVendors([]);
+      setNearbyVendorsLoading(false);
+      setNearbyVendorsError('');
       setNearbyPopularFoods([]);
       setTiffinHouses([]);
       setFastDeliveryVendors([]);
@@ -383,29 +433,47 @@ export default function useCustomerHomeData(locationCoords) {
 
   useEffect(() => {
     if (
-      Number.isFinite(locationCoords?.lat) &&
-      Number.isFinite(locationCoords?.lng)
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude)
     ) {
-      loadLocationDependentData(locationCoords.lat, locationCoords.lng);
+      loadLocationDependentData(latitude, longitude);
     } else {
       loadLocationDependentData(null, null);
     }
-  }, [loadLocationDependentData, locationCoords]);
+  }, [loadLocationDependentData, latitude, longitude]);
+
+  useEffect(() => {
+    let previousState = AppState.currentState || 'active';
+    const subscription = AppState.addEventListener('change', nextState => {
+      const resumed =
+        (previousState === 'inactive' || previousState === 'background') &&
+        nextState === 'active';
+      previousState = nextState;
+      if (resumed && Number.isFinite(latitude) && Number.isFinite(longitude)) {
+        loadLocationDependentData(latitude, longitude);
+      }
+    });
+
+    return () => subscription.remove();
+  }, [latitude, loadLocationDependentData, longitude]);
 
   const applyFilter = useCallback(
     async (filterType, foodType) => {
       setAppliedFilter(filterType);
-      if (!locationCoords) return false;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        return false;
+      }
 
       filterController.current?.abort();
       const controller = new AbortController();
       filterController.current = controller;
       const params = {
-        lat: locationCoords.lat,
-        lng: locationCoords.lng,
+        lat: latitude,
+        lng: longitude,
         radius: 10,
         sortBy: 'distance',
         limit: 10,
+        ...serviceabilityParams,
       };
       if (foodType === 'veg') params.isVeg = true;
       else if (foodType === 'nonveg') params.isVeg = false;
@@ -419,14 +487,16 @@ export default function useCustomerHomeData(locationCoords) {
         if (!mountedRef.current || controller.signal.aborted) return false;
         const vendors =
           response.data?.vendors || response.data?.data?.vendors || [];
-        setFilteredVendors(vendors.map(v => formatVendor(v, locationCoords)));
+        setFilteredVendors(
+          vendors.map(v => formatVendor(v, { lat: latitude, lng: longitude })),
+        );
         return true;
       } catch (error) {
         if (!isCanceled(error)) console.warn('Filter error:', error);
         return false;
       }
     },
-    [locationCoords],
+    [latitude, longitude, serviceabilityParams],
   );
 
   const loadInitialData = useCallback(async ({ showLoading = true } = {}) => {
@@ -481,6 +551,8 @@ export default function useCustomerHomeData(locationCoords) {
     loading,
     nearbyPopularFoods,
     nearbyVendors,
+    nearbyVendorsError,
+    nearbyVendorsLoading,
     profile,
     tiffinError,
     tiffinHouses,

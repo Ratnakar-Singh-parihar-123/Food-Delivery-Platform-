@@ -284,8 +284,8 @@ const AdminRiderPayouts = () => {
         {[
           ["COD collected", cashReport?.summary?.collectedPaise],
           ["COD outstanding", cashReport?.summary?.outstandingPaise],
-          ["Pending verification", cashReport?.summary?.pendingDepositPaise],
-          ["Verified deposits", cashReport?.summary?.verifiedDepositPaise],
+          ["Pending COD settlement", cashReport?.summary?.pendingDepositPaise],
+          ["Completed remittances", cashReport?.summary?.verifiedDepositPaise],
           ["Rejected deposits", cashReport?.summary?.rejectedDepositPaise],
         ].map(([label, amount]) => (
           <article
@@ -467,9 +467,9 @@ const AdminRiderPayouts = () => {
       <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
           <div>
-            <h2 className="font-bold text-gray-900">COD deposit verification</h2>
+            <h2 className="font-bold text-gray-900">COD remittance reconciliation</h2>
             <p className="mt-1 text-sm text-gray-500">
-              Verify physical cash received against open order collections.
+              Provider-confirmed online settlements clear automatically. Verify only physical cash deposits here.
             </p>
           </div>
           <select
@@ -495,7 +495,7 @@ const AdminRiderPayouts = () => {
                 <tr>
                   <th className="px-5 py-3 text-left">Rider</th>
                   <th className="px-5 py-3 text-left">Collected orders</th>
-                  <th className="px-5 py-3 text-left">Submitted / reference</th>
+                  <th className="px-5 py-3 text-left">Method / reference</th>
                   <th className="px-5 py-3 text-right">Amount</th>
                   <th className="px-5 py-3 text-right">COD outstanding</th>
                   <th className="px-5 py-3 text-left">Status</th>
@@ -545,8 +545,20 @@ const AdminRiderPayouts = () => {
                       <td className="px-5 py-3">
                         <div>{formatDate(item.createdAt)}</div>
                         <div className="text-xs text-gray-500">
-                          {item.reference || item.notes || "No reference"}
+                          {item.settlementMethod === "razorpay"
+                            ? `Razorpay · ${(item.paymentStatus || "payment pending").replaceAll("_", " ")}`
+                            : item.reference || item.notes || "Physical cash"}
                         </div>
+                        {item.paymentStatus === "order_creation_unknown" && (
+                          <div className="mt-1 text-xs text-amber-700">
+                            Check provider receipt: rider_cod_{item._id}
+                          </div>
+                        )}
+                        {item.providerPaymentId && (
+                          <div className="text-xs text-gray-400">
+                            Payment {item.providerPaymentId}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-3 text-right font-semibold">
                         {formatCurrency(item.amountPaise)}
@@ -555,10 +567,25 @@ const AdminRiderPayouts = () => {
                         {formatCurrency(rider.cashOutstandingPaise)}
                       </td>
                       <td className="px-5 py-3 capitalize">
-                        {item.status === "confirmed" ? "Verified" : item.status}
+                        {item.status === "confirmed"
+                          ? item.settlementMethod === "razorpay"
+                            ? "Settled online"
+                            : "Verified cash"
+                          : item.settlementMethod === "razorpay" &&
+                              item.paymentStatus === "order_created"
+                            ? "Payment pending"
+                            : item.status}
                       </td>
                       <td className="px-5 py-3 text-xs">
-                        {item.processedBy ? (
+                        {item.settlementMethod === "razorpay" &&
+                        item.status === "confirmed" ? (
+                          <div>
+                            <div>Razorpay confirmed</div>
+                            <div className="text-gray-500">
+                              {formatDate(item.processedAt)}
+                            </div>
+                          </div>
+                        ) : item.processedBy ? (
                           <>
                             <div>
                               {item.processedBy.firstName}{" "}
@@ -578,7 +605,8 @@ const AdminRiderPayouts = () => {
                         )}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        {item.status === "pending" ? (
+                        {item.status === "pending" &&
+                        (item.settlementMethod || "cash") === "cash" ? (
                           <div className="flex justify-end gap-2">
                             <button
                               onClick={() => handleConfirmRemittance(item._id)}
@@ -593,9 +621,12 @@ const AdminRiderPayouts = () => {
                               Reject
                             </button>
                           </div>
-                        ) : (
-                          "—"
-                        )}
+                        ) : item.settlementMethod === "razorpay" &&
+                          item.status === "pending" ? (
+                          <span className="text-xs text-gray-500">
+                            Awaiting provider
+                          </span>
+                        ) : "—"}
                       </td>
                     </tr>
                   );

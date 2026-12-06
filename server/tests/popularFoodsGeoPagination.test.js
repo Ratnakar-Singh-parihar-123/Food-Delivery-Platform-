@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 
 import PopularFood from "../models/PopularFood.js";
 import Vendor from "../models/vendor.js";
+import ServiceArea from "../models/serviceArea.js";
 import { getNearbyPopularFoods } from "../controllers/popularFoodController.js";
 
 const originalAggregate = Vendor.aggregate;
 const originalFind = Vendor.find;
 const originalPopularFoodFind = PopularFood.find;
+const originalServiceAreaFind = ServiceArea.find;
 let capturedPipeline;
 let capturedFilter;
 let capturedLimit;
@@ -21,13 +23,33 @@ const invoke = query =>
   });
 
 try {
+  const serviceableLocation = {
+    type: "Point",
+    coordinates: [-122.2, 37.5],
+  };
+  const outsideServiceLocation = {
+    type: "Point",
+    coordinates: [-122.3, 37.5],
+  };
   Vendor.aggregate = async pipeline => {
     capturedPipeline = pipeline;
-    return [{ _id: "vendor-1", distanceMeters: 2500 }];
+    return [
+      {
+        _id: "vendor-1",
+        distanceMeters: 2500,
+        address: { location: serviceableLocation },
+      },
+      {
+        _id: "vendor-2",
+        distanceMeters: 9000,
+        address: { location: outsideServiceLocation },
+      },
+    ];
   };
   Vendor.find = () => {
     throw new Error("Nearby search must use the geospatial index");
   };
+  ServiceArea.find = () => ({ lean: async () => [] });
   PopularFood.find = filter => {
     capturedFilter = filter;
     const query = {
@@ -67,6 +89,7 @@ try {
     isActive: true,
     isBlocked: false,
   });
+  assert.deepEqual(capturedPipeline[1].$project["address.location"], 1);
   assert.deepEqual(capturedFilter.vendor.$in, ["vendor-1"]);
   assert.equal(capturedLimit, 12);
   assert.equal(response.data.popularFoods[0].distance, 2.5);
@@ -79,4 +102,5 @@ try {
   Vendor.aggregate = originalAggregate;
   Vendor.find = originalFind;
   PopularFood.find = originalPopularFoodFind;
+  ServiceArea.find = originalServiceAreaFind;
 }

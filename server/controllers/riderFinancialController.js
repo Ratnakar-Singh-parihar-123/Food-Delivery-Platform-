@@ -6,7 +6,12 @@ import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
 import RiderEarning from "../models/RiderEarning.js";
 import { createAuditLog } from "../services/auditLogService.js";
-import { submitRiderCashDeposit } from "../services/riderFinancialService.js";
+import {
+  captureRiderCashSettlementFromProvider,
+  createRiderCashSettlementOrder,
+  submitRiderCashDeposit,
+} from "../services/riderFinancialService.js";
+import { verifyPaymentSignature } from "../services/paymentService.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
@@ -183,3 +188,116 @@ export const submitRiderCashRemittance = asyncHandler(async (req, res) => {
     data: { remittance: result.remittance },
   });
 });
+
+export const createRiderCashSettlementPaymentOrder = asyncHandler(
+  async (req, res) => {
+    const amountPaise = Number(req.body?.amountPaise);
+    const idempotencyKey =
+      typeof req.body?.idempotencyKey === "string"
+        ? req.body.idempotencyKey.trim()
+        : req.get("Idempotency-Key")?.trim();
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      throw new ApiError(400, "amountPaise must be a positive integer");
+    }
+    if (
+      typeof idempotencyKey !== "string" ||
+      !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)
+    ) {
+      throw new ApiError(400, "A valid idempotencyKey is required");
+    }
+
+    const result = await createRiderCashSettlementOrder({
+      riderId: req.user.id,
+      amountPaise,
+      idempotencyKey,
+    });
+    if (!result.alreadySubmitted) {
+      await createAuditLog({
+        actor: {
+          id: req.user.id,
+          type: "rider",
+          name: req.user.name || req.user.fullName || "Rider",
+          email: req.user.email || "",
+        },
+        action: "payment",
+        module: "payment",
+        target: {
+          id: result.remittance._id,
+          type: "rider_cod_settlement",
+          name: String(result.remittance._id),
+        },
+        description: `Rider created an online COD settlement order for ${amountPaise} paise`,
+        req,
+      });
+    }
+    res.status(result.alreadySubmitted ? 200 : 201).json({
+      success: true,
+      data: {
+        remittance: result.remittance,
+        payment: {
+          keyId: process.env.RAZORPAY_KEY_ID,
+          razorpayOrderId: result.order.id,
+          amount: result.order.amount,
+          currency: result.order.currency || "INR",
+        },
+      },
+    });
+  },
+);
+
+export const verifyRiderCashSettlementPayment = asyncHandler(
+  async (req, res) => {
+    const { razorpayOrderId, razorpayPaymentId, razorpaySignature } =
+      req.body || {};
+    if (
+      !razorpayOrderId ||
+      !razorpayPaymentId ||
+      !verifyPaymentSignature(
+        razorpayOrderId,
+        razorpayPaymentId,
+        razorpaySignature,
+      )
+    ) {
+      throw new ApiError(400, "Invalid COD settlement payment signature");
+    }
+    const remittance = await RiderCashRemittance.findOne({
+      _id: req.params.remittanceId,
+      riderId: req.user.id,
+      settlementMethod: "razorpay",
+      providerOrderId: razorpayOrderId,
+    });
+    if (!remittance) {
+      throw new ApiError(404, "COD settlement payment was not found");
+    }
+    const captured = await captureRiderCashSettlementFromProvider({
+      id: razorpayPaymentId,
+      order_id: razorpayOrderId,
+    });
+    if (!captured) {
+      throw new ApiError(404, "COD settlement payment was not found");
+    }
+    const updated = await RiderCashRemittance.findById(remittance._id).lean();
+    await createAuditLog({
+      actor: {
+        id: req.user.id,
+        type: "rider",
+        name: req.user.name || req.user.fullName || "Rider",
+        email: req.user.email || "",
+      },
+      action: "payment",
+      module: "payment",
+      target: {
+        id: updated._id,
+        type: "rider_cod_settlement",
+        name: String(updated._id),
+      },
+      description: "Rider COD settlement payment verified by Razorpay",
+      req,
+    });
+    res.json({
+      success: true,
+      message: "COD settlement payment verified",
+      data: { remittance: updated },
+    });
+  },
+);

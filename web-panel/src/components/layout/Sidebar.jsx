@@ -233,6 +233,11 @@ const menuItems = [
       { label: "Payments", path: "/admin/payments", icon: CreditCard },
       { label: "Finance Centre", path: "/admin/finance", icon: BarChart3 },
       {
+        label: "Receiving Accounts",
+        path: "/admin/receiving-accounts",
+        icon: CreditCard,
+      },
+      {
         label: "Vendor Settlements",
         path: "/admin/vendor/settlements",
         icon: HandCoins,

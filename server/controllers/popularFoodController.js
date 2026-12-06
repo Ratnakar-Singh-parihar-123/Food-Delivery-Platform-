@@ -1,9 +1,11 @@
 // controllers/popularFoodController.js
 import PopularFood from "../models/PopularFood.js";
 import Vendor from "../models/vendor.js";
+import ServiceArea from "../models/serviceArea.js";
 import MenuItem from "../models/MenuItem.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { isVendorServiceable, validateCoordinates } from "../utils/geoUtils.js";
 
 // ─── Vendor: Add a popular food ──────────────────────────
 export const addPopularFood = asyncHandler(async (req, res) => {
@@ -85,24 +87,25 @@ export const getVendorPopularFoods = asyncHandler(async (req, res) => {
 
 // ─── Customer: Get popular foods near me ──────────────────
 export const getNearbyPopularFoods = asyncHandler(async (req, res) => {
-  const { lat, lng, radius = 5, limit = 20 } = req.query;
+  const {
+    lat,
+    lng,
+    radius = 5,
+    limit = 20,
+    pinCode,
+    locality,
+  } = req.query;
 
   if (!lat || !lng) {
     throw new ApiError(400, "Latitude and longitude are required");
   }
 
-  const userLat = parseFloat(lat);
-  const userLng = parseFloat(lng);
-  if (
-    !Number.isFinite(userLat) ||
-    !Number.isFinite(userLng) ||
-    userLat < -90 ||
-    userLat > 90 ||
-    userLng < -180 ||
-    userLng > 180
-  ) {
+  const coordinates = validateCoordinates(lat, lng);
+  if (!coordinates) {
     throw new ApiError(400, "Invalid coordinates");
   }
+  const userLat = coordinates.latitude;
+  const userLng = coordinates.longitude;
   const radiusKm = Number.parseFloat(radius);
   const resultLimit = Number.parseInt(limit, 10);
   if (!Number.isFinite(radiusKm) || radiusKm <= 0) {
@@ -127,15 +130,48 @@ export const getNearbyPopularFoods = asyncHandler(async (req, res) => {
         },
       },
     },
-    { $project: { _id: 1, distanceMeters: 1 } },
+    {
+      $project: {
+        _id: 1,
+        distanceMeters: 1,
+        "address.location": 1,
+      },
+    },
   ]);
+  const serviceAreas = nearbyVendors.length
+    ? await ServiceArea.find({
+        isActive: true,
+        $or: [
+          { vendorId: { $in: nearbyVendors.map((vendor) => vendor._id) } },
+          { vendorId: null },
+        ],
+      }).lean()
+    : [];
+  const serviceabilityResults = await Promise.all(
+    nearbyVendors.map((vendor) =>
+      isVendorServiceable({
+        vendorId: vendor._id,
+        vendorLocation: vendor.address?.location,
+        deliveryLocation: {
+          type: "Point",
+          coordinates: [userLng, userLat],
+        },
+        pinCode,
+        locality,
+        serviceAreas,
+      }),
+    ),
+  );
+  const serviceableVendors = nearbyVendors.filter(
+    (_vendor, index) => serviceabilityResults[index].serviceable,
+  );
   const vendorDistances = new Map(
-    nearbyVendors.map((vendor) => [
+    serviceableVendors.map((vendor) => [
       vendor._id.toString(),
       vendor.distanceMeters / 1000,
     ]),
   );
-  const nearbyVendorIds = nearbyVendors.map((vendor) => vendor._id);
+  const nearbyVendorIds = serviceableVendors.map((vendor) => vendor._id);
 
   if (nearbyVendorIds.length === 0) {
     return res.json({

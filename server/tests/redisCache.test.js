@@ -129,15 +129,32 @@ const testCacheKeysSeparateVendorsAndHideLocation = () => {
     lat: "37.421999",
     lng: "-122.084057",
     page: "1",
+    radius: "10",
+    pinCode: "94016",
+    locality: "Oceanview",
   });
   const first = createRequestCacheKey({
     namespace: "nearby-vendors",
+    scope: "serviceability-v2",
     keyData: request,
     secret: "test-secret",
   });
   const second = createRequestCacheKey({
     namespace: "nearby-vendors",
+    scope: "serviceability-v2",
     keyData: { ...request, lat: "37.422999" },
+    secret: "test-secret",
+  });
+  const differentPostalCode = createRequestCacheKey({
+    namespace: "nearby-vendors",
+    scope: "serviceability-v2",
+    keyData: { ...request, pinCode: "94017" },
+    secret: "test-secret",
+  });
+  const differentRadius = createRequestCacheKey({
+    namespace: "nearby-vendors",
+    scope: "serviceability-v2",
+    keyData: { ...request, radius: "5" },
     secret: "test-secret",
   });
   const vendorOne = createRequestCacheKey({
@@ -153,12 +170,18 @@ const testCacheKeysSeparateVendorsAndHideLocation = () => {
     secret: "test-secret",
   });
   assert.notEqual(first, second);
+  assert.notEqual(first, differentPostalCode);
+  assert.notEqual(first, differentRadius);
   assert.notEqual(vendorOne, vendorTwo);
   assert.equal(first.includes(request.lat), false);
   assert.equal(first.includes(request.lng), false);
-  assert.deepEqual(
+  assert.notDeepEqual(
     normalizeLocationCacheQuery({ lat: 37.421991, lng: -122.084051 }),
     normalizeLocationCacheQuery({ lat: 37.421994, lng: -122.084054 }),
+  );
+  assert.deepEqual(
+    normalizeLocationCacheQuery({ lat: "37.421991", lng: "-122.084051" }),
+    normalizeLocationCacheQuery({ lat: 37.421991, lng: -122.084051 }),
   );
 };
 
@@ -190,6 +213,28 @@ const testVendorMenuInvalidationDoesNotCrossVendors = async () => {
   assert.equal((await cache.get(vendorOneKey)).hit, false);
   assert.equal((await cache.get(vendorTwoKey)).hit, true);
   assert.equal((await cache.get(dishesKey)).hit, false);
+};
+
+const testServiceabilityInvalidationClearsVersionedDiscoveryAndCoverage = async () => {
+  const nearbyKey = createRequestCacheKey({
+    namespace: "nearby-vendors",
+    scope: "serviceability-v2",
+    keyData: { lat: 37.5, lng: -122.2, pinCode: "94016" },
+    secret: "test-secret",
+  });
+  const coverageKey = createRequestCacheKey({
+    namespace: "service-area-coverage",
+    scope: "configured-radius-v2",
+    keyData: { latitude: 37.5, longitude: -122.2 },
+    secret: "test-secret",
+  });
+  await cache.set(nearbyKey, { vendors: ["old-policy"] }, 10);
+  await cache.set(coverageKey, { isCovered: true }, 10);
+
+  await createPublicCacheInvalidators(cache).invalidateServiceabilityCache();
+
+  assert.equal((await cache.get(nearbyKey)).hit, false);
+  assert.equal((await cache.get(coverageKey)).hit, false);
 };
 
 const testInvalidationRunsOnlyAfterSuccessfulWrites = async () => {
@@ -229,5 +274,6 @@ await testInvalidJsonAndPrefixInvalidation();
 await testUnavailableRedisFallsBack();
 testCacheKeysSeparateVendorsAndHideLocation();
 await testVendorMenuInvalidationDoesNotCrossVendors();
+await testServiceabilityInvalidationClearsVersionedDiscoveryAndCoverage();
 await testInvalidationRunsOnlyAfterSuccessfulWrites();
 console.log("Redis cache hit/miss, TTL, tenant isolation, invalidation and fallback checks passed");
