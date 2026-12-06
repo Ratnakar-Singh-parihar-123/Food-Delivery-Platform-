@@ -7,6 +7,8 @@ Verification status below reflects the latest local checks available for this ta
 | Command/check | Result |
 |---|---|
 | `cd server && npm test` | Passed the configured backend suite, including order lifecycle, payment/webhook signatures, checkout/commission calculations, tenant/security checks, gallery schema/moderation, bookings, and feature subscriptions. |
+| `cd server && node tests/vendorSettlement.test.js` | Passed mocked Route account assessment, unverified-account hold, payment-bound transfer amount/source/recipient checks, provider failure, partial/full reversal, and duplicate-confirmation idempotency checks. Included in `npm test`. |
+| `cd server && node tests/webhookLifecycle.test.js` | Passed signed duplicate webhook delivery handling; a processed event did not reapply payment state. Included in `npm test`. |
 | `cd server && node tests/eventSettlement.test.js` | Passed event-settlement paise/refund/snapshot unit checks. |
 | Backend `node --check` on settlement/payment controllers and services | Passed. |
 | `cd customerApp && npm test -- --runInBand` | 19 suites and 59 tests passed. |
@@ -25,7 +27,7 @@ Verification status below reflects the latest local checks available for this ta
 ## Blocked / not run
 
 - **Replica-set integration:** `cd server && node tests/eventSettlement.integration.test.js` stopped at its environment guard because `MONGODB_REPLICA_URI` is unset. `docker` is not installed; `mongod` and `mongosh` are absent. Concurrency, duplicate transfer confirmation, rollback, and transaction assertions have therefore not been run against MongoDB here.
-- **Razorpay provider flows:** local signature tests passed and configured credentials were identified as test-mode without printing values. No Razorpay API call, payment, refund, or bank transfer was made. Successful/failed test payment and duplicate provider callback scenarios remain unverified.
+- **Razorpay provider flows:** local signature and mocked settlement tests passed. No Razorpay API call, payment, refund, or bank transfer was made. Successful/failed provider test payments and merchant Route activation remain unverified; keep `RAZORPAY_ROUTE_ENABLED=false` until provider confirmation.
 - **Gallery E2E:** the existing gallery test covers two mocked file uploads and schema validation; moderation tests cover approved-only visibility. Five-image upload through authenticated Vendor UI, Admin review/approve/reject, Customer API visibility, and cross-vendor denial were not exercised end-to-end.
 - **Financial reconciliation:** unit calculations and override/fallback checks passed; database-backed Admin report filters and totals were not reconciled against actual ledger records.
 - **Device verification:** the Android emulator was offline and no iOS simulator was booted. No real device/emulator layout, navigation, payment UI, or image-loading review was performed.

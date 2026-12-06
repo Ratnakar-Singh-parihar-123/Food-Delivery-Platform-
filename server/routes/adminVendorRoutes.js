@@ -17,6 +17,7 @@ import {
   updateVendorLinkedAccount,
   getVendorLinkedAccount,
   getVendorStats,
+  getVendorRegistrationDocument,
   toggleVendorTop, // ✅ new import
   verifyVendorBankDetails,
   getAllTiffinHouses,
@@ -30,13 +31,24 @@ import {
   protectAdmin,
   requireAdminPermission,
 } from "../middleware/adminAuth.js";
+import {
+  invalidateAfterSuccessfulResponse,
+  invalidateVendorPublicCache,
+} from "../services/redisCache.js";
 
 const router = express.Router();
+const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorPublicCache(req.params.vendorId),
+);
 
 router.use(protectAdmin);
 
 router.get("/stats", getVendorStats);
 router.get("/pending", getPendingVendors);
+router.get(
+  "/:vendorId/registration-documents/:field",
+  getVendorRegistrationDocument,
+);
 router.get(
   "/gallery/review",
   requireAdminPermission("gallery:moderate"),
@@ -71,11 +83,11 @@ router.get(
 router.get("/", getAllVendors);
 router.get("/:vendorId", getVendorById);
 
-router.patch("/:vendorId/approve", approveVendor);
-router.patch("/:vendorId/reject", rejectVendor);
-router.patch("/:vendorId/block", blockVendor);
-router.patch("/:vendorId/unblock", unblockVendor);
-router.patch("/:vendorId/status", updateVendorStatus);
+router.patch("/:vendorId/approve", invalidateVendorDataOnSuccess, approveVendor);
+router.patch("/:vendorId/reject", invalidateVendorDataOnSuccess, rejectVendor);
+router.patch("/:vendorId/block", invalidateVendorDataOnSuccess, blockVendor);
+router.patch("/:vendorId/unblock", invalidateVendorDataOnSuccess, unblockVendor);
+router.patch("/:vendorId/status", invalidateVendorDataOnSuccess, updateVendorStatus);
 router.patch(
   "/:vendorId/commission",
   requireAdminPermission("financial:write"),
@@ -96,6 +108,6 @@ router.patch(
   requireAdminPermission("financial:write"),
   updateVendorLinkedAccount,
 );
-router.patch("/:vendorId/top", toggleVendorTop); // ✅ new route
+router.patch("/:vendorId/top", invalidateVendorDataOnSuccess, toggleVendorTop); // ✅ new route
 
 export default router;

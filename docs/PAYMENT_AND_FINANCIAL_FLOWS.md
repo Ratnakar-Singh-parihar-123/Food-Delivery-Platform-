@@ -6,7 +6,7 @@
 2. `POST /api/2026/payments/create-order` calls server-side Razorpay order creation. Existing order IDs are reused only after provider amount/currency checks.
 3. The client returns the Razorpay order/payment/signature values to `POST /api/2026/payments/verify`.
 4. The backend verifies HMAC using the server secret, ties the order to the authenticated customer, and records the payment through payment services.
-5. Webhooks are signature-checked against the raw body and update captured/failed/refund/transfer state. Webhook event IDs are stored for duplicate handling.
+5. Webhooks are signature-checked against the raw body and update captured/failed/refund/transfer state. Event IDs are idempotent and failed/expired processing leases can be retried.
 
 The client payment callback is not authoritative. Never activate a payment-dependent operation solely from a frontend success callback.
 
@@ -20,7 +20,7 @@ The client payment callback is not authoritative. Never activate a payment-depen
 
 ## Food-order settlement
 
-Food delivery settlement eligibility is based on food order lifecycle/delivery state. `VendorSettlement` and `FinancialLedger` hold order-associated records. Admin transfer processing requires the settlement state and vendor bank/linked-account checks. Do not use this delivery eligibility rule for event advances.
+Food delivery settlement eligibility is based on food order lifecycle/delivery state. `VendorSettlement` and `FinancialLedger` hold order-associated records, and `FinancialLedgerEntry` is the append-only paise journal. Production Route settlement details, activation gate, and reconciliation are documented in [Vendor settlements](./VENDOR_SETTLEMENTS.md). Event advances remain a separate flow.
 
 ## Event advance settlement
 
@@ -50,4 +50,4 @@ The record stores gross advance, commission snapshot, vendor payable, refund amo
 
 ## Verification status
 
-Local HMAC/signature tests passed. No provider order, successful test-mode payment, refund, or bank transfer was submitted during the latest verification. The configured local Razorpay key ID was identified as test-mode without printing credential values. See [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md).
+The implementation has not been enabled against a live provider account. `RAZORPAY_ROUTE_ENABLED` defaults to false. No live Route eligibility or merchant activation can be established from repository configuration. Mocked local lifecycle tests do not prove a provider transfer was sent. See [Payment flow](./PAYMENT_FLOW.md), [Vendor settlements](./VENDOR_SETTLEMENTS.md), and [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md).

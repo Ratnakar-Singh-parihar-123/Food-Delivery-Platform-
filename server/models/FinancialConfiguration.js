@@ -32,6 +32,10 @@ const financialConfigurationSchema = new mongoose.Schema(
         type: commissionRuleSchema,
         default: () => ({ enabled: false, type: "percentage", rateBps: 0, fixedPaise: 0 }),
       },
+      roomReservationCommission: {
+        type: commissionRuleSchema,
+        default: () => ({ enabled: false, type: "percentage", rateBps: 0, fixedPaise: 0 }),
+      },
       packagingFeePaise: { type: Number, min: 0, required: true },
       riderBaseDeliveryPaise: { type: Number, min: 0, required: true },
       riderPerKmPaise: { type: Number, min: 0, required: true },

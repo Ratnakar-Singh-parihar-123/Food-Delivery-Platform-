@@ -56,7 +56,7 @@ export default function PaymentSuccessScreen({ navigation, route }) {
     'partially_refunded',
   ].includes(outcome);
 
-  usePaymentSuccessSound(isVerified);
+  usePaymentSuccessSound(isVerified || isCod, String(orderId || route.params?.checkoutKey || ''));
 
   useEffect(() => {
     Animated.parallel([

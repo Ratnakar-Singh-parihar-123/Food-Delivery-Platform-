@@ -3,6 +3,7 @@ import {
   getOrderCardSummary,
   getOrderItemKey,
   getOrderItemName,
+  getOrderItemOptions,
   getOrderItemTotal,
   getOrderItems,
 } from '../src/utils/orderSummary';
@@ -63,6 +64,18 @@ describe('getOrderCardSummary', () => {
       expect(
         getOrderItemTotal({ totalPrice: 225, unitPrice: 100, quantity: 2 }),
       ).toBe(225);
+    });
+
+    it('shows saved variant and add-on snapshots', () => {
+      expect(
+        getOrderItemOptions({
+          variant: { name: 'Size', value: 'Large' },
+          addons: [
+            { name: 'Cheese', quantity: 2 },
+            { name: 'Sauce' },
+          ],
+        }),
+      ).toBe('Size: Large · Cheese x 2 · Sauce');
     });
   });
 

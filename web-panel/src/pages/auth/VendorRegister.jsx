@@ -60,6 +60,7 @@ const businessTypeOptions = [
   { value: "dhaba", label: "Dhaba" },
   { value: "bakery", label: "Bakery" },
   { value: "cafe", label: "Café" },
+  { value: "hotel", label: "Hotel" },
   { value: "tiffin_center", label: "Tiffin Centre" },
   { value: "sweet_shop", label: "Sweet Shop" },
   { value: "fast_food", label: "Fast Food" },

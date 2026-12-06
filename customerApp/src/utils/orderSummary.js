@@ -53,6 +53,32 @@ export const getOrderItemTotal = item => {
     : Number(unitPrice) * Number(item?.quantity || 1);
 };
 
+export const getOrderItemOptions = item => {
+  const options = [];
+  const variant = item?.variant;
+  if (typeof variant === 'string' && variant.trim()) {
+    options.push(variant.trim());
+  } else if (variant && typeof variant === 'object') {
+    const variantName = variant.name?.trim();
+    const variantValue = variant.value?.trim();
+    const label = [variantName, variantValue].filter(Boolean).join(': ');
+    if (label) options.push(label);
+  }
+  if (Array.isArray(item?.addons)) {
+    item.addons.forEach(addon => {
+      if (addon?.name?.trim()) {
+        const quantity = Number(addon.quantity);
+        options.push(
+          quantity > 1
+            ? `${addon.name.trim()} x ${quantity}`
+            : addon.name.trim(),
+        );
+      }
+    });
+  }
+  return options.join(' · ');
+};
+
 export const getOrderItemKey = (item, index, prefix = 'order-item') => {
   const productId =
     typeof item?.product === 'object'

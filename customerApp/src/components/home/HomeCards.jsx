@@ -1,6 +1,6 @@
 import AppText from '../common/AppText';
 import React, { useEffect, useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import DietaryBadge from '../DietaryBadge';
@@ -9,6 +9,11 @@ import RatingBadge from '../RatingBadge';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { getCartItemIdentity } from '../../context/AppUIContext';
+import {
+  getActiveOrderSummary,
+  getTrackableOrders,
+  getOrderTrackingStatus,
+} from '../../utils/activeOrderUtils';
 
 function FavoriteButton({ active, label, onPress, style }) {
   return (
@@ -47,135 +52,180 @@ const getRestaurantFavorite = (item, vendorType = 'vendor') => {
   };
 };
 
-export function ActiveOrderCard({ order, colors, isDark, styles, onPress }) {
+function ActiveOrderThumbnail({ item, extraCount, styles }) {
   const [imageFailed, setImageFailed] = useState(false);
-  const firstItem = order?.items?.[0];
-  const foodImageUri = firstItem ? getFoodItemImageUri(firstItem) : null;
+  const foodImageUri = item ? getFoodItemImageUri(item) : null;
   useEffect(() => setImageFailed(false), [foodImageUri]);
-  if (!order) return null;
-
-  const vendorName =
-    order.vendors?.[0]?.vendorId?.businessName ||
-    order.vendor?.businessName ||
-    order.vendorName ||
-    'FoodMitra Kitchen';
-  const status = (order.status || 'placed').toLowerCase();
-  let statusLabel = 'Order Placed';
-  let statusColor = colors.primary;
-  let statusIcon = 'checkmark-circle';
-
-  if (
-    status.includes('prep') ||
-    status.includes('accept') ||
-    status.includes('confirm')
-  ) {
-    statusLabel = 'Kitchen Preparing';
-    statusColor = '#F59E0B';
-    statusIcon = 'flame';
-  } else if (
-    status.includes('out') ||
-    status.includes('deliver') ||
-    status.includes('transit')
-  ) {
-    statusLabel = 'Out for Delivery';
-    statusColor = '#10B981';
-    statusIcon = 'bicycle';
-  } else if (status.includes('ready')) {
-    statusLabel = 'Food Ready';
-    statusColor = '#3B82F6';
-    statusIcon = 'restaurant';
-  }
-
-  const itemsSummary =
-    order.items
-      ?.map(
-        item =>
-          `${item.quantity || 1}x ${
-            item.name || item.menuItem?.name || 'Dish'
-          }`,
-      )
-      .join(', ') || 'Your meal';
 
   return (
-    <View style={styles.activeOrderCardShadow}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Track active order"
-        style={({ pressed }) => [
-          styles.activeOrderCard,
-          pressed && styles.cardPressed,
-        ]}
-        onPress={onPress}
-      >
-        <LinearGradient
-          colors={
-            isDark
-              ? ['rgba(255,107,0,0.18)', colors.surface]
-              : ['#FFF5EB', '#FFFFFF']
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.activeOrderGradient}
-        >
-          <View style={styles.activeOrderTopRow}>
-            <View style={styles.activeOrderPulseWrap}>
-              <View
-                style={[
-                  styles.activeOrderBeaconDot,
-                  { backgroundColor: statusColor },
-                ]}
-              />
-              <AppText
-                style={[styles.activeOrderStatusText, { color: statusColor }]}
-              >
-                {statusLabel.toUpperCase()}
-              </AppText>
-            </View>
-            <AppText style={styles.activeOrderEtaText}>
-              View live updates
+    <View style={styles.activeOrderFoodThumb}>
+      {foodImageUri && !imageFailed ? (
+        <Image
+          source={{ uri: foodImageUri }}
+          style={styles.activeOrderFoodImage}
+          resizeMode="cover"
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        <View style={styles.activeOrderFoodThumbFallback}>
+          <Ionicons name="fast-food-outline" size={19} color="#FF6B00" />
+        </View>
+      )}
+      {extraCount > 0 && (
+        <View style={styles.activeOrderMoreOverlay}>
+          <AppText style={styles.activeOrderMoreText}>+{extraCount}</AppText>
+        </View>
+      )}
+    </View>
+  );
+}
+
+export function ActiveOrderCard({ order, colors, styles, onPress }) {
+  if (!order) return null;
+
+  const summary = getActiveOrderSummary(order);
+  const status = getOrderTrackingStatus(order.status);
+  const statusColor = {
+    primary: colors.primary,
+    success: colors.success,
+    warning: colors.warning,
+    danger: colors.danger,
+    muted: colors.muted,
+  }[status.tone];
+  const items = summary.items.slice(0, 3);
+  const estimatedDeliveryAt = order.estimatedDeliveryAt
+    ? new Date(order.estimatedDeliveryAt)
+    : null;
+  const estimatedDeliveryTime =
+    estimatedDeliveryAt && Number.isFinite(estimatedDeliveryAt.getTime())
+      ? estimatedDeliveryAt.toLocaleTimeString([], {
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : null;
+  const orderNumber = order.orderNumber
+    ? `Order #${order.orderNumber}`
+    : null;
+  const statusSteps = [0, 1, 2, 3];
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Track order ${order.orderNumber || ''}`.trim()}
+      style={({ pressed }) => [
+        styles.activeOrderCard,
+        pressed && styles.activeOrderPressed,
+      ]}
+      onPress={onPress}
+    >
+      <View style={styles.activeOrderTopRow}>
+        <View style={styles.activeOrderPulseWrap}>
+          <View
+            style={[
+              styles.activeOrderBeaconDot,
+              { backgroundColor: statusColor },
+            ]}
+          />
+          <AppText
+            style={[styles.activeOrderStatusText, { color: statusColor }]}
+          >
+            {status.label}
+          </AppText>
+        </View>
+        {estimatedDeliveryTime ? (
+          <AppText style={styles.activeOrderEtaText}>
+            ETA {estimatedDeliveryTime}
+          </AppText>
+        ) : null}
+      </View>
+      <View style={styles.activeOrderBody}>
+        <View style={styles.activeOrderFoodThumbs}>
+          {(items.length ? items : [null]).map((item, index) => (
+            <ActiveOrderThumbnail
+              key={`${item?._id || item?.id || 'order-item'}-${index}`}
+              item={item}
+              extraCount={index === 2 ? Math.max(summary.items.length - 3, 0) : 0}
+              styles={styles}
+            />
+          ))}
+        </View>
+        <View style={styles.activeOrderDetails}>
+          {orderNumber ? (
+            <AppText numberOfLines={1} style={styles.activeOrderNumber}>
+              {orderNumber}
             </AppText>
-          </View>
-          <View style={styles.activeOrderBody}>
-            {foodImageUri && !imageFailed ? (
-              <Image
-                source={{ uri: foodImageUri }}
-                style={styles.activeOrderFoodThumb}
-                resizeMode="cover"
-                onError={() => setImageFailed(true)}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.activeOrderFoodThumb,
-                  styles.activeOrderFoodThumbFallback,
-                ]}
-              >
-                <Ionicons name="fast-food-outline" size={23} color="#FF6B00" />
-              </View>
-            )}
-            <View style={styles.activeOrderDetails}>
-              <AppText numberOfLines={1} style={styles.activeOrderVendorName}>
-                {vendorName}
-              </AppText>
-              <AppText numberOfLines={1} style={styles.activeOrderItemsText}>
-                {itemsSummary}
-              </AppText>
-              <View style={styles.activeOrderSubRow}>
-                <Ionicons name={statusIcon} size={13} color={statusColor} />
-                <AppText
-                  style={[styles.activeOrderSubStatus, { color: colors.muted }]}
-                >
-                  Live order in progress
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.activeOrderActionBtn}>
-              <AppText style={styles.activeOrderActionText}>Track</AppText>
-              <Ionicons name="arrow-forward" size={13} color="#FFFFFF" />
-            </View>
-          </View>
-        </LinearGradient>
-      </Pressable>
+          ) : null}
+          <AppText numberOfLines={1} style={styles.activeOrderVendorName}>
+            {summary.vendorName}
+          </AppText>
+          <AppText numberOfLines={1} style={styles.activeOrderItemsText}>
+            {summary.itemsSummary}
+          </AppText>
+        </View>
+      </View>
+      {status.progress !== null ? (
+        <View
+          accessibilityLabel={`${status.label}; order progress`}
+          style={styles.activeOrderProgress}
+        >
+          {statusSteps.map(step => (
+            <View
+              key={step}
+              style={[
+                styles.activeOrderProgressSegment,
+                step < status.progress && { backgroundColor: statusColor },
+              ]}
+            />
+          ))}
+        </View>
+      ) : null}
+      <View style={styles.activeOrderFooter}>
+        <View style={styles.activeOrderActionBtn}>
+          <AppText style={styles.activeOrderActionText}>Track order</AppText>
+          <Ionicons name="arrow-forward" size={14} color={colors.primary} />
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+export function ActiveOrdersSection({
+  orders,
+  colors,
+  styles,
+  onPressOrder,
+}) {
+  const trackableOrders = getTrackableOrders(orders);
+  if (trackableOrders.length === 0) return null;
+
+  return (
+    <View style={styles.activeOrderSection}>
+      <View style={styles.activeOrderSectionHeader}>
+        <AppText style={styles.activeOrderSectionTitle}>Track your orders</AppText>
+        <AppText style={styles.activeOrderCount}>
+          {trackableOrders.length}{' '}
+          {trackableOrders.length === 1 ? 'active order' : 'active orders'}
+        </AppText>
+      </View>
+      <FlatList
+        data={trackableOrders}
+        horizontal
+        pagingEnabled
+        snapToInterval={styles.activeOrderCard.width}
+        decelerationRate="fast"
+        keyExtractor={(order, index) =>
+          String(order?._id || order?.id || order?.orderNumber || index)
+        }
+        showsHorizontalScrollIndicator={false}
+        renderItem={({ item }) => (
+          <ActiveOrderCard
+            order={item}
+            colors={colors}
+            styles={styles}
+            onPress={() => onPressOrder?.(item)}
+          />
+        )}
+      />
     </View>
   );
 }

@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import SplashScreen from '../screens/SplashScreen';
 import PhoneLoginScreen from '../screens/PhoneLoginScreen';
 import OtpVerificationScreen from '../screens/OtpVerificationScreen';
+import LegalPoliciesScreen from '../screens/LegalPoliciesScreen';
 import CustomerHomeScreen from '../screens/CustomerHomeScreen';
 import MainTabs from '../navigation/MainTabs';
 import TrackOrderScreen from '../screens/TrackOrderScreen';
@@ -31,6 +32,7 @@ import FoodAssistantScreen from '../screens/FoodAssistantScreen';
 import TableBookingScreen from '../screens/TableBookingScreen';
 import EventBookingScreen from '../screens/EventBookingScreen';
 import MyEventBookingsScreen from '../screens/MyEventBookingsScreen';
+import RoomReservationScreen from '../screens/RoomReservationScreen';
 const Stack = createNativeStackNavigator();
 
 export default function AppNavigator() {
@@ -42,6 +44,7 @@ export default function AppNavigator() {
       <Stack.Screen name="Splash" component={SplashScreen} />
       <Stack.Screen name="PhoneLogin" component={PhoneLoginScreen} />
       <Stack.Screen name="OtpVerification" component={OtpVerificationScreen} />
+      <Stack.Screen name="LegalPolicies" component={LegalPoliciesScreen} />
       <Stack.Screen name="AllCategories" component={AllCategoriesScreen} />
       <Stack.Screen
         name="FastDeliveryList"
@@ -79,6 +82,7 @@ export default function AppNavigator() {
       <Stack.Screen name="VendorDetail" component={VendorDetailScreen} />
       <Stack.Screen name="TableBooking" component={TableBookingScreen} />
       <Stack.Screen name="EventBooking" component={EventBookingScreen} />
+      <Stack.Screen name="RoomReservation" component={RoomReservationScreen} />
       <Stack.Screen
         name="MyEventBookings"
         component={MyEventBookingsScreen}

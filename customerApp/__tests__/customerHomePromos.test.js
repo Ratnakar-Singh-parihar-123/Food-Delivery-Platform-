@@ -1,19 +1,15 @@
 jest.mock('../src/config/api', () => ({
+  API_BASE: 'http://localhost:9000/api/2026',
   SOCKET_BASE: 'http://localhost:9000',
 }));
 
 import {
-  CUSTOMER_HOME_PROMOS,
   mapCustomerBanners,
   toImagePromo,
 } from '../src/data/customerHomePromos';
 
 describe('customer home promotions', () => {
-  it('keeps the lower promotional carousel image-only', () => {
-    expect(CUSTOMER_HOME_PROMOS.every(slide => slide.type === 'image')).toBe(
-      true,
-    );
-
+  it('uses only supplied image or poster assets', () => {
     expect(
       toImagePromo({
         id: 'api-video',
@@ -26,6 +22,13 @@ describe('customer home promotions', () => {
       type: 'image',
       source: 'https://example.test/promo-poster.jpg',
     });
+    expect(
+      toImagePromo({
+        id: 'video-without-poster',
+        type: 'video',
+        source: 'https://example.test/promo.mp4',
+      }),
+    ).toBeNull();
   });
 
   it('maps customer image banners and their optional call to action', () => {
@@ -52,7 +55,7 @@ describe('customer home promotions', () => {
     });
   });
 
-  it('keeps a poster fallback for API-provided video slides', () => {
+  it('uses an API video poster as an image and omits video-only banners', () => {
     const [slide] = mapCustomerBanners([
       {
         id: 'video-banner',
@@ -63,9 +66,17 @@ describe('customer home promotions', () => {
 
     expect(slide).toMatchObject({
       id: 'video-banner',
-      type: 'video',
-      source: 'https://foodmitra.example/promo.mp4',
+      type: 'image',
+      source: expect.stringContaining('/uploads/video-poster.jpg'),
       poster: expect.stringContaining('/uploads/video-poster.jpg'),
     });
+    expect(
+      mapCustomerBanners([
+        {
+          id: 'video-without-poster',
+          video: 'https://foodmitra.example/promo.mp4',
+        },
+      ]),
+    ).toEqual([]);
   });
 });

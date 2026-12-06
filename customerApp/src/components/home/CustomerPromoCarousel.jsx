@@ -18,12 +18,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 
 import AppText from '../common/AppText';
 import { getBanners } from '../../api/customerApi';
-import {
-  CUSTOMER_HOME_PROMOS,
-  mapCustomerBanners,
-  toImagePromo,
-} from '../../data/customerHomePromos';
-import { getFoodFallbackImage } from '../../utils/foodImageHelper';
+import { mapCustomerBanners } from '../../data/customerHomePromos';
 
 const HORIZONTAL_GUTTER = 16;
 const ACTIVE_DOT_WIDTH = 20;
@@ -39,9 +34,7 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
     158,
     Math.min(174, Math.round(carouselWidth * 0.43)),
   );
-  const [slides, setSlides] = useState(() =>
-    CUSTOMER_HOME_PROMOS.map(toImagePromo),
-  );
+  const [slides, setSlides] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isInteracting, setIsInteracting] = useState(false);
   const [imageErrors, setImageErrors] = useState({});
@@ -56,8 +49,8 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
         const banners = response?.data?.banners;
         const customerBanners = mapCustomerBanners(
           Array.isArray(banners) ? banners : [],
-        ).map(toImagePromo);
-        if (isMounted && customerBanners.length > 0) {
+        );
+        if (isMounted) {
           listRef.current?.scrollToOffset({ offset: 0, animated: false });
           scrollX.setValue(0);
           setSlides(customerBanners);
@@ -114,9 +107,9 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
 
   const renderItem = useCallback(
     ({ item }) => {
-      const imageSource = resolveImageSource(
-        imageErrors[item.id] ? getFoodFallbackImage(item.title) : item.source,
-      );
+      const imageSource = imageErrors[item.id]
+        ? null
+        : resolveImageSource(item.source);
 
       return (
         <View
@@ -126,18 +119,20 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
           ]}
         >
           <View style={styles.slide}>
-            <Image
-              source={imageSource}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-              onError={() =>
-                setImageErrors(previous =>
-                  previous[item.id]
-                    ? previous
-                    : { ...previous, [item.id]: true },
-                )
-              }
-            />
+            {imageSource ? (
+              <Image
+                source={imageSource}
+                style={StyleSheet.absoluteFill}
+                resizeMode="cover"
+                onError={() =>
+                  setImageErrors(previous =>
+                    previous[item.id]
+                      ? previous
+                      : { ...previous, [item.id]: true },
+                  )
+                }
+              />
+            ) : null}
             {item.overlay !== false && (
               <LinearGradient
                 colors={['rgba(24,16,10,0.12)', 'rgba(24,16,10,0.78)']}

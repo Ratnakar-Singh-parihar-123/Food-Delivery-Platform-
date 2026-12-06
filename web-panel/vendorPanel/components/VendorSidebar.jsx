@@ -4,7 +4,6 @@ import {
   ShoppingBag,
   Utensils,
   Bell,
-  Store,
   Settings,
   LogOut,
   Star,
@@ -12,15 +11,17 @@ import {
   Award,
   ChevronLeft,
   X,
-  Users,
   IndianRupee,
   Layers,
   History,
-  Bike,
   Zap,
   CreditCard,
   ChefHat,
   CalendarDays,
+  MapPin,
+  FileText,
+  Percent,
+  Banknote,
 } from "lucide-react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -51,69 +52,64 @@ const buildImageUrl = (imagePath) => {
 
 const NAV_GROUPS = [
   {
-    title: "OPERATIONS",
+    title: "WORKSPACE",
     items: [
       { path: "/vendor/dashboard", label: "Dashboard", icon: LayoutDashboard },
       {
         path: "/vendor/new/orders",
-        label: "Live Orders",
+        label: "Live orders",
         icon: Zap,
-        badge: "Live",
       },
-      { path: "/vendor/all/orders", label: "All Orders", icon: ShoppingBag },
-      { path: "/vendor/preparing", label: "In Preparation", icon: ChefHat },
-      {
-        path: "/vendor/ready/and/pickup",
-        label: "Ready for Pickup",
-        icon: Bike,
-      },
-      { path: "/vendor/order/history", label: "Order History", icon: History },
+      { path: "/vendor/all/orders", label: "All orders", icon: ShoppingBag },
+      { path: "/vendor/preparing", label: "In preparation", icon: ChefHat },
+      { path: "/vendor/order/history", label: "Order history", icon: History },
     ],
   },
   {
-    title: "CATALOG & MENU",
+    title: "STORE",
     items: [
-      { path: "/vendor/menu", label: "Menu Items", icon: Utensils },
-      { path: "/vendor/add/categories", label: "My Categories", icon: Layers },
-      { path: "/vendor/popular/foods", label: "Popular Dishes", icon: Award },
+      { path: "/vendor/menu", label: "Menu management", icon: Utensils },
+      { path: "/vendor/add/categories", label: "Categories", icon: Layers },
+      { path: "/vendor/profile", label: "Store location & profile", icon: MapPin },
+      { path: "/vendor/popular/foods", label: "Popular items", icon: Award },
+      { path: "/vendor/menu-import", label: "Smart menu import", icon: FileText },
+      { path: "/vendor/service-areas", label: "Service areas", icon: MapPin, planned: true },
+      { path: "/vendor/rooms", label: "Room management", icon: MapPin },
     ],
   },
   {
-    title: "FINANCE & GROWTH",
+    title: "BOOKINGS & FINANCE",
     items: [
-      {
-        path: "/vendor/earnings",
-        label: "Earnings & Payouts",
-        icon: IndianRupee,
-      },
       {
         path: "/vendor/table-bookings",
-        label: "Reservation Setup",
+        label: "Table bookings",
         featureLabel: true,
         icon: CalendarDays,
       },
       {
         path: "/vendor/event-bookings",
-        label: "Event Packages",
+        label: "Birthday & event packages",
         icon: CalendarDays,
       },
       {
-        path: "/vendor/feature-subscriptions",
-        label: "Feature Plans",
-        icon: CalendarDays,
+        path: "/vendor/earnings",
+        label: "Earnings & payouts",
+        icon: IndianRupee,
       },
-      { path: "/vendor/customers", label: "Customers", icon: Users },
-      { path: "/vendor/reviews", label: "Ratings & Reviews", icon: Star },
+      { path: "/vendor/feature-subscriptions", label: "Feature plans", icon: CalendarDays },
+      { path: "/vendor/earnings", label: "COD reconciliation", icon: Banknote, planned: true },
+      { path: "/vendor/earnings", label: "Reports", icon: FileText, planned: true },
     ],
   },
   {
-    title: "SYSTEM & STORE",
+    title: "ENGAGEMENT & ACCOUNT",
     items: [
       { path: "/vendor/notifications", label: "Notifications", icon: Bell },
-      { path: "/vendor/profile", label: "Restaurant Profile", icon: Store },
-      { path: "/vendor/bank/details", label: "Bank Account", icon: CreditCard },
-      { path: "/vendor/settings", label: "Store Settings", icon: Settings },
-      { path: "/vendor/support", label: "Partner Support", icon: LifeBuoy },
+      { path: "/vendor/reviews", label: "Reviews", icon: Star },
+      { path: "/vendor/earnings", label: "Offers", icon: Percent, planned: true },
+      { path: "/vendor/bank/details", label: "Payout account", icon: CreditCard },
+      { path: "/vendor/settings", label: "Store settings", icon: Settings },
+      { path: "/vendor/support", label: "Profile & support", icon: LifeBuoy },
     ],
   },
 ];
@@ -247,11 +243,37 @@ export default function VendorSidebar({
 
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const isActive = location.pathname === item.path;
+                const isActive =
+                  location.pathname === item.path ||
+                  (item.path === "/vendor/all/orders" &&
+                    location.pathname.startsWith("/vendor/orders/"));
                 const label =
                   item.featureLabel && vendor?.tableBookingEnabled
                     ? "Table Reservations"
                     : item.label;
+
+                if (item.planned) {
+                  return (
+                    <div
+                      key={`${item.label}-${item.path}`}
+                      aria-disabled="true"
+                      title={`${label} — planned, not available yet`}
+                      className={`flex min-h-[42px] items-center rounded-xl text-xs font-semibold text-slate-400 ${
+                        showFull ? "gap-3 px-3" : "justify-center px-0"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0 text-slate-300" />
+                      {showFull ? (
+                        <>
+                          <span className="flex-1 truncate">{label}</span>
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                            Planned
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                }
 
                 return (
                   <motion.div
@@ -268,7 +290,7 @@ export default function VendorSidebar({
                           showFull ? "gap-3 px-3" : "justify-center px-0"
                         } ${
                           isActive
-                            ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white shadow-[0_6px_18px_-6px_rgba(249,115,22,0.45)]"
+                            ? "bg-[#df6345] text-white shadow-sm"
                             : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900"
                         }`
                       }

@@ -15,8 +15,18 @@ const orderItemSchema = new mongoose.Schema(
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
     totalPrice: { type: Number, required: true, min: 0 },
+    addonTotalPrice: { type: Number, min: 0, default: 0 },
     variant: { name: String, value: String },
-    addons: [{ name: String, price: { type: Number, min: 0, default: 0 } }],
+    addons: [
+      {
+        addonId: { type: String, default: "" },
+        name: { type: String, required: true, trim: true },
+        price: { type: Number, min: 0, default: 0 },
+        quantity: { type: Number, min: 1, max: 20, default: 1 },
+        required: { type: Boolean, default: false },
+      },
+    ],
+    customMessage: { type: String, default: "", maxlength: 300 },
   },
   { _id: false },
 );

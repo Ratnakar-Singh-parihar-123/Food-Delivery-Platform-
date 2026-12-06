@@ -5,6 +5,7 @@ import Admin from "../models/admin.js";
 import Vendor from "../models/vendor.js";
 import Customer from "../models/customer.js";
 import Rider from "../models/rider.js";
+import VendorAuthSession from "../models/VendorAuthSession.js";
 import TiffinHouse from "../models/TiffinHouse.js";
 
 const tokenTypes = {
@@ -104,7 +105,11 @@ export const socketAuth = async (socket, next) => {
       );
     }
 
-    const user = await config.Model.findById(userId);
+    const userQuery = config.Model.findById(userId);
+    const user =
+      tokenType === "vendor" && typeof userQuery?.select === "function"
+        ? await userQuery.select("+authVersion")
+        : await userQuery;
     if (!user) {
       return next(
         createAuthError(`${tokenType} account not found`, "ACCOUNT_NOT_FOUND"),
@@ -120,6 +125,29 @@ export const socketAuth = async (socket, next) => {
       return next(
         createAuthError(`${tokenType} account inactive`, "ACCOUNT_INACTIVE"),
       );
+    }
+    if (tokenType === "vendor") {
+      if (Number(decoded.authVersion || 0) !== Number(user.authVersion || 0)) {
+        return next(
+          createAuthError("Vendor session has been revoked", "SESSION_REVOKED"),
+        );
+      }
+      if (decoded.jti) {
+        const activeSession = await VendorAuthSession.exists({
+          vendorId: user._id,
+          jti: decoded.jti,
+          revokedAt: null,
+          expiresAt: { $gt: new Date() },
+        });
+        if (!activeSession) {
+          return next(
+            createAuthError(
+              "Vendor session has been revoked or expired",
+              "SESSION_REVOKED",
+            ),
+          );
+        }
+      }
     }
 
     socket.user = user;

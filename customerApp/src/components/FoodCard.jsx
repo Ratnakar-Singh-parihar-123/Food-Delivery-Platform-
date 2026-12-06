@@ -13,7 +13,7 @@ import LinearGradient from 'react-native-linear-gradient';
 
 import AppText from './common/AppText';
 import DietaryBadge from './DietaryBadge';
-import { getFoodItemImageUri, resolveFoodItemImage } from '../utils/foodImageHelper';
+import { getFoodItemImageUri } from '../utils/foodImageHelper';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getCartItemIdentity } from '../context/AppUIContext';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -179,8 +179,11 @@ export default function FoodCard({
 
   // — image —
   const imageUri = getFoodItemImageUri(food) || getFoodItemImageUri(item);
-  const fallbackUri = resolveFoodItemImage(item);
-  const finalImageUri = imageFailed ? fallbackUri : (imageUri || fallbackUri);
+  const finalImageUri = imageFailed ? null : imageUri;
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [imageUri]);
 
   const isVeg = getFoodIsVegetarian(food) ?? getFoodIsVegetarian(item);
   const name = food?.name || item?.name || 'Dish';

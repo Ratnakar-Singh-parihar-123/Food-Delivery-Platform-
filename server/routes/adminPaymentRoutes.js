@@ -7,11 +7,13 @@ import {
   getPaymentOverview,
   getVendorSettlements,
   processVendorSettlement,
+  reconcileVendorSettlementStatus,
   getRiderEarnings,
   getRiderPayouts,
   approveRiderPayout,
   processRiderPayout,
   getRiderCashRemittances,
+  getRiderCashReport,
   confirmRiderCashRemittance,
   rejectRiderCashRemittance,
   getRefunds,
@@ -21,17 +23,39 @@ import {
   getPaymentAnalytics,
 } from "../controllers/adminPaymentController.js";
 import {
+  getFinanceDashboard,
+  getFinancePayments,
+  getFinanceCommission,
+  getFinanceReconciliation,
+  getFinanceReport,
+} from "../controllers/adminFinanceController.js";
+import {
   approveEventSettlement,
   cancelEventSettlement,
   getAdminEventSettlements,
   processEventSettlement,
 } from "../controllers/eventSettlementController.js";
+import {
+  getAdminRoomReservationSettlements,
+  processRoomReservationSettlement,
+} from "../controllers/roomReservationSettlementController.js";
 
 const router = express.Router();
 router.use(protectAdmin, requireAdminPermission("payments:read"));
 
 router.get("/overview", getPaymentOverview);
+router.get("/finance/overview", getFinanceDashboard);
+router.get("/finance/payments", getFinancePayments);
+router.get("/finance/commission", getFinanceCommission);
+router.get("/finance/reconciliation", getFinanceReconciliation);
+router.get("/finance/reports", getFinanceReport);
 router.get("/event-settlements", getAdminEventSettlements);
+router.get("/room-reservation-settlements", getAdminRoomReservationSettlements);
+router.post(
+  "/room-reservation-settlements/:settlementId/process",
+  requireAdminPermission("payments:manage"),
+  processRoomReservationSettlement,
+);
 router.post(
   "/event-settlements/:settlementId/approve",
   requireAdminPermission("payments:manage"),
@@ -53,6 +77,11 @@ router.post(
   requireAdminPermission("payments:manage"),
   processVendorSettlement,
 );
+router.post(
+  "/vendor-settlements/:settlementId/reconcile",
+  requireAdminPermission("payments:manage"),
+  reconcileVendorSettlementStatus,
+);
 router.get("/rider-earnings", getRiderEarnings);
 router.get("/rider-payouts", getRiderPayouts);
 router.post(
@@ -61,6 +90,7 @@ router.post(
   approveRiderPayout,
 );
 router.get("/rider-cash-remittances", getRiderCashRemittances);
+router.get("/rider-cod/report", getRiderCashReport);
 router.post(
   "/rider-cash-remittances/:remittanceId/confirm",
   requireAdminPermission("payments:manage"),

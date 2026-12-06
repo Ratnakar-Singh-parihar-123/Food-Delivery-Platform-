@@ -133,8 +133,15 @@ function ItemFormModal({
   });
 
   const [imagePreview, setImagePreview] = useState("");
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
+  const [addOns, setAddOns] = useState([]);
+  const [birthdayPackage, setBirthdayPackage] = useState({
+    enabled: false,
+    allowCustomMessage: false,
+    maxCustomMessageLength: 120,
+  });
 
   // Drag-and-drop & Category selection states
   const [draggedCategory, setDraggedCategory] = useState(null);
@@ -219,7 +226,21 @@ function ItemFormModal({
         isVeg:
           typeof item.isVeg === "boolean" ? String(item.isVeg) : "",
       });
+      setAddOns((item.addOns || []).map((addOn) => ({
+        _id: addOn._id,
+        name: addOn.name || "",
+        price: String(addOn.price ?? ""),
+        required: Boolean(addOn.required),
+        maxQuantity: Number(addOn.maxQuantity || 1),
+        isAvailable: addOn.isAvailable !== false,
+      })));
+      setBirthdayPackage({
+        enabled: Boolean(item.birthdayPackage?.enabled),
+        allowCustomMessage: Boolean(item.birthdayPackage?.allowCustomMessage),
+        maxCustomMessageLength: Number(item.birthdayPackage?.maxCustomMessageLength || 120),
+      });
       setImagePreview(item.image ? buildImageUrl(item.image) : "");
+      setRemoveExistingImage(false);
     } else {
       setFormData({
         name: "",
@@ -232,7 +253,14 @@ function ItemFormModal({
         preparationTime: 15,
         isVeg: "",
       });
+      setAddOns([]);
+      setBirthdayPackage({
+        enabled: false,
+        allowCustomMessage: false,
+        maxCustomMessageLength: 120,
+      });
       setImagePreview("");
+      setRemoveExistingImage(false);
     }
   }, [item]);
 
@@ -395,6 +423,7 @@ function ItemFormModal({
         return;
       }
       setFormData((prev) => ({ ...prev, image: file }));
+      setRemoveExistingImage(false);
       const reader = new FileReader();
       reader.onload = (ev) => setImagePreview(ev.target.result);
       reader.readAsDataURL(file);
@@ -404,6 +433,7 @@ function ItemFormModal({
   const removeImage = () => {
     setFormData((prev) => ({ ...prev, image: null }));
     setImagePreview("");
+    setRemoveExistingImage(Boolean(item?.image));
   };
 
   // Submit form
@@ -437,8 +467,28 @@ function ItemFormModal({
       submitData.append("isAvailable", formData.isAvailable);
       submitData.append("preparationTime", formData.preparationTime || 15);
       submitData.append("isVeg", formData.isVeg);
+      submitData.append(
+        "addOns",
+        JSON.stringify(
+          addOns.map((addOn) => ({
+            ...(addOn._id ? { _id: addOn._id } : {}),
+            name: addOn.name.trim(),
+            price: Number(addOn.price),
+            required: addOn.required,
+            maxQuantity: Number(addOn.maxQuantity),
+            isAvailable: addOn.isAvailable,
+          })),
+        ),
+      );
+      submitData.append(
+        "birthdayPackage",
+        JSON.stringify(birthdayPackage),
+      );
       if (formData.image instanceof File) {
         submitData.append("image", formData.image);
+      }
+      if (removeExistingImage) {
+        submitData.append("removeImage", "true");
       }
 
       await onSave(submitData);
@@ -800,6 +850,109 @@ function ItemFormModal({
               Unspecified dishes won’t appear while a customer’s Veg Filter is on.
             </p>
           </div>
+
+          <section className="space-y-3 rounded-2xl border border-orange-100 bg-orange-50/40 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">Birthday package add-ons</h3>
+                <p className="text-[11px] text-slate-500">The server recalculates add-on prices at checkout.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddOns((current) => [...current, {
+                  name: "",
+                  price: "",
+                  required: false,
+                  maxQuantity: 1,
+                  isAvailable: true,
+                }])}
+                className="rounded-lg border border-orange-200 bg-white px-3 py-2 text-xs font-bold text-orange-700"
+              >
+                Add option
+              </button>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <input
+                type="checkbox"
+                checked={birthdayPackage.enabled}
+                onChange={(event) => setBirthdayPackage((current) => ({
+                  ...current,
+                  enabled: event.target.checked,
+                  allowCustomMessage: event.target.checked && current.allowCustomMessage,
+                }))}
+              />
+              Mark this product as a birthday package
+            </label>
+            {birthdayPackage.enabled && (
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={birthdayPackage.allowCustomMessage}
+                  onChange={(event) => setBirthdayPackage((current) => ({
+                    ...current,
+                    allowCustomMessage: event.target.checked,
+                  }))}
+                />
+                Allow a customer cake message
+              </label>
+            )}
+            {birthdayPackage.allowCustomMessage && (
+              <label className="block text-xs font-semibold text-slate-700">
+                Maximum message length
+                <input
+                  type="number"
+                  min="1"
+                  max="300"
+                  value={birthdayPackage.maxCustomMessageLength}
+                  onChange={(event) => setBirthdayPackage((current) => ({
+                    ...current,
+                    maxCustomMessageLength: event.target.value,
+                  }))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2"
+                />
+              </label>
+            )}
+            {addOns.map((addOn, index) => (
+              <div key={addOn._id || `new-${index}`} className="grid gap-2 rounded-xl border border-orange-100 bg-white p-3 sm:grid-cols-[1fr_110px_100px_auto]">
+                <input
+                  value={addOn.name}
+                  onChange={(event) => setAddOns((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item))}
+                  maxLength={60}
+                  placeholder="Candles, topper, greeting card"
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={addOn.price}
+                  onChange={(event) => setAddOns((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, price: event.target.value } : item))}
+                  placeholder="Price ₹"
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                />
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  value={addOn.maxQuantity}
+                  onChange={(event) => setAddOns((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, maxQuantity: event.target.value } : item))}
+                  aria-label="Maximum add-on quantity"
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                />
+                <button type="button" onClick={() => setAddOns((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="rounded-lg px-2 text-red-600" aria-label="Remove add-on">
+                  <X className="h-4 w-4" />
+                </button>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-600 sm:col-span-4">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(addOn.required)}
+                    onChange={(event) => setAddOns((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, required: event.target.checked } : item))}
+                  />
+                  Required in every order
+                </label>
+              </div>
+            ))}
+          </section>
 
           {/* Image Upload Area */}
           <div>

@@ -5,6 +5,7 @@ import VendorSettlement from "../models/VendorSettlement.js";
 import RiderEarning from "../models/RiderEarning.js";
 import RiderPayout from "../models/RiderPayout.js";
 import Rider from "../models/rider.js";
+import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
 import FinancialLedger from "../models/FinancialLedger.js";
 import EventBooking from "../models/EventBooking.js";
@@ -22,6 +23,14 @@ import {
 import Razorpay from "razorpay";
 import mongoose from "mongoose";
 import { materializeEventSettlements } from "../services/eventSettlementService.js";
+import {
+  initiateVendorSettlement,
+  reconcileVendorSettlement,
+} from "../services/vendorSettlementService.js";
+import {
+  approveRiderCashDeposit,
+  rejectRiderCashDeposit,
+} from "../services/riderFinancialService.js";
 
 const toNumber = (value) => Number(value || 0);
 
@@ -248,13 +257,41 @@ export const getPaymentOverview = asyncHandler(async (req, res) => {
 export const getVendorSettlements = asyncHandler(async (req, res) => {
   const { status, vendorId } = req.query;
   const filter = {};
-  if (status) filter.status = status;
-  if (vendorId) filter.vendorId = vendorId;
-
-  const settlements = await VendorSettlement.find(filter)
-    .populate("orderId", "orderNumber status pricing")
-    .sort({ createdAt: -1 })
-    .lean();
+  const allowedStatuses = [
+    "pending",
+    "eligible",
+    "processing",
+    "paid",
+    "failed",
+    "held",
+    "reversed",
+    "partially_reversed",
+  ];
+  if (status) {
+    if (!allowedStatuses.includes(status)) {
+      throw new ApiError(400, "Invalid settlement status");
+    }
+    filter.status = status;
+  }
+  if (vendorId) {
+    if (!mongoose.isValidObjectId(vendorId)) {
+      throw new ApiError(400, "Invalid vendorId");
+    }
+    filter.vendorId = new mongoose.Types.ObjectId(vendorId);
+  }
+  const dateMatch = getDateMatch(req.query.startDate, req.query.endDate);
+  if (dateMatch.createdAt) filter.createdAt = dateMatch.createdAt;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
+  const [settlements, total] = await Promise.all([
+    VendorSettlement.find(filter)
+      .populate("orderId", "orderNumber status pricing")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    VendorSettlement.countDocuments(filter),
+  ]);
   const vendorIds = settlements
     .filter((settlement) => settlement.vendorType !== "tiffinHouse")
     .map((settlement) => settlement.vendorId);
@@ -282,7 +319,10 @@ export const getVendorSettlements = asyncHandler(async (req, res) => {
 
   res.status(200).json({
     success: true,
-    data: { settlements: populatedSettlements },
+    data: {
+      settlements: populatedSettlements,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
   });
 });
 
@@ -325,6 +365,7 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
       },
     ]),
     VendorSettlement.find({ vendorId })
+      .select("-attempts.linkedAccountId")
       .sort({ createdAt: -1 })
       .limit(10)
       .populate("orderId", "orderNumber status"),
@@ -354,10 +395,32 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
           platformCommission: { $sum: "$commission" },
           refundDeductions: { $sum: "$vendorRefundAmount" },
           netEarnings: { $sum: "$netPayable" },
+          gatewayFeesPaise: {
+            $sum: { $ifNull: ["$gatewayFeePaise", 0] },
+          },
+          routeFeesPaise: {
+            $sum: {
+              $reduce: {
+                input: { $ifNull: ["$attempts", []] },
+                initialValue: 0,
+                in: {
+                  $add: ["$$value", { $ifNull: ["$$this.routeFeePaise", 0] }],
+                },
+              },
+            },
+          },
         },
       },
     ]),
   ]);
+  const recentWithRouteFees = recent.map((settlement) => {
+    const row = settlement.toObject();
+    row.routeFeePaise = (row.attempts || []).reduce(
+      (total, attempt) => total + Number(attempt.routeFeePaise || 0),
+      0,
+    );
+    return row;
+  });
 
   const summaryMap = Object.fromEntries(
     summary.map((item) => [
@@ -378,7 +441,7 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
     success: true,
     data: {
       summary: summaryMap,
-      recent,
+      recent: recentWithRouteFees,
       dailyHistory,
       metrics: {
         grossSales: Number(financialTotals[0]?.grossSales || 0),
@@ -386,6 +449,10 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
           financialTotals[0]?.platformCommission || 0,
         ),
         refundDeductions: Number(financialTotals[0]?.refundDeductions || 0),
+        gatewayFees:
+          (Number(financialTotals[0]?.gatewayFeesPaise || 0) +
+            Number(financialTotals[0]?.routeFeesPaise || 0)) /
+          100,
         netEarnings: Number(financialTotals[0]?.netEarnings || 0),
         today: aggregateStatuses(Object.keys(summaryMap), "today"),
         thisWeek: aggregateStatuses(Object.keys(summaryMap), "thisWeek"),
@@ -405,179 +472,70 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
 
 export const processVendorSettlement = asyncHandler(async (req, res) => {
   const { settlementId } = req.params;
-  const candidateSettlement = await VendorSettlement.findById(settlementId);
-  if (!candidateSettlement) throw new ApiError(404, "Settlement not found");
-  if (!["eligible", "failed"].includes(candidateSettlement.status)) {
-    throw new ApiError(400, "Settlement is not eligible for processing");
-  }
-  const settlementOrder = await Order.findById(candidateSettlement.orderId)
-    .select("status")
-    .lean();
-  if (settlementOrder?.status !== "delivered") {
-    throw new ApiError(
-      409,
-      "Settlement cannot be processed before delivery is confirmed",
-    );
-  }
+  const result = await initiateVendorSettlement({
+    settlementId,
+    processedBy: req.admin?._id || null,
+  });
+  const { settlement, transfer, initiated } = result;
+  const paid = settlement?.status === "paid";
 
-  const gateway = getRazorpayGatewayStatus();
-  if (!gateway.configured) {
-    const settlement = await VendorSettlement.findOneAndUpdate(
-      { _id: settlementId, status: { $in: ["eligible", "failed"] } },
-      {
-        $set: {
-          failureReason: "Razorpay credentials are not configured",
-          updatedAt: new Date(),
-        },
-      },
-      { new: true },
-    );
-    if (!settlement) {
-      const existing = await VendorSettlement.findById(settlementId);
-      if (!existing) throw new ApiError(404, "Settlement not found");
-      throw new ApiError(400, "Settlement is not eligible for processing");
-    }
-
-    await createAuditLog({
-      actor: {
-        id: req.admin?._id || settlement.vendorId,
-        type: req.admin ? "admin" : "system",
-        name: req.admin?.name || "system",
-        email: req.admin?.email || "",
-      },
-      action: "payment",
-      module: "payment",
-      target: { id: settlement._id, type: "settlement", name: "Vendor settlement" },
-      description: "Vendor settlement queued because provider transfer configuration is missing",
-      req,
-    });
-
-    return res.status(202).json({
-      success: true,
-      message: "Settlement remains eligible; no provider transfer was initiated.",
-      data: { settlement },
-    });
-  }
-
-  const Entity =
-    candidateSettlement.vendorType === "tiffinHouse" ? TiffinHouse : Vendor;
-  const vendor = await Entity.findById(candidateSettlement.vendorId)
-    .select(
-      "+razorpayLinkedAccountId razorpayLinkedAccountVerified bankDetails.isVerified",
-    )
-    .lean();
-  if (
-    !vendor?.razorpayLinkedAccountId ||
-    !vendor.razorpayLinkedAccountVerified ||
-    !vendor.bankDetails?.isVerified
-  ) {
-    const settlement = await VendorSettlement.findById(settlementId);
-    return res.status(202).json({
-      success: true,
-      message:
-        "Settlement remains eligible until the vendor's Razorpay linked account and bank verification are confirmed.",
-      data: { settlement },
-    });
-  }
-
-  let settlement = await VendorSettlement.findOneAndUpdate(
-    { _id: settlementId, status: { $in: ["eligible", "failed"] } },
-    {
-      $set: {
-        status: "processing",
-        failureReason: "",
-        processedAt: null,
-        processedBy: req.admin?._id || null,
-        updatedAt: new Date(),
-      },
+  await createAuditLog({
+    actor: {
+      id: req.admin?._id || settlement.vendorId,
+      type: req.admin ? "admin" : "system",
+      name: req.admin?.name || "system",
+      email: req.admin?.email || "",
     },
-    { new: true },
-  );
-  if (!settlement) {
-    const existing = await VendorSettlement.findById(settlementId);
-    if (!existing) throw new ApiError(404, "Settlement not found");
-    throw new ApiError(400, "Settlement is not eligible for processing");
-  }
-  await FinancialLedger.updateOne(
-    { orderId: settlement.orderId },
-    { $set: { settlementStatus: "processing", updatedAt: new Date() } },
-  );
+    action: "payment",
+    module: "payment",
+    target: { id: settlement._id, type: "settlement", name: "Vendor settlement" },
+    description: paid
+      ? "Vendor settlement confirmed by the payment provider"
+      : initiated
+        ? "Vendor transfer initiated; awaiting provider confirmation"
+        : "Vendor settlement held pending Route and payment verification",
+    req,
+  });
 
-  try {
-    const razorpay = new Razorpay({
-      key_id: process.env.RAZORPAY_KEY_ID,
-      key_secret: process.env.RAZORPAY_KEY_SECRET,
-    });
+  res.status(paid ? 200 : 202).json({
+    success: true,
+    message: paid
+      ? "Vendor settlement confirmed by the payment provider"
+      : initiated
+        ? "Vendor transfer initiated; awaiting provider confirmation"
+        : "Settlement held; no provider transfer was initiated.",
+    data: { settlement, transfer },
+  });
+});
 
-    const transfer = await razorpay.transfers.create({
-      account: vendor.razorpayLinkedAccountId,
-      amount: Math.round(Number(settlement.netPayable || 0) * 100),
-      currency: "INR",
-      mode: "NEFT",
-      purpose: "payout",
-      reference_id: String(settlement._id),
-      narration: `Vendor settlement for ${String(settlement.vendorId)}`,
-    });
-
-    settlement.transferId = transfer.id;
-    settlement.failureReason = "";
-    await settlement.save();
-
-    if (transfer.status === "processed") {
-      settlement =
-        (await VendorSettlement.findOneAndUpdate(
-          { _id: settlement._id, transferId: transfer.id, status: "processing" },
-          {
-            $set: {
-              status: "paid",
-              processedAt: new Date(),
-              failureReason: "",
-              updatedAt: new Date(),
-            },
-          },
-          { new: true },
-        )) || settlement;
-      await FinancialLedger.updateOne(
-        { orderId: settlement.orderId },
-        { $set: { settlementStatus: "paid", updatedAt: new Date() } },
-      );
-    }
-
-    await createAuditLog({
-      actor: {
-        id: req.admin?._id || settlement.vendorId,
-        type: req.admin ? "admin" : "system",
-        name: req.admin?.name || "system",
-        email: req.admin?.email || "",
-      },
-      action: "payment",
-      module: "payment",
-      target: { id: settlement._id, type: "settlement", name: "Vendor settlement" },
-      description:
-        settlement.status === "paid"
-          ? "Vendor settlement confirmed by the payment provider"
-          : "Vendor transfer initiated; awaiting provider confirmation",
-      req,
-    });
-
-    res
-      .status(settlement.status === "paid" ? 200 : 202)
-      .json({
-        success: true,
-        message:
-          settlement.status === "paid"
-            ? "Vendor settlement confirmed by the payment provider"
-            : "Vendor transfer initiated; awaiting provider confirmation",
-        data: { settlement, transfer },
-      });
-  } catch (error) {
-    settlement.status = "processing";
-    settlement.failureReason = error?.message || "Settlement processing failed";
-    settlement.processedBy = req.admin?._id || null;
-    await settlement.save();
-
-    throw new ApiError(502, settlement.failureReason);
-  }
+export const reconcileVendorSettlementStatus = asyncHandler(async (req, res) => {
+  const { settlement, matchedTransfers } = await reconcileVendorSettlement({
+    settlementId: req.params.settlementId,
+  });
+  await createAuditLog({
+    actor: {
+      id: req.admin?._id,
+      type: "admin",
+      name: req.admin?.name || "Administrator",
+      email: req.admin?.email || "",
+    },
+    action: "read",
+    module: "payment",
+    target: { id: settlement._id, type: "settlement", name: "Vendor settlement" },
+    description:
+      matchedTransfers > 0
+        ? "Vendor settlement status reconciled with Razorpay"
+        : "Razorpay reconciliation found no matching transfer; settlement remains unchanged",
+    req,
+  });
+  res.json({
+    success: true,
+    message:
+      matchedTransfers > 0
+        ? "Settlement reconciled with Razorpay."
+        : "No matching transfer was found. Settlement remains unchanged and is not safe to retry.",
+    data: { settlement, matchedTransfers },
+  });
 });
 
 // Rider Earnings & Payouts
@@ -647,54 +605,290 @@ export const processRiderPayout = asyncHandler(async (req, res) => {
 
 export const getRiderCashRemittances = asyncHandler(async (req, res) => {
   const filter = {};
-  if (req.query.status) filter.status = req.query.status;
-  if (req.query.riderId) filter.riderId = req.query.riderId;
-  const remittances = await RiderCashRemittance.find(filter)
-    .populate("riderId", "firstName lastName phone")
+  const allowedStatuses = ["pending", "processing", "confirmed", "rejected"];
+  if (req.query.status) {
+    if (!allowedStatuses.includes(req.query.status)) {
+      throw new ApiError(400, "Invalid rider deposit status");
+    }
+    filter.status = req.query.status;
+  }
+  if (req.query.riderId) {
+    if (!mongoose.isValidObjectId(req.query.riderId)) {
+      throw new ApiError(400, "Invalid riderId");
+    }
+    filter.riderId = req.query.riderId;
+  }
+  const dateMatch = getDateMatch(req.query.startDate, req.query.endDate);
+  if (dateMatch.createdAt) filter.createdAt = dateMatch.createdAt;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
+  const [remittances, total] = await Promise.all([
+    RiderCashRemittance.find(filter)
+      .populate(
+        "riderId",
+        "firstName lastName phone cashOutstandingPaise cashRemittancePendingPaise",
+      )
     .populate("processedBy", "firstName lastName email")
     .sort({ createdAt: -1 })
-    .limit(Math.min(Number(req.query.limit) || 100, 200));
-  res.json({ success: true, data: { remittances } });
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .populate({
+        path: "allocations.collectionId",
+        select: "orderId amountPaise remittedAmountPaise",
+        populate: { path: "orderId", select: "orderNumber" },
+      })
+      .lean(),
+    RiderCashRemittance.countDocuments(filter),
+  ]);
+  const riderIds = [
+    ...new Set(
+      remittances
+        .filter((item) => item.status === "pending")
+        .map((item) => String(item.riderId?._id || item.riderId)),
+    ),
+  ];
+  const openCollections = riderIds.length
+    ? await RiderCashCollection.find({
+        riderId: { $in: riderIds },
+        status: "collected",
+      })
+        .populate("orderId", "orderNumber")
+        .sort({ collectedAt: 1 })
+        .lean()
+    : [];
+  const collectionsByRider = new Map();
+  for (const collection of openCollections) {
+    const key = String(collection.riderId);
+    const rows = collectionsByRider.get(key) || [];
+    rows.push({
+      orderId: collection.orderId?._id,
+      orderNumber: collection.orderId?.orderNumber,
+      outstandingPaise:
+        collection.amountPaise - Number(collection.remittedAmountPaise || 0),
+    });
+    collectionsByRider.set(key, rows);
+  }
+  const enriched = remittances.map((item) => ({
+    ...item,
+    openCollections:
+      item.status === "pending"
+        ? collectionsByRider.get(String(item.riderId?._id || item.riderId)) || []
+        : [],
+  }));
+  res.json({
+    success: true,
+    data: {
+      remittances: enriched,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
+});
+
+export const getRiderCashReport = asyncHandler(async (req, res) => {
+  const dateMatch = getDateMatch(req.query.startDate, req.query.endDate);
+  if (req.query.riderId && !mongoose.isValidObjectId(req.query.riderId)) {
+    throw new ApiError(400, "Invalid riderId");
+  }
+  if (req.query.orderId && !mongoose.isValidObjectId(req.query.orderId)) {
+    throw new ApiError(400, "Invalid orderId");
+  }
+  const riderId = req.query.riderId
+    ? new mongoose.Types.ObjectId(req.query.riderId)
+    : null;
+  const orderId = req.query.orderId
+    ? new mongoose.Types.ObjectId(req.query.orderId)
+    : null;
+  const collectionFilter = {
+    status: { $in: ["collected", "remitted"] },
+  };
+  if (riderId) collectionFilter.riderId = riderId;
+  if (orderId) collectionFilter.orderId = orderId;
+  if (dateMatch.createdAt) collectionFilter.collectedAt = dateMatch.createdAt;
+
+  const depositFilter = {};
+  if (riderId) depositFilter.riderId = riderId;
+  if (dateMatch.createdAt) depositFilter.createdAt = dateMatch.createdAt;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
+  const skip = (page - 1) * limit;
+  const [collections, total, collectionTotals, byRider, depositTotals, dailyCollections, dailyDeposits] =
+    await Promise.all([
+      RiderCashCollection.find(collectionFilter)
+        .populate("riderId", "firstName lastName phone")
+        .populate("orderId", "orderNumber payment.method pricing.grandTotal")
+        .sort({ collectedAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      RiderCashCollection.countDocuments(collectionFilter),
+      RiderCashCollection.aggregate([
+        { $match: collectionFilter },
+        {
+          $group: {
+            _id: null,
+            collectedPaise: { $sum: "$amountPaise" },
+            outstandingPaise: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "remitted"] },
+                  0,
+                  {
+                    $max: [
+                      {
+                        $subtract: [
+                          "$amountPaise",
+                          { $ifNull: ["$remittedAmountPaise", 0] },
+                        ],
+                      },
+                      0,
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      RiderCashCollection.aggregate([
+        { $match: collectionFilter },
+        {
+          $group: {
+            _id: "$riderId",
+            collectedPaise: { $sum: "$amountPaise" },
+            outstandingPaise: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "remitted"] },
+                  0,
+                  {
+                    $max: [
+                      {
+                        $subtract: [
+                          "$amountPaise",
+                          { $ifNull: ["$remittedAmountPaise", 0] },
+                        ],
+                      },
+                      0,
+                    ],
+                  },
+                ],
+              },
+            },
+            orderCount: { $sum: 1 },
+          },
+        },
+        { $sort: { outstandingPaise: -1, collectedPaise: -1 } },
+      ]),
+      RiderCashRemittance.aggregate([
+        { $match: depositFilter },
+        {
+          $group: {
+            _id: "$status",
+            count: { $sum: 1 },
+            amountPaise: { $sum: "$amountPaise" },
+          },
+        },
+      ]),
+      RiderCashCollection.aggregate([
+        { $match: collectionFilter },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: "%Y-%m-%d",
+                date: "$collectedAt",
+                timezone: "UTC",
+              },
+            },
+            amountPaise: { $sum: "$amountPaise" },
+            orders: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]),
+      RiderCashRemittance.aggregate([
+        { $match: depositFilter },
+        {
+          $group: {
+            _id: {
+              date: {
+                $dateToString: {
+                  format: "%Y-%m-%d",
+                  date: "$createdAt",
+                  timezone: "UTC",
+                },
+              },
+              status: "$status",
+            },
+            amountPaise: { $sum: "$amountPaise" },
+            deposits: { $sum: 1 },
+          },
+        },
+        { $sort: { "_id.date": 1, "_id.status": 1 } },
+      ]),
+    ]);
+
+  const riderIds = byRider.map((entry) => entry._id);
+  const riders = riderIds.length
+    ? await Rider.find({ _id: { $in: riderIds } })
+        .select("firstName lastName phone")
+        .lean()
+    : [];
+  const ridersById = new Map(riders.map((rider) => [String(rider._id), rider]));
+  const depositSummary = Object.fromEntries(
+    depositTotals.map((entry) => [
+      entry._id,
+      { count: entry.count, amountPaise: entry.amountPaise },
+    ]),
+  );
+  const totals = collectionTotals[0] || {
+    collectedPaise: 0,
+    outstandingPaise: 0,
+  };
+
+  res.json({
+    success: true,
+    data: {
+      summary: {
+        collectedPaise: Number(totals.collectedPaise || 0),
+        outstandingPaise: Number(totals.outstandingPaise || 0),
+        pendingDepositPaise: Number(depositSummary.pending?.amountPaise || 0),
+        verifiedDepositPaise: Number(depositSummary.confirmed?.amountPaise || 0),
+        rejectedDepositPaise: Number(depositSummary.rejected?.amountPaise || 0),
+      },
+      depositSummary,
+      byRider: byRider.map((entry) => ({
+        ...entry,
+        rider: ridersById.get(String(entry._id)) || null,
+      })),
+      dailyCollections,
+      dailyDeposits,
+      collections: collections.map((entry) => ({
+        ...entry,
+        outstandingPaise:
+          entry.status === "remitted"
+            ? 0
+            : Math.max(
+                entry.amountPaise - Number(entry.remittedAmountPaise || 0),
+                0,
+              ),
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit),
+      },
+    },
+  });
 });
 
 export const confirmRiderCashRemittance = asyncHandler(async (req, res) => {
-  const { remittanceId } = req.params;
-  const remittance = await RiderCashRemittance.findOneAndUpdate(
-    { _id: remittanceId, status: "pending" },
-    { $set: { status: "processing", processedBy: req.admin._id } },
-    { new: true },
-  );
-  if (!remittance) {
-    throw new ApiError(409, "Remittance is missing or is no longer pending");
-  }
-
+  const remittance = await approveRiderCashDeposit({
+    remittanceId: req.params.remittanceId,
+    processedBy: req.admin._id,
+  });
   const amountPaise = remittance.amountPaise;
-  const balanceUpdate = await Rider.updateOne(
-    {
-      _id: remittance.riderId,
-      cashOutstandingPaise: { $gte: amountPaise },
-      cashCollectedPaise: { $gte: amountPaise },
-      cashRemittancePendingPaise: { $gte: amountPaise },
-    },
-    {
-      $inc: {
-        cashOutstandingPaise: -amountPaise,
-        cashCollectedPaise: -amountPaise,
-        cashRemittancePendingPaise: -amountPaise,
-      },
-    },
-  );
-  if (balanceUpdate.modifiedCount !== 1) {
-    await RiderCashRemittance.updateOne(
-      { _id: remittance._id, status: "processing" },
-      { $set: { status: "pending", processedBy: null } },
-    );
-    throw new ApiError(409, "Rider cash balances do not cover this remittance");
-  }
-
-  remittance.status = "confirmed";
-  remittance.processedAt = new Date();
-  await remittance.save();
   await createAuditLog({
     actor: {
       id: req.admin._id,
@@ -716,35 +910,11 @@ export const rejectRiderCashRemittance = asyncHandler(async (req, res) => {
   if (reason.length < 5) {
     throw new ApiError(400, "A rejection reason of at least 5 characters is required");
   }
-  const remittance = await RiderCashRemittance.findOneAndUpdate(
-    { _id: req.params.remittanceId, status: "pending" },
-    {
-      $set: {
-        status: "rejected",
-        processedBy: req.admin._id,
-        processedAt: new Date(),
-        failureReason: reason,
-      },
-    },
-    { new: true },
-  );
-  if (!remittance) {
-    throw new ApiError(409, "Remittance is missing or is no longer pending");
-  }
-  const balanceUpdate = await Rider.updateOne(
-    {
-      _id: remittance.riderId,
-      cashRemittancePendingPaise: { $gte: remittance.amountPaise },
-    },
-    { $inc: { cashRemittancePendingPaise: -remittance.amountPaise } },
-  );
-  if (balanceUpdate.modifiedCount !== 1) {
-    await RiderCashRemittance.updateOne(
-      { _id: remittance._id, status: "rejected" },
-      { $set: { status: "pending", processedBy: null, processedAt: null } },
-    );
-    throw new ApiError(409, "Could not release the pending remittance balance");
-  }
+  const remittance = await rejectRiderCashDeposit({
+    remittanceId: req.params.remittanceId,
+    processedBy: req.admin._id,
+    reason,
+  });
   await createAuditLog({
     actor: {
       id: req.admin._id,
@@ -765,13 +935,39 @@ export const rejectRiderCashRemittance = asyncHandler(async (req, res) => {
 export const getRefunds = asyncHandler(async (req, res) => {
   const { status, orderId } = req.query;
   const filter = {};
-  if (status) filter.status = status;
-  if (orderId) filter.orderId = orderId;
-
-  const refunds = await Refund.find(filter)
-    .populate("orderId")
-    .sort({ createdAt: -1 });
-  res.status(200).json({ success: true, data: { refunds } });
+  const allowedStatuses = ["requested", "processing", "completed", "failed"];
+  if (status) {
+    if (!allowedStatuses.includes(status)) {
+      throw new ApiError(400, "Invalid refund status");
+    }
+    filter.status = status;
+  }
+  if (orderId) {
+    if (!mongoose.isValidObjectId(orderId)) {
+      throw new ApiError(400, "Invalid orderId");
+    }
+    filter.orderId = new mongoose.Types.ObjectId(orderId);
+  }
+  const dateMatch = getDateMatch(req.query.startDate, req.query.endDate);
+  if (dateMatch.createdAt) filter.createdAt = dateMatch.createdAt;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
+  const [refunds, total] = await Promise.all([
+    Refund.find(filter)
+      .populate("orderId", "orderNumber status")
+      .populate("paymentId", "razorpayPaymentId razorpayOrderId status")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Refund.countDocuments(filter),
+  ]);
+  res.status(200).json({
+    success: true,
+    data: {
+      refunds,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
 });
 
 export const requestOrderRefund = asyncHandler(async (req, res) => {

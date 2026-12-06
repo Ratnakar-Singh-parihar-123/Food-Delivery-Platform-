@@ -53,6 +53,7 @@ import orderRoutes from "./routes/orderRoutes.js";
 import houseTiffinRoutes from "./routes/houseTiffinRoutes.js";
 import restaurantBookingRoutes from "./routes/restaurantBookingRoutes.js";
 import eventBookingRoutes from "./routes/eventBookingRoutes.js";
+import roomReservationRoutes from "./routes/roomReservationRoutes.js";
 import featureSubscriptionRoutes from "./routes/featureSubscriptionRoutes.js";
 
 // ─── Middleware ──────────────────────────────────────────
@@ -72,8 +73,17 @@ import {
 import { uploadVendorMenu } from "./middleware/upload.js";
 
 import { notFound, errorHandler } from "./middleware/error.js";
+import {
+  CACHE_TTL_SECONDS,
+  cacheResponse,
+  invalidateAfterSuccessfulResponse,
+  invalidateVendorMenuCache,
+} from "./services/redisCache.js";
 
 const app = express();
+const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorMenuCache(req.vendor?._id || req.params.vendorId),
+);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,6 +123,19 @@ app.use(
 ================================================= */
 
 // Static trusted origins
+// const defaultAllowedOrigins = [
+//   "http://localhost:5173",
+//   "http://localhost:5174",
+//   "http://localhost:9000",
+//   "http://127.0.0.1:9000",
+//   "https://myfoodmitra.vercel.app",
+// ];
+
+/* =================================================
+   CORS CONFIGURATION
+================================================= */
+
+// Static trusted origins
 const defaultAllowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
@@ -127,14 +150,14 @@ const envAllowedOrigins = (process.env.CLIENT_URL || "")
   .map((origin) => origin.trim().replace(/\/$/, ""))
   .filter(Boolean);
 
-// Merge and remove duplicates
+// Merge allowed origins
 const allowedOrigins = [
   ...new Set([...defaultAllowedOrigins, ...envAllowedOrigins]),
 ];
 
 export const corsOptions = {
   origin: (origin, callback) => {
-    // Allow server-to-server and native requests without Origin
+    // Allow native apps and server-to-server requests
     if (!origin) {
       return callback(null, true);
     }
@@ -145,7 +168,7 @@ export const corsOptions = {
       return callback(null, true);
     }
 
-    console.error(`❌ CORS blocked origin: ${origin}`);
+    console.error(`CORS blocked origin: ${origin}`);
 
     return callback(new Error(`CORS blocked origin: ${origin}`));
   },
@@ -154,10 +177,22 @@ export const corsOptions = {
 
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
 
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-Requested-With",
+    "x-client-platform",
+    "x-client-version",
+  ],
+
+  optionsSuccessStatus: 204,
 };
 
+// Register CORS only once
 app.use(cors(corsOptions));
+
+// Explicit preflight handling
+app.options(/.*/, cors(corsOptions));
 
 // export const corsOptions = {
 //   origin: (origin, callback) => {
@@ -236,6 +271,9 @@ app.use("/api", apiLimiter);
 
 const uploadsPath = path.join(__dirname, "./uploads");
 
+app.use("/uploads/vendors/documents", (req, res) => {
+  res.sendStatus(404);
+});
 app.use("/uploads", express.static(uploadsPath));
 
 /* =================================================
@@ -334,7 +372,15 @@ app.use("/api/2026/vendors/location", vendorLocationRoutes);
    Get all items for a vendor
 */
 
-app.get("/api/2026/vendors/:vendorId/items", getMenuItems);
+app.get(
+  "/api/2026/vendors/:vendorId/items",
+  cacheResponse({
+    namespace: "vendor-menu",
+    scope: (req) => String(req.params.vendorId),
+    ttlSeconds: CACHE_TTL_SECONDS.vendorMenu,
+  }),
+  getMenuItems,
+);
 
 /*
    Protected:
@@ -369,6 +415,7 @@ app.post(
   protectVendor,
   requireApprovedVendor,
   uploadVendorMenu,
+  invalidateVendorDataOnSuccess,
   addMenuItem,
 );
 
@@ -403,6 +450,7 @@ app.use("/api/2026/icons", iconRoutes);
 app.use("/api/2026/orders", orderRoutes);
 app.use("/api/2026/table-bookings", restaurantBookingRoutes);
 app.use("/api/2026/event-bookings", eventBookingRoutes);
+app.use("/api/2026/room-reservations", roomReservationRoutes);
 app.use("/api/2026/feature-subscriptions", featureSubscriptionRoutes);
 
 app.use("/api/2026/house/tiffin", houseTiffinRoutes);

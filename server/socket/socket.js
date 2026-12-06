@@ -1,7 +1,10 @@
 import { Server } from "socket.io";
+import mongoose from "mongoose";
 import { socketAuth } from "./socketAuth.js";
 import Order from "../models/order.js";
+import ParentOrder from "../models/ParentOrder.js";
 import Rider from "../models/rider.js";
+import { isOrderRoomAuthorized } from "../utils/orderRoomAuthorization.js";
 
 let io;
 
@@ -57,12 +60,37 @@ export const initializeSocket = (httpServer, app, corsOptions) => {
       }
     }
 
-    socket.on("join-order", (orderId) => {
-      if (!orderId) return;
+    socket.on("join-order", async (orderId) => {
+      if (typeof orderId !== "string" || !mongoose.isValidObjectId(orderId)) {
+        return;
+      }
 
-      socket.join(`order:${orderId}`);
+      try {
+        const order = await Order.findById(orderId)
+          .select("customer vendor rider")
+          .lean();
+        const parentOrder = order
+          ? null
+          : await ParentOrder.findById(orderId).select("customer").lean();
+        const authorized = isOrderRoomAuthorized({
+          userType: socket.userType,
+          userId: socket.userId,
+          order,
+          parentOrder,
+        });
 
-      console.log(`${socket.userType} joined order:${orderId}`);
+        if (!authorized) {
+          socket.emit("order:access-denied", { orderId });
+          return;
+        }
+        if (!socket.connected) return;
+
+        socket.join(`order:${orderId}`);
+        console.log(`${socket.userType} joined order:${orderId}`);
+      } catch (error) {
+        console.error("Order room authorization failed:", error.message);
+        socket.emit("order:access-denied", { orderId });
+      }
     });
 
     socket.on("leave-order", (orderId) => {

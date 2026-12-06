@@ -463,7 +463,10 @@ export default function RiderHomeScreen({ navigation }) {
       closePopup();
       Alert.alert('Order Accepted!', 'Navigating to pickup details.');
     } catch (error) {
-      Alert.alert('Error', 'Failed to accept order.');
+      Alert.alert(
+        'Order not accepted',
+        error.response?.data?.message || 'Failed to accept order.',
+      );
     }
   };
 

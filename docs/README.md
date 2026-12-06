@@ -4,6 +4,9 @@ FoodMitra is a multi-client food ordering and local food-services platform. This
 
 ## Documentation map
 
+- [Phase 0 system architecture audit](./SYSTEM_ARCHITECTURE.md) - repository baseline, implemented capabilities, and upgrade gaps.
+- [GPS and reverse geocoding](./GPS_AND_REVERSE_GEOCODING.md) - Phase 1 location and serviceability contract.
+- [Vendor Web Panel](./VENDOR_WEB_PANEL.md) - dashboard, navigation, API contracts, and current feature availability.
 - [Project architecture](./PROJECT_ARCHITECTURE.md) — clients, backend, integrations, and data flow.
 - [Booking flows](./BOOKING_FLOWS.md) — food orders, table reservations, event bookings, and Tiffin House operations.
 - [Admin panel](./ADMIN_PANEL.md) — Admin modules, permissions, and implementation gaps.
@@ -12,6 +15,8 @@ FoodMitra is a multi-client food ordering and local food-services platform. This
 - [API reference](./API_REFERENCE.md) — implemented server routes, mounted under `/api/2026`.
 - [Database schema](./DATABASE_SCHEMA.md) — models, relationships, key fields, and indexes.
 - [Payment and financial flows](./PAYMENT_AND_FINANCIAL_FLOWS.md) — Razorpay, snapshots, refunds, commissions, and settlements.
+- [Payment flow](./PAYMENT_FLOW.md) — payment verification, webhook lifecycle, fee accounting, and provider limitations.
+- [Vendor settlements](./VENDOR_SETTLEMENTS.md) — Route eligibility, payment-bound transfers, retries, reconciliation, and ledger entries.
 - [Setup and deployment](./SETUP_AND_DEPLOYMENT.md) — local setup, environment names, builds, and deployment cautions.
 - [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md) — observed test/build results and what remains unverified.
 

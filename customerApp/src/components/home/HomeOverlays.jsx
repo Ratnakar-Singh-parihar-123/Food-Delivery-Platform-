@@ -38,10 +38,10 @@ export function HomeLocationModal({
           <View style={styles.locationModalHeader}>
             <View>
               <AppText style={styles.locationModalTitle}>
-                Delivery location
+                Browsing location
               </AppText>
               <AppText style={styles.locationModalSubtitle}>
-                Find kitchens serving your area
+                Choose an area to discover nearby kitchens
               </AppText>
             </View>
             <Pressable
@@ -78,7 +78,7 @@ export function HomeLocationModal({
                 Use current location
               </AppText>
               <AppText style={styles.locationOptionSubtitle}>
-                Detect your location with GPS
+                Review the detected area before using it
               </AppText>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.subtle} />

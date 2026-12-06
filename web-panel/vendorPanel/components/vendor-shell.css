@@ -1,0 +1,47 @@
+.vendor-workspace {
+  background: #f5f6f7 !important;
+}
+
+.vendor-workspace header.sticky {
+  border-color: #e8ebee;
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 1px 3px rgb(22 34 48 / 3%);
+  backdrop-filter: blur(12px);
+}
+
+.vendor-workspace aside {
+  border-color: #e8ebee;
+  background: #fff;
+  box-shadow: 2px 0 12px rgb(22 34 48 / 4%);
+}
+
+.vendor-workspace aside .bg-gradient-to-r,
+.vendor-workspace header .bg-gradient-to-r {
+  background-image: none !important;
+}
+
+.vendor-workspace aside nav {
+  scrollbar-color: #d7dce1 transparent;
+}
+
+.vendor-workspace aside nav a[aria-current="page"] {
+  background: #df6345 !important;
+  box-shadow: none !important;
+}
+
+.vendor-workspace button:focus-visible,
+.vendor-workspace a:focus-visible {
+  outline: 2px solid #df6345;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vendor-workspace *,
+  .vendor-workspace *::before,
+  .vendor-workspace *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

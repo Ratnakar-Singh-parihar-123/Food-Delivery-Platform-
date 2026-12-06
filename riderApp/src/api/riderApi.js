@@ -245,6 +245,10 @@ export const getRiderEarnings = async () => {
   const res = await api.get('/rider/earnings');
   return res.data;
 };
+export const submitRiderCashDeposit = async data => {
+  const res = await api.post('/rider/cash/remittances', data);
+  return res.data;
+};
 export const riderCompleteOrderWithOTP = async data => {
   const res = await api.post('/rider/orders/complete', data);
   return res.data;
@@ -279,5 +283,6 @@ export default {
   clearToken,
   riderRejectOrder,
   getRiderEarnings,
+  submitRiderCashDeposit,
   riderCompleteOrderWithOTP,
 };

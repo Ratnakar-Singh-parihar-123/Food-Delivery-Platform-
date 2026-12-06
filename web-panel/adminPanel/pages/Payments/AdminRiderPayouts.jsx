@@ -13,6 +13,7 @@ import {
 import {
   confirmRiderCashRemittance,
   getRiderCashRemittances,
+  getRiderCashReport,
   getRiderPayouts,
   approveRiderPayout,
   rejectRiderCashRemittance,
@@ -31,6 +32,15 @@ const AdminRiderPayouts = () => {
   const [success, setSuccess] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [riderFilter, setRiderFilter] = useState("");
+  const [orderFilter, setOrderFilter] = useState("");
+  const [depositStatusFilter, setDepositStatusFilter] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [depositPage, setDepositPage] = useState(1);
+  const [collectionPage, setCollectionPage] = useState(1);
+  const [cashReport, setCashReport] = useState(null);
+  const [depositPagination, setDepositPagination] = useState(null);
+  const [collectionPagination, setCollectionPagination] = useState(null);
   const [payoutConfirm, setPayoutConfirm] = useState(null);
 
   const loadPayouts = useCallback(async () => {
@@ -40,19 +50,48 @@ const AdminRiderPayouts = () => {
       const params = {};
       if (statusFilter) params.status = statusFilter;
       if (riderFilter) params.riderId = riderFilter;
-      const [response, cashResponse] = await Promise.all([
+      const depositParams = { page: depositPage, limit: 25 };
+      const reportParams = { page: collectionPage, limit: 25 };
+      if (riderFilter) {
+        depositParams.riderId = riderFilter;
+        reportParams.riderId = riderFilter;
+      }
+      if (orderFilter) reportParams.orderId = orderFilter;
+      if (depositStatusFilter) depositParams.status = depositStatusFilter;
+      if (startDate) {
+        depositParams.startDate = startDate;
+        reportParams.startDate = startDate;
+      }
+      if (endDate) {
+        depositParams.endDate = endDate;
+        reportParams.endDate = endDate;
+      }
+      const [response, cashResponse, reportResponse] = await Promise.all([
         getRiderPayouts(params),
-        getRiderCashRemittances(params),
+        getRiderCashRemittances(depositParams),
+        getRiderCashReport(reportParams),
       ]);
       setPayouts(response?.data?.payouts || []);
       setRemittances(cashResponse?.data?.remittances || []);
+      setDepositPagination(cashResponse?.data?.pagination || null);
+      setCashReport(reportResponse?.data || null);
+      setCollectionPagination(reportResponse?.data?.pagination || null);
     } catch (err) {
       setError(err?.response?.data?.message || "Failed to load rider payouts");
       console.error(err);
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, riderFilter]);
+  }, [
+    statusFilter,
+    riderFilter,
+    orderFilter,
+    depositStatusFilter,
+    startDate,
+    endDate,
+    depositPage,
+    collectionPage,
+  ]);
 
   useEffect(() => {
     loadPayouts();
@@ -193,55 +232,400 @@ const AdminRiderPayouts = () => {
           type="text"
           placeholder="Rider ID"
           value={riderFilter}
-          onChange={(e) => setRiderFilter(e.target.value)}
+          onChange={(e) => {
+            setRiderFilter(e.target.value);
+            setDepositPage(1);
+            setCollectionPage(1);
+          }}
           className="w-40 px-4 py-2 text-sm bg-white border border-gray-200 rounded-lg outline-none focus:border-orange-400"
         />
+        <input
+          type="text"
+          placeholder="Order ID"
+          value={orderFilter}
+          onChange={(event) => {
+            setOrderFilter(event.target.value);
+            setCollectionPage(1);
+          }}
+          className="w-40 px-4 py-2 text-sm bg-white border border-gray-200 rounded-lg outline-none focus:border-orange-400"
+        />
+        <label className="flex items-center gap-2 text-xs text-gray-500">
+          From
+          <input
+            type="date"
+            value={startDate}
+            onChange={(event) => {
+              setStartDate(event.target.value);
+              setDepositPage(1);
+              setCollectionPage(1);
+            }}
+            className="rounded-lg border border-gray-200 px-2 py-2"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-xs text-gray-500">
+          To
+          <input
+            type="date"
+            value={endDate}
+            onChange={(event) => {
+              setEndDate(event.target.value);
+              setDepositPage(1);
+              setCollectionPage(1);
+            }}
+            className="rounded-lg border border-gray-200 px-2 py-2"
+          />
+        </label>
         <span className="ml-auto text-sm text-gray-400">
           {payouts.length} payout{payouts.length !== 1 ? "s" : ""}
         </span>
       </div>
 
-      {/* ─── CONTENT ────────────────────────────────────────── */}
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {[
+          ["COD collected", cashReport?.summary?.collectedPaise],
+          ["COD outstanding", cashReport?.summary?.outstandingPaise],
+          ["Pending verification", cashReport?.summary?.pendingDepositPaise],
+          ["Verified deposits", cashReport?.summary?.verifiedDepositPaise],
+          ["Rejected deposits", cashReport?.summary?.rejectedDepositPaise],
+        ].map(([label, amount]) => (
+          <article
+            key={label}
+            className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm"
+          >
+            <p className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
+              {label}
+            </p>
+            <p className="mt-2 text-lg font-black text-gray-900">
+              {formatCurrency(amount)}
+            </p>
+          </article>
+        ))}
+      </section>
+
+      <section className="grid gap-5 xl:grid-cols-2">
+        <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+          <div className="border-b border-gray-100 px-5 py-4">
+            <h2 className="font-bold text-gray-900">Rider-wise COD balance</h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Totals follow the selected date and rider filters.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                <tr>
+                  <th className="px-5 py-3 text-left">Rider</th>
+                  <th className="px-5 py-3 text-right">Orders</th>
+                  <th className="px-5 py-3 text-right">Collected</th>
+                  <th className="px-5 py-3 text-right">Outstanding</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {(cashReport?.byRider || []).map((item) => (
+                  <tr key={item._id}>
+                    <td className="px-5 py-3">
+                      {`${item.rider?.firstName || ""} ${item.rider?.lastName || ""}`.trim() ||
+                        item.rider?.phone ||
+                        String(item._id)}
+                    </td>
+                    <td className="px-5 py-3 text-right">{item.orderCount}</td>
+                    <td className="px-5 py-3 text-right">
+                      {formatCurrency(item.collectedPaise)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold">
+                      {formatCurrency(item.outstandingPaise)}
+                    </td>
+                  </tr>
+                ))}
+                {!cashReport?.byRider?.length && (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-6 text-center text-gray-500">
+                      No rider COD collections for this filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+          <div className="border-b border-gray-100 px-5 py-4">
+            <h2 className="font-bold text-gray-900">Date-wise reconciliation</h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Collections and deposits are grouped by their recorded dates.
+            </p>
+          </div>
+          <div className="max-h-80 overflow-y-auto">
+            {(cashReport?.dailyCollections || []).map((day) => {
+              const deposits = (cashReport?.dailyDeposits || []).filter(
+                (entry) => entry._id.date === day._id,
+              );
+              return (
+                <div
+                  key={day._id}
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-5 py-3 text-sm"
+                >
+                  <span className="font-semibold">{day._id}</span>
+                  <span>{day.orders} orders · {formatCurrency(day.amountPaise)} collected</span>
+                  <span className="text-xs text-gray-500">
+                    {deposits.length
+                      ? deposits
+                          .map(
+                            (entry) =>
+                              `${entry._id.status}: ${formatCurrency(entry.amountPaise)}`,
+                          )
+                          .join(" · ")
+                      : "No deposit requests"}
+                  </span>
+                </div>
+              );
+            })}
+            {!cashReport?.dailyCollections?.length && (
+              <p className="px-5 py-6 text-center text-sm text-gray-500">
+                No daily reconciliation rows for this filter.
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
       <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
         <div className="border-b border-gray-100 px-5 py-4">
-          <h2 className="font-bold text-gray-900">Cash remittances</h2>
-          <p className="mt-1 text-sm text-gray-500">Confirm physical cash only after it has been received and reconciled.</p>
+          <h2 className="font-bold text-gray-900">Order-wise COD collections</h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[800px] text-sm">
+            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-5 py-3 text-left">Collected</th>
+                <th className="px-5 py-3 text-left">Order</th>
+                <th className="px-5 py-3 text-left">Rider</th>
+                <th className="px-5 py-3 text-right">COD amount</th>
+                <th className="px-5 py-3 text-right">Remaining</th>
+                <th className="px-5 py-3 text-left">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {(cashReport?.collections || []).map((item) => (
+                <tr key={item._id}>
+                  <td className="px-5 py-3">{formatDate(item.collectedAt)}</td>
+                  <td className="px-5 py-3 font-mono">
+                    {item.orderId?.orderNumber || String(item.orderId?._id || item.orderId)}
+                  </td>
+                  <td className="px-5 py-3">
+                    {`${item.riderId?.firstName || ""} ${item.riderId?.lastName || ""}`.trim() ||
+                      item.riderId?.phone ||
+                      "N/A"}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    {formatCurrency(item.amountPaise)}
+                  </td>
+                  <td className="px-5 py-3 text-right font-semibold">
+                    {formatCurrency(item.outstandingPaise)}
+                  </td>
+                  <td className="px-5 py-3 capitalize">{item.status}</td>
+                </tr>
+              ))}
+              {!cashReport?.collections?.length && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-6 text-center text-gray-500">
+                    No collections found for this filter.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {collectionPagination?.pages > 1 && (
+          <div className="flex items-center justify-between border-t border-gray-100 px-5 py-3 text-sm">
+            <span>
+              Page {collectionPagination.page} of {collectionPagination.pages} ·{" "}
+              {collectionPagination.total} collections
+            </span>
+            <div className="flex gap-2">
+              <button
+                disabled={collectionPage <= 1}
+                onClick={() => setCollectionPage((current) => current - 1)}
+                className="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                disabled={collectionPage >= collectionPagination.pages}
+                onClick={() => setCollectionPage((current) => current + 1)}
+                className="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ─── CONTENT ────────────────────────────────────────── */}
+      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-4">
+          <div>
+            <h2 className="font-bold text-gray-900">COD deposit verification</h2>
+            <p className="mt-1 text-sm text-gray-500">
+              Verify physical cash received against open order collections.
+            </p>
+          </div>
+          <select
+            value={depositStatusFilter}
+            onChange={(event) => {
+              setDepositStatusFilter(event.target.value);
+              setDepositPage(1);
+            }}
+            className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+          >
+            <option value="">All deposits</option>
+            <option value="pending">Pending</option>
+            <option value="confirmed">Verified</option>
+            <option value="rejected">Rejected</option>
+          </select>
         </div>
         {remittances.length === 0 ? (
           <p className="p-6 text-center text-sm text-gray-500">No cash remittances found.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] text-sm">
+            <table className="w-full min-w-[1150px] text-sm">
               <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
                   <th className="px-5 py-3 text-left">Rider</th>
-                  <th className="px-5 py-3 text-left">Submitted</th>
-                  <th className="px-5 py-3 text-left">Reference</th>
+                  <th className="px-5 py-3 text-left">Collected orders</th>
+                  <th className="px-5 py-3 text-left">Submitted / reference</th>
                   <th className="px-5 py-3 text-right">Amount</th>
+                  <th className="px-5 py-3 text-right">COD outstanding</th>
                   <th className="px-5 py-3 text-left">Status</th>
+                  <th className="px-5 py-3 text-left">Verification history</th>
                   <th className="px-5 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {remittances.map((item) => (
-                  <tr key={item._id}>
-                    <td className="px-5 py-3">{item.riderId?.firstName} {item.riderId?.lastName} · {item.riderId?.phone}</td>
-                    <td className="px-5 py-3">{formatDate(item.createdAt)}</td>
-                    <td className="px-5 py-3">{item.reference || "—"}</td>
-                    <td className="px-5 py-3 text-right font-semibold">{formatCurrency(item.amountPaise)}</td>
-                    <td className="px-5 py-3 capitalize">{item.status}</td>
-                    <td className="px-5 py-3 text-right">
-                      {item.status === "pending" ? (
-                        <div className="flex justify-end gap-2">
-                          <button onClick={() => handleConfirmRemittance(item._id)} className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white">Confirm</button>
-                          <button onClick={() => handleRejectRemittance(item._id)} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700">Reject</button>
+                {remittances.map((item) => {
+                  const orderReferences =
+                    item.status === "pending"
+                      ? (item.openCollections || []).map((collection) => ({
+                          orderNumber: collection.orderNumber,
+                          amountPaise: collection.outstandingPaise,
+                        }))
+                      : (item.allocations || []).map((allocation) => ({
+                          orderNumber:
+                            allocation.collectionId?.orderId?.orderNumber,
+                          amountPaise: allocation.amountPaise,
+                        }));
+                  const rider = item.riderId || {};
+                  return (
+                    <tr key={item._id}>
+                      <td className="px-5 py-3">
+                        <div className="font-semibold">
+                          {rider.firstName} {rider.lastName}
                         </div>
-                      ) : "—"}
-                    </td>
-                  </tr>
-                ))}
+                        <div className="text-xs text-gray-500">{rider.phone}</div>
+                      </td>
+                      <td className="max-w-64 px-5 py-3">
+                        {orderReferences.length ? (
+                          orderReferences.map((reference, index) => (
+                            <span
+                              key={`${reference.orderNumber || "order"}-${index}`}
+                              className="mr-1 inline-block rounded bg-gray-100 px-2 py-1 text-xs"
+                            >
+                              {reference.orderNumber || "Order"} ·{" "}
+                              {formatCurrency(reference.amountPaise)}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-gray-400">
+                            No linked order allocations
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3">
+                        <div>{formatDate(item.createdAt)}</div>
+                        <div className="text-xs text-gray-500">
+                          {item.reference || item.notes || "No reference"}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-right font-semibold">
+                        {formatCurrency(item.amountPaise)}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {formatCurrency(rider.cashOutstandingPaise)}
+                      </td>
+                      <td className="px-5 py-3 capitalize">
+                        {item.status === "confirmed" ? "Verified" : item.status}
+                      </td>
+                      <td className="px-5 py-3 text-xs">
+                        {item.processedBy ? (
+                          <>
+                            <div>
+                              {item.processedBy.firstName}{" "}
+                              {item.processedBy.lastName}
+                            </div>
+                            <div className="text-gray-500">
+                              {formatDate(item.processedAt)}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-gray-400">Awaiting review</span>
+                        )}
+                        {item.failureReason && (
+                          <div className="mt-1 text-red-600">
+                            {item.failureReason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {item.status === "pending" ? (
+                          <div className="flex justify-end gap-2">
+                            <button
+                              onClick={() => handleConfirmRemittance(item._id)}
+                              className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white"
+                            >
+                              Verify
+                            </button>
+                            <button
+                              onClick={() => handleRejectRemittance(item._id)}
+                              className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
+          </div>
+        )}
+        {depositPagination?.pages > 1 && (
+          <div className="flex items-center justify-between border-t border-gray-100 px-5 py-3 text-sm">
+            <span>
+              Page {depositPagination.page} of {depositPagination.pages} ·{" "}
+              {depositPagination.total} deposits
+            </span>
+            <div className="flex gap-2">
+              <button
+                disabled={depositPage <= 1}
+                onClick={() => setDepositPage((current) => current - 1)}
+                className="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                disabled={depositPage >= depositPagination.pages}
+                onClick={() => setDepositPage((current) => current + 1)}
+                className="rounded-lg border px-3 py-1.5 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
         )}
       </section>

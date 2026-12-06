@@ -27,6 +27,8 @@ const addressSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    formattedAddress: { type: String, trim: true, default: "" },
+    locality: { type: String, trim: true, default: "" },
     city: {
       type: String,
       trim: true,
@@ -42,6 +44,8 @@ const addressSchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
+    postalCode: { type: String, trim: true, default: "" },
+    country: { type: String, trim: true, default: "India" },
     location: {
       type: {
         type: String,

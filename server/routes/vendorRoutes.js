@@ -65,6 +65,15 @@ import {
 } from "../controllers/vendorOrderController.js";
 import { getVendorCustomers } from "../controllers/vendorCustomerController.js";
 import {
+  CACHE_TTL_SECONDS,
+  cacheResponse,
+  invalidateAfterSuccessfulResponse,
+  invalidateVendorMenuCache,
+  invalidateVendorPublicCache,
+  invalidateServiceabilityCache,
+  normalizeLocationCacheQuery,
+} from "../services/redisCache.js";
+import {
   uploadVendorProfile,
   uploadVendorGallery,
   uploadVendorRegistration,
@@ -73,6 +82,15 @@ import {
 } from "../middleware/vendorUpload.js";
 
 const router = express.Router();
+const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorPublicCache(req.vendor?._id || req.params.vendorId),
+);
+const invalidateVendorMenuOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorMenuCache(req.vendor?._id || req.params.vendorId),
+);
+const invalidateDiscoveryOnSuccess = invalidateAfterSuccessfulResponse(() =>
+  invalidateServiceabilityCache(),
+);
 
 /* =====================================================
    🟢 PUBLIC ROUTES (no authentication)
@@ -88,7 +106,14 @@ router.post("/verify/reset-otp", verifyVendorResetOtp);
 router.patch("/reset/password", resetVendorPassword);
 
 // ─── Global categories (for dropdown) ──────────────────────
-router.get("/global/categories", getGlobalCategories);
+router.get(
+  "/global/categories",
+  cacheResponse({
+    namespace: "vendor-global-categories",
+    ttlSeconds: CACHE_TTL_SECONDS.vendorGlobalCategories,
+  }),
+  getGlobalCategories,
+);
 router.get(
   "/global-categories",
   protectVendor,
@@ -97,19 +122,55 @@ router.get(
 
 // ─── Store categories ("My Categories") ────────────────────
 router.get("/my-categories", protectVendor, getVendorMyCategories);
-router.post("/my-categories", protectVendor, addVendorMyCategories);
-router.put("/my-categories/reorder", protectVendor, reorderVendorCategories);
-router.patch("/my-categories/reorder", protectVendor, reorderVendorCategories);
+router.post(
+  "/my-categories",
+  protectVendor,
+  invalidateVendorMenuOnSuccess,
+  addVendorMyCategories,
+);
+router.put(
+  "/my-categories/reorder",
+  protectVendor,
+  invalidateVendorMenuOnSuccess,
+  reorderVendorCategories,
+);
+router.patch(
+  "/my-categories/reorder",
+  protectVendor,
+  invalidateVendorMenuOnSuccess,
+  reorderVendorCategories,
+);
 router.patch(
   "/my-categories/:id/status",
   protectVendor,
+  invalidateVendorMenuOnSuccess,
   patchVendorMyCategoryStatus,
 );
-router.delete("/my-categories/:id", protectVendor, deleteVendorMyCategory);
+router.delete(
+  "/my-categories/:id",
+  protectVendor,
+  invalidateVendorMenuOnSuccess,
+  deleteVendorMyCategory,
+);
 
 // ─── Nearby vendors ────────────────────────────────────────
-router.get("/nearby", getNearbyVendors);
-router.get("/vendors/top", getTopVendors);
+router.get(
+  "/nearby",
+  cacheResponse({
+    namespace: "nearby-vendors",
+    ttlSeconds: CACHE_TTL_SECONDS.nearbyVendors,
+    keyData: (req) => normalizeLocationCacheQuery(req.query),
+  }),
+  getNearbyVendors,
+);
+router.get(
+  "/vendors/top",
+  cacheResponse({
+    namespace: "top-vendors",
+    ttlSeconds: CACHE_TTL_SECONDS.topVendors,
+  }),
+  getTopVendors,
+);
 
 /* =====================================================
    🔒 PROTECTED ROUTES (authentication required)
@@ -121,24 +182,26 @@ router.post("/logout", protectVendor, logoutVendor);
 
 // ─── Profile (vendor's own) ──────────────────────────────
 router.get("/profile", protectVendor, getVendorProfile);
-router.patch("/profile", protectVendor, updateVendorProfile);
-router.patch("/business", protectVendor, updateVendorBusiness);
-router.patch("/address", protectVendor, updateVendorAddress);
-router.patch("/timings", protectVendor, updateVendorTimings);
+router.patch("/profile", protectVendor, invalidateVendorDataOnSuccess, updateVendorProfile);
+router.patch("/business", protectVendor, invalidateVendorDataOnSuccess, updateVendorBusiness);
+router.patch("/address", protectVendor, invalidateVendorDataOnSuccess, updateVendorAddress);
+router.patch("/timings", protectVendor, invalidateVendorDataOnSuccess, updateVendorTimings);
 router.patch("/bank", protectVendor, updateVendorBank);
 router.patch(
   "/profile/image",
   protectVendor,
   uploadVendorProfile,
+  invalidateVendorDataOnSuccess,
   updateVendorProfileImage,
 );
 router.patch(
   "/profile/gallery",
   protectVendor,
   uploadVendorGallery,
+  invalidateVendorDataOnSuccess,
   updateVendorGallery,
 );
-router.delete("/profile/image", protectVendor, deleteVendorProfileImage);
+router.delete("/profile/image", protectVendor, invalidateVendorDataOnSuccess, deleteVendorProfileImage);
 router.patch("/change/password", protectVendor, changeVendorPassword);
 
 // ─── Popular foods ──────────────────────────────────────────
@@ -158,6 +221,7 @@ router.patch(
   "/online/status",
   protectVendor,
   requireApprovedVendor,
+  invalidateDiscoveryOnSuccess,
   updateVendorOnlineStatus,
 );
 
@@ -219,17 +283,20 @@ router.post(
   "/:vendorId/categories",
   protectVendor,
   uploadVendorCategoryIcon,
+  invalidateVendorMenuOnSuccess,
   addVendorCategory,
 );
 router.put(
   "/:vendorId/categories/:categoryId",
   protectVendor,
   uploadVendorCategoryIcon,
+  invalidateVendorMenuOnSuccess,
   updateVendorCategory,
 );
 router.delete(
   "/:vendorId/categories/:categoryId",
   protectVendor,
+  invalidateVendorMenuOnSuccess,
   deleteVendorCategory,
 );
 
@@ -238,17 +305,20 @@ router.post(
   "/:vendorId/menu/items",
   protectVendor,
   uploadVendorMenu,
+  invalidateVendorMenuOnSuccess,
   addVendorMenuItem,
 );
 router.put(
   "/:vendorId/menu/items/:itemId",
   protectVendor,
   uploadVendorMenu,
+  invalidateVendorMenuOnSuccess,
   updateVendorMenuItem,
 );
 router.delete(
   "/:vendorId/menu/items/:itemId",
   protectVendor,
+  invalidateVendorMenuOnSuccess,
   deleteVendorMenuItem,
 );
 // Legacy
@@ -256,6 +326,7 @@ router.put(
   "/:vendorId/items/:itemId",
   protectVendor,
   uploadVendorMenu,
+  invalidateVendorMenuOnSuccess,
   updateVendorMenuItem,
 );
 
@@ -263,7 +334,15 @@ router.put(
    🟢 PUBLIC WILDCARD ROUTES (MUST BE LAST)
    These are for public viewing of vendor profiles & menus
 ===================================================== */
-router.get("/:vendorId/menu/items", getVendorMenuItems);
+router.get(
+  "/:vendorId/menu/items",
+  cacheResponse({
+    namespace: "vendor-menu",
+    scope: (req) => String(req.params.vendorId),
+    ttlSeconds: CACHE_TTL_SECONDS.vendorMenu,
+  }),
+  getVendorMenuItems,
+);
 router.get("/:vendorId", getVendorById);
 
 export default router;

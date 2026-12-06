@@ -11,7 +11,7 @@ import { ApiError } from "../utils/ApiError.js";
 
 const profileDirectory = path.resolve("uploads/vendors/profiles");
 const galleryDirectory = path.resolve("uploads/vendors/gallery");
-const documentDirectory = path.resolve("uploads/vendors/documents");
+const documentDirectory = path.resolve("private/vendors/registration-documents");
 const menuDirectory = path.resolve("uploads/vendors/menu");
 const categoryDirectory = path.resolve("uploads/categories"); // ✅ new
 
@@ -36,7 +36,12 @@ const registrationStorage = multer.diskStorage({
     cb(null, documentDirectory);
   },
   filename(req, file, cb) {
-    const extension = path.extname(file.originalname).toLowerCase();
+    const extension = {
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+      "application/pdf": ".pdf",
+    }[file.mimetype];
     const filename = `${file.fieldname}-${Date.now()}-${Math.floor(
       Math.random() * 1000000,
     )}${extension}`;
@@ -115,12 +120,14 @@ const categoryIconStorage = multer.diskStorage({
 ===================================================== */
 
 const registrationFileFilter = (req, file, cb) => {
-  const allowedTypes = [
+  const allowedTypes = file.fieldname === "businessFrontPhoto"
+    ? ["image/jpeg", "image/png", "image/webp"]
+    : [
     "image/jpeg",
     "image/png",
     "image/webp",
     "application/pdf",
-  ];
+    ];
   if (!allowedTypes.includes(file.mimetype)) {
     return cb(
       new ApiError(400, "Only JPG, PNG, WEBP and PDF files are allowed"),

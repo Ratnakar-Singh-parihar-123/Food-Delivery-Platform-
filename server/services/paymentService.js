@@ -11,12 +11,16 @@ import Razorpay from "razorpay";
 import crypto from "crypto";
 import { getIO } from "../socket/socket.js";
 import {
+  allocateProportionalPaise,
   calculateProportionalPaise,
   fromPaise,
   toPaise,
 } from "../utils/money.js";
+import { appendFinancialLedgerEntries } from "./financialLedgerService.js";
+import { confirmVendorTransferFromProvider } from "./vendorSettlementService.js";
 
 export { fromPaise, toPaise };
+export { confirmVendorTransferFromProvider };
 
 const getRazorpayClient = () => {
   const keyId = process.env.RAZORPAY_KEY_ID;
@@ -33,61 +37,6 @@ export const getRazorpayGatewayStatus = () => ({
   configured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
   webhookConfigured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET),
 });
-
-export const confirmVendorTransferFromProvider = async (providerTransfer) => {
-  if (!providerTransfer?.id) {
-    return null;
-  }
-
-  if (providerTransfer.status === "processed") {
-    const settlement = await VendorSettlement.findOneAndUpdate(
-      { transferId: providerTransfer.id, status: "processing" },
-      {
-        $set: {
-          status: "paid",
-          failureReason: "",
-          processedAt: new Date(),
-          updatedAt: new Date(),
-        },
-      },
-      { new: true },
-    );
-    if (settlement) {
-      await FinancialLedger.updateOne(
-        { orderId: settlement.orderId },
-        { $set: { settlementStatus: "paid", updatedAt: new Date() } },
-      );
-    }
-    return settlement;
-  }
-
-  if (providerTransfer.status === "failed") {
-    const settlement = await VendorSettlement.findOneAndUpdate(
-      { transferId: providerTransfer.id, status: "processing" },
-      {
-        $set: {
-          status: "failed",
-          failureReason:
-            providerTransfer.failure_reason ||
-            providerTransfer.status_details?.description ||
-            "Vendor transfer failed at the payment provider",
-          processedAt: new Date(),
-          updatedAt: new Date(),
-        },
-      },
-      { new: true },
-    );
-    if (settlement) {
-      await FinancialLedger.updateOne(
-        { orderId: settlement.orderId },
-        { $set: { settlementStatus: "failed", updatedAt: new Date() } },
-      );
-    }
-    return settlement;
-  }
-
-  return null;
-};
 
 export const createRazorpayOrder = async (orderId) => {
   const parentOrder = await ParentOrder.findById(orderId);
@@ -235,6 +184,14 @@ export const capturePayment = async (razorpayPaymentId, razorpayOrderId) => {
   if (!order) throw new Error("Order not found for Razorpay payment");
 
   const paymentAmountPaise = Number(paymentData.amount || 0);
+  const gatewayFeePaise =
+    Number.isSafeInteger(paymentData.fee) && paymentData.fee >= 0
+      ? paymentData.fee
+      : null;
+  const gatewayTaxPaise =
+    Number.isSafeInteger(paymentData.tax) && paymentData.tax >= 0
+      ? paymentData.tax
+      : null;
   const expectedAmountPaise = toPaise(
     (parentOrder || legacyOrder).pricing.grandTotal,
   );
@@ -281,6 +238,8 @@ export const capturePayment = async (razorpayPaymentId, razorpayOrderId) => {
       paymentMethod: paymentData.method || "card",
       status: "captured",
       capturedAt: new Date(),
+      gatewayFeePaise,
+      gatewayTaxPaise,
       });
     } catch (error) {
       if (error?.code === 11000) {
@@ -290,6 +249,18 @@ export const capturePayment = async (razorpayPaymentId, razorpayOrderId) => {
         throw error;
       }
     }
+  }
+
+  const feeUpdates = {};
+  if (newPayment.gatewayFeePaise == null && gatewayFeePaise !== null) {
+    feeUpdates.gatewayFeePaise = gatewayFeePaise;
+  }
+  if (newPayment.gatewayTaxPaise == null && gatewayTaxPaise !== null) {
+    feeUpdates.gatewayTaxPaise = gatewayTaxPaise;
+  }
+  if (Object.keys(feeUpdates).length) {
+    await Payment.updateOne({ _id: newPayment._id }, { $set: feeUpdates });
+    newPayment = await Payment.findById(newPayment._id);
   }
 
   const paidAt = new Date();
@@ -492,6 +463,32 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
     if (!ledger) throw error;
   }
 
+  const allocations = payment.vendorAllocations || [];
+  const allocationIndex = allocations.findIndex(
+    (allocation) => String(allocation.subOrderId) === String(order._id),
+  );
+  const paymentBases = allocations.map((allocation) =>
+    Number(allocation.amountPaise || 0),
+  );
+  const allocationIndexForOrder =
+    allocationIndex >= 0 ? allocationIndex : allocations.length === 1 ? 0 : -1;
+  const allocateProviderAmount = (amountPaise) =>
+    Number.isSafeInteger(amountPaise) &&
+    allocationIndexForOrder >= 0 &&
+    paymentBases.length > 0
+      ? allocateProportionalPaise(amountPaise, paymentBases)[
+          allocationIndexForOrder
+        ]
+      : null;
+  const feeSharePaise = allocateProviderAmount(payment.gatewayFeePaise);
+  const providerFeeTaxPaise = Number.isSafeInteger(payment.gatewayTaxPaise)
+    ? payment.gatewayTaxPaise
+    : 0;
+  const feeExclusiveSharePaise = allocateProviderAmount(
+    Math.max(payment.gatewayFeePaise - providerFeeTaxPaise, 0),
+  );
+  const feeTaxSharePaise = allocateProviderAmount(providerFeeTaxPaise);
+
   await VendorSettlement.findOneAndUpdate(
     { orderId: order._id },
     {
@@ -507,20 +504,118 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
             ? fromPaise(order.financialSnapshot.commissionBasePaise)
             : Number(order?.pricing?.itemTotal ?? customerPaid),
         commission: commissionAmount,
+        commissionPaise: toPaise(commissionAmount),
         commissionType,
         commissionRateBps,
         commissionFixedAmount: fromPaise(commissionFixedPaise),
+        grossAmountPaise: commissionBasePaise,
         taxAmount,
+        taxPaise: toPaise(taxAmount),
         additionalCharges,
         financialSnapshot: immutableSnapshot,
         refundAmount: 0,
         netPayable: vendorEarning,
+        basePayablePaise: toPaise(vendorEarning),
+        netPayablePaise: toPaise(vendorEarning),
+        gatewayFeePaise: feeSharePaise,
+        gatewayTaxPaise: feeTaxSharePaise,
         processedAt: null,
         failureReason: null,
         status: order.status === "delivered" ? "eligible" : "pending",
       },
     },
     { upsert: true, new: true },
+  );
+
+  const entries = [
+    {
+      entryType: "customer_payment",
+      direction: "credit",
+      amountPaise:
+        allocationIndexForOrder >= 0
+          ? paymentBases[allocationIndexForOrder]
+          : toPaise(customerPaid),
+      description: "Customer payment captured by Razorpay",
+    },
+    {
+      entryType: "item_subtotal",
+      direction: "credit",
+      amountPaise: commissionBasePaise,
+      description: "Order item subtotal",
+    },
+    {
+      entryType: "delivery_fee",
+      direction: "credit",
+      amountPaise: Number(
+        order?.financialAllocation?.deliveryChargePaise ??
+          toPaise(order?.pricing?.deliveryCharge ?? 0),
+      ),
+      description: "Order delivery fee",
+    },
+    {
+      entryType: "tax",
+      direction: "credit",
+      amountPaise: toPaise(taxAmount),
+      description: "Order tax",
+    },
+    {
+      entryType: "discount",
+      direction: "debit",
+      amountPaise: Number(
+        order?.financialAllocation?.discountPaise ??
+          toPaise(order?.pricing?.discount ?? 0),
+      ),
+      description: "Order discount",
+    },
+    {
+      entryType: "platform_fee",
+      direction: "credit",
+      amountPaise: toPaise(platformFeeAmount),
+      description: "Platform fee",
+    },
+    {
+      entryType: "platform_commission",
+      direction: "credit",
+      amountPaise: toPaise(commissionAmount),
+      description: "Platform commission",
+    },
+    {
+      entryType: "vendor_payable",
+      direction: "credit",
+      amountPaise: toPaise(vendorEarning),
+      description: "Vendor payable before settlement",
+    },
+    ...(feeExclusiveSharePaise === null
+      ? []
+      : [
+          {
+            entryType: "gateway_fee",
+            direction: "debit",
+            amountPaise: feeExclusiveSharePaise,
+            description: "Razorpay gateway fee absorbed by platform",
+          },
+        ]),
+    ...(feeTaxSharePaise === null
+      ? []
+      : [
+          {
+            entryType: "gateway_fee_tax",
+            direction: "debit",
+            amountPaise: feeTaxSharePaise,
+            description: "Tax on Razorpay gateway fee absorbed by platform",
+          },
+        ]),
+  ].filter((entry) => entry.amountPaise > 0);
+  await appendFinancialLedgerEntries(
+    entries.map((entry) => ({
+      ...entry,
+      idempotencyKey: `payment:${payment._id}:order:${order._id}:${entry.entryType}`,
+      orderId: order._id,
+      parentOrderId,
+      paymentId: payment._id,
+      vendorId: order.vendor,
+      vendorType: order.vendorType || "vendor",
+    })),
   );
 
   return ledger;
@@ -579,6 +674,8 @@ export const applyRefundToSettlement = async ({
   }
 
   const updatedAt = new Date();
+  const refundAmountPaise = toPaise(refundAmount);
+  const vendorDeductionPaise = toPaise(vendorDeductionAmount);
   return VendorSettlement.findOneAndUpdate(
     { orderId, refundIds: { $ne: refundId } },
     [
@@ -594,6 +691,18 @@ export const applyRefundToSettlement = async ({
             $add: [
               { $ifNull: ["$vendorRefundAmount", 0] },
               Number(vendorDeductionAmount),
+            ],
+          },
+          refundAmountPaise: {
+            $add: [
+              { $ifNull: ["$refundAmountPaise", 0] },
+              refundAmountPaise,
+            ],
+          },
+          vendorRefundAmountPaise: {
+            $add: [
+              { $ifNull: ["$vendorRefundAmountPaise", 0] },
+              vendorDeductionPaise,
             ],
           },
         },
@@ -616,19 +725,86 @@ export const applyRefundToSettlement = async ({
               0,
             ],
           },
+          basePayablePaise: {
+            $ifNull: [
+              "$basePayablePaise",
+              {
+                $max: [
+                  {
+                    $subtract: [
+                      { $round: [{ $multiply: ["$grossAmount", 100] }, 0] },
+                      { $round: [{ $multiply: ["$commission", 100] }, 0] },
+                    ],
+                  },
+                  0,
+                ],
+              },
+            ],
+          },
+          netPayablePaise: {
+            $max: [
+              {
+                $subtract: [
+                  {
+                    $ifNull: [
+                      "$basePayablePaise",
+                      {
+                        $max: [
+                          {
+                            $subtract: [
+                              { $round: [{ $multiply: ["$grossAmount", 100] }, 0] },
+                              { $round: [{ $multiply: ["$commission", 100] }, 0] },
+                            ],
+                          },
+                          0,
+                        ],
+                      },
+                    ],
+                  },
+                  { $ifNull: ["$vendorRefundAmountPaise", 0] },
+                ],
+              },
+              0,
+            ],
+          },
         },
       },
       {
         $set: {
           status: {
             $cond: [
-              { $lte: ["$netPayable", 0] },
-              "reversed",
+              {
+                $in: [
+                  "$status",
+                  ["paid", "processing", "reversed", "partially_reversed"],
+                ],
+              },
+              "$status",
+              "held",
+            ],
+          },
+          holdCode: {
+            $cond: [
+              { $in: ["$status", ["paid", "processing"]] },
+              "refund_after_transfer",
               {
                 $cond: [
-                  { $in: ["$status", ["paid", "processing", "eligible", "pending"]] },
-                  "held",
-                  "$status",
+                  { $in: ["$status", ["eligible", "pending"]] },
+                  "refund_adjusted_before_transfer",
+                  "$holdCode",
+                ],
+              },
+            ],
+          },
+          failureReason: {
+            $cond: [
+              { $in: ["$status", ["paid", "processing"]] },
+              "Refund affected a settlement with an in-flight or completed transfer; reconcile the vendor balance before any new transfer.",
+              {
+                $cond: [
+                  { $in: ["$status", ["eligible", "pending"]] },
+                  "Refund updated the payable; confirm the adjusted amount before transfer.",
+                  "$failureReason",
                 ],
               },
             ],
@@ -1067,6 +1243,47 @@ export const confirmRefundFromProvider = async (providerRefund) => {
     "vendor vendorType orderNumber",
   );
   const vendorDeductionPaise = Number(refund.vendorDeductionPaise || 0);
+  const refundEntries = [
+    {
+      entryType: "refund",
+      direction: "debit",
+      amountPaise: toPaise(refund.amount),
+      description: "Customer refund confirmed by Razorpay",
+    },
+    ...(vendorDeductionPaise > 0
+      ? [
+          {
+            entryType: "vendor_refund_deduction",
+            direction: "credit",
+            amountPaise: vendorDeductionPaise,
+            description: "Vendor payable reduced by refund",
+          },
+        ]
+      : []),
+    ...(Number(refund.platformReversalPaise || 0) > 0
+      ? [
+          {
+            entryType: "platform_commission_reversal",
+            direction: "debit",
+            amountPaise: Number(refund.platformReversalPaise),
+            description: "Platform commission reversed for refund",
+          },
+        ]
+      : []),
+  ];
+  await appendFinancialLedgerEntries(
+    refundEntries.map((entry) => ({
+      ...entry,
+      idempotencyKey: `refund:${refund._id}:${entry.entryType}`,
+      orderId: refund.orderId,
+      parentOrderId: refund.parentOrderId || null,
+      paymentId: refund.paymentId,
+      vendorId: refundedOrder?.vendor || null,
+      vendorType: refundedOrder?.vendorType || "vendor",
+      refundId: refund._id,
+      providerReference: providerRefund.id,
+    })),
+  );
   if (
     refundedOrder?.vendorType === "tiffinHouse" &&
     vendorDeductionPaise > 0

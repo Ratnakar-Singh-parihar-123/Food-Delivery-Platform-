@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import VendorSidebar from "../../vendorPanel/components/VendorSidebar";
 import VendorTopbar from "../../vendorPanel/components/VendorTopbar";
 import { useVendor } from "../context/VendorContext";
+import "../../vendorPanel/components/vendor-shell.css";
 
 export default function VendorLayout() {
   const { vendor, loading } = useVendor();

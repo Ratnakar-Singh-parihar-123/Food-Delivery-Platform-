@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import { getAuth, signInWithPhoneNumber } from '@react-native-firebase/auth';
 import { phoneLogin } from '../api/customerApi';
 import { useAppTheme } from '../theme/ThemeContext';
 
@@ -27,13 +28,16 @@ export default function OtpVerificationScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const phoneNumber = route.params?.phoneNumber;
-  const confirmation = route.params?.confirmation;
 
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(''));
   const [status, setStatus] = useState('idle'); // idle | verifying | success | error
   const [error, setError] = useState('');
   const [seconds, setSeconds] = useState(30);
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const [confirmationSession, setConfirmationSession] = useState(
+    route.params?.confirmation || null,
+  );
+  const [isResending, setIsResending] = useState(false);
 
   const inputRefs = useRef([]);
   const submittingRef = useRef(false);
@@ -130,7 +134,7 @@ export default function OtpVerificationScreen({ navigation, route }) {
       shakeError();
       return;
     }
-    if (!confirmation) {
+    if (!confirmationSession) {
       setError('OTP session expired. Please try again.');
       setStatus('error');
       shakeError();
@@ -142,7 +146,7 @@ export default function OtpVerificationScreen({ navigation, route }) {
       setStatus('verifying');
       setError('');
 
-      const userCredential = await confirmation.confirm(finalCode);
+      const userCredential = await confirmationSession.confirm(finalCode);
       const idToken = await userCredential.user.getIdToken();
       const response = await phoneLogin(idToken);
 
@@ -206,13 +210,26 @@ export default function OtpVerificationScreen({ navigation, route }) {
     }
   };
 
-  const handleResend = () => {
-    if (seconds > 0) return;
-    setOtp(Array(OTP_LENGTH).fill(''));
-    setSeconds(30);
-    setError('');
-    setStatus('idle');
-    inputRefs.current[0]?.focus();
+  const handleResend = async () => {
+    if (seconds > 0 || isResending || submittingRef.current) return;
+    try {
+      setIsResending(true);
+      setError('');
+      const nextConfirmation = await signInWithPhoneNumber(
+        getAuth(),
+        `+91${phoneNumber}`,
+      );
+      setConfirmationSession(nextConfirmation);
+      setOtp(Array(OTP_LENGTH).fill(''));
+      setSeconds(30);
+      setStatus('idle');
+      inputRefs.current[0]?.focus();
+    } catch (err) {
+      setError(err?.message || 'Could not resend the verification code.');
+      setStatus('error');
+    } finally {
+      setIsResending(false);
+    }
   };
 
   const isSuccess = status === 'success';
@@ -407,7 +424,11 @@ export default function OtpVerificationScreen({ navigation, route }) {
                   seconds > 0 && styles.resendLinkDisabled,
                 ]}
               >
-                {seconds > 0 ? `Resend in ${seconds}s` : 'Resend'}
+                {isResending
+                  ? 'Sending...'
+                  : seconds > 0
+                  ? `Resend in ${seconds}s`
+                  : 'Resend'}
               </AppText>
             </AppText>
           )}

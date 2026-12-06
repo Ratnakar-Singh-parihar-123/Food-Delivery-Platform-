@@ -20,38 +20,15 @@ import LinearGradient from 'react-native-linear-gradient';
 
 import AppText from '../common/AppText';
 import ImageWithFallback from '../common/ImageWithFallback';
-import FoodVideoPlayer from '../FoodVideoPlayer';
 import { useAppUI } from '../../context/AppUIContext';
 import { useAppTheme } from '../../theme/ThemeContext';
-import { PROMO_VIDEOS } from '../../assets/videos';
-import {
-  getFoodFallbackImage,
-  getFoodItemImageUri,
-} from '../../utils/foodImageHelper';
+import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 
 const AUTO_ADVANCE_MS = 7000;
 const CARD_GAP = 12;
 const CARD_RADIUS = 20;
 
 const getFoodFromPopularItem = item => item?.menuItem || item?.product || item;
-
-const getFoodVideoIndex = food => {
-  const searchText = [
-    food?.name,
-    food?.category?.name,
-    food?.categoryName,
-    food?.cuisine,
-  ]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-
-  if (searchText.includes('burger')) return 0;
-  if (searchText.includes('pizza')) return 1;
-  if (searchText.includes('fries') || searchText.includes('potato')) return 2;
-  if (searchText.includes('taco') || searchText.includes('mexican')) return 3;
-  return null;
-};
 
 function getFoodDetails(item, index) {
   const food = getFoodFromPopularItem(item);
@@ -73,7 +50,6 @@ function getFoodDetails(item, index) {
   const imageUri = getFoodItemImageUri(item);
   const stableId = id ? String(id) : '';
   const stableVendorId = vendorId ? String(vendorId) : '';
-  const videoIndex = getFoodVideoIndex(food);
 
   return {
     key: stableId
@@ -92,8 +68,7 @@ function getFoodDetails(item, index) {
       price >= 0
         ? `₹${price}`
         : 'Price unavailable',
-    posterUri: imageUri || getFoodFallbackImage(name),
-    video: videoIndex === null ? null : PROMO_VIDEOS[videoIndex],
+    posterUri: imageUri,
   };
 }
 
@@ -255,7 +230,6 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
       outputRange: [0.68, 1, 0.68],
       extrapolate: 'clamp',
     });
-    const isActive = index === activeIndex;
     const favouriteItem = item.id
       ? {
           ...item.food,
@@ -278,49 +252,24 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
           },
         ]}
       >
-        {item.video && isActive && !isDragging && isFocused && appIsActive ? (
-          <FoodVideoPlayer
-            source={item.video}
-            poster={item.posterUri}
-            posterFallback={getFoodFallbackImage(item.name)}
-            style={styles.cardMedia}
-            borderRadius={CARD_RADIUS}
-            resizeMode="cover"
-            muted
-            repeat
-            paused={false}
-            fallbackType="promo"
-          >
-            <FoodCardOverlay
-              item={item}
-              isFavorite={isFavorite}
-              onToggleFavorite={
-                favouriteItem ? () => toggleFavourite(favouriteItem) : undefined
-              }
-              colors={colors}
-            />
-          </FoodVideoPlayer>
-        ) : (
-          <View style={styles.cardMedia}>
-            <ImageWithFallback
-              uri={item.posterUri}
-              fallbackUri={getFoodFallbackImage(item.name)}
-              style={styles.poster}
-              placeholderStyle={styles.posterFallback}
-              icon="fast-food-outline"
-              iconColor={colors.primary}
-              iconSize={34}
-            />
-            <FoodCardOverlay
-              item={item}
-              isFavorite={isFavorite}
-              onToggleFavorite={
-                favouriteItem ? () => toggleFavourite(favouriteItem) : undefined
-              }
-              colors={colors}
-            />
-          </View>
-        )}
+        <View style={styles.cardMedia}>
+          <ImageWithFallback
+            uri={item.posterUri}
+            style={styles.poster}
+            placeholderStyle={styles.posterFallback}
+            icon="fast-food-outline"
+            iconColor={colors.primary}
+            iconSize={34}
+          />
+          <FoodCardOverlay
+            item={item}
+            isFavorite={isFavorite}
+            onToggleFavorite={
+              favouriteItem ? () => toggleFavourite(favouriteItem) : undefined
+            }
+            colors={colors}
+          />
+        </View>
       </Animated.View>
     );
   };

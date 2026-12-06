@@ -19,10 +19,9 @@ import { removeCustomerToken } from '../../utils/authStorage';
 import { disconnectCustomerSocket } from '../../services/socket';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { useNotificationBadge } from '../../context/NotificationBadgeContext';
-import { SOCKET_BASE } from '../../config/api';
-
-const STATIC_BASE = SOCKET_BASE || 'http://192.168.2.137:9000';
+import { buildImageUrl } from '../../utils/foodImageHelper';
 const DEFAULT_IMAGE = require('../../assets/logo/foodmitra.png');
+const APP_VERSION = require('../../../package.json').version;
 
 // ── Quick Actions ──────────────────────────────────────────────────────────────
 const QUICK_ACTIONS = [
@@ -48,43 +47,106 @@ const QUICK_ACTIONS = [
   },
 ];
 
-// ── Menu Items ─────────────────────────────────────────────────────────────────
-const MENU_ITEMS = [
+const MENU_SECTIONS = [
   {
-    route: 'PersonalInformation',
-    icon: 'person-circle-outline',
-    label: 'Personal Information',
-    subtitle: 'Name, email, phone & profile photo',
+    title: 'My Account',
+    items: [
+      {
+        route: 'PersonalInformation',
+        icon: 'person-circle-outline',
+        label: 'Personal Information',
+        subtitle: 'Name, email, phone and profile photo',
+      },
+      {
+        route: 'Addresses',
+        icon: 'location-outline',
+        label: 'Saved Addresses',
+        subtitle: 'Manage delivery locations',
+      },
+      {
+        route: 'Payments',
+        icon: 'card-outline',
+        label: 'Payment Methods',
+        subtitle: 'Saved cards and UPI',
+      },
+    ],
   },
   {
-    route: 'MyTableBookings',
-    icon: 'calendar-outline',
-    label: 'Table reservations',
-    subtitle: 'View and manage your restaurant reservations',
+    title: 'My Activity',
+    items: [
+      {
+        tab: 'Orders',
+        icon: 'receipt-outline',
+        label: 'My Orders',
+        subtitle: 'Track and review orders',
+      },
+      {
+        route: 'MyTableBookings',
+        icon: 'calendar-outline',
+        label: 'Table Reservations',
+        subtitle: 'View restaurant bookings',
+      },
+      {
+        route: 'MyEventBookings',
+        icon: 'ticket-outline',
+        label: 'Event Bookings',
+        subtitle: 'View your event reservations',
+      },
+    ],
   },
   {
-    route: 'Notifications',
-    icon: 'notifications-outline',
-    label: 'Notifications',
-    subtitle: 'Order & offer alerts',
+    title: 'Preferences',
+    items: [
+      {
+        route: 'Settings',
+        icon: 'settings-outline',
+        label: 'Settings',
+        subtitle: 'Appearance and app preferences',
+      },
+      {
+        route: 'Notifications',
+        icon: 'notifications-outline',
+        label: 'Notifications',
+        subtitle: 'Order and offer alerts',
+      },
+      {
+        route: 'PrivacySecurity',
+        icon: 'shield-checkmark-outline',
+        label: 'Privacy & Security',
+        subtitle: 'Account safety controls',
+      },
+    ],
   },
   {
-    route: 'PrivacySecurity',
-    icon: 'shield-checkmark-outline',
-    label: 'Privacy & Security',
-    subtitle: 'Account safety controls',
-  },
-  {
-    route: 'HelpSupport',
-    icon: 'headset-outline',
-    label: 'Help & Support',
-    subtitle: 'Contact us anytime',
-  },
-  {
-    route: 'AboutFoodMitra',
-    icon: 'information-circle-outline',
-    label: 'About FoodMitra',
-    subtitle: 'Learn about FoodMitra',
+    title: 'Help & Information',
+    items: [
+      {
+        route: 'HelpSupport',
+        icon: 'headset-outline',
+        label: 'Help & Support',
+        subtitle: 'Contact us anytime',
+      },
+      {
+        route: 'AboutFoodMitra',
+        icon: 'information-circle-outline',
+        label: 'About FoodMitra',
+        subtitle: 'Learn about FoodMitra',
+      },
+      {
+        route: 'LegalPolicies',
+        params: { documentName: 'Terms of Service' },
+        icon: 'document-text-outline',
+        label: 'Terms of Service',
+        subtitle: 'Read the current terms',
+      },
+      {
+        route: 'LegalPolicies',
+        params: { documentName: 'Privacy Policy' },
+        icon: 'document-lock-outline',
+        label: 'Privacy Policy',
+        subtitle: 'Read the data and privacy notice',
+      },
+    ],
   },
 ];
 
@@ -97,6 +159,7 @@ export default function ProfileScreen({ navigation }) {
   const [profile, setProfile] = useState({
     name: '',
     phone: '',
+    email: '',
     image: DEFAULT_IMAGE,
   });
   const [loading, setLoading] = useState(true);
@@ -111,21 +174,12 @@ export default function ProfileScreen({ navigation }) {
       const customer = response.data.customer;
       const fullName = `${customer.firstName || ''} ${customer.lastName || ''}`.trim();
 
-      let imageUrl = DEFAULT_IMAGE;
-      if (customer.profileImage) {
-        if (customer.profileImage.startsWith('http')) {
-          imageUrl = customer.profileImage;
-        } else {
-          const path = customer.profileImage.startsWith('/')
-            ? customer.profileImage
-            : `/${customer.profileImage}`;
-          imageUrl = `${STATIC_BASE}${path}`;
-        }
-      }
+      const imageUrl = buildImageUrl(customer.profileImage) || DEFAULT_IMAGE;
 
       setProfile({
         name: fullName || 'Customer',
         phone: customer.phone || '',
+        email: customer.email || '',
         image: imageUrl,
       });
     } catch {
@@ -133,6 +187,7 @@ export default function ProfileScreen({ navigation }) {
       setProfile({
         name: 'Customer',
         phone: '',
+        email: '',
         image: DEFAULT_IMAGE,
       });
     } finally {
@@ -176,6 +231,30 @@ export default function ProfileScreen({ navigation }) {
       fetchProfile();
     }, [fetchProfile]),
   );
+
+  const openRootRoute = (route, params) => {
+    const rootNavigation = navigation.getParent()?.getParent?.() || navigation.getParent();
+    if (rootNavigation?.navigate) {
+      rootNavigation.navigate(route, params);
+      return;
+    }
+    navigation.navigate(route, params);
+  };
+
+  const openMenuItem = item => {
+    if (item.tab) {
+      openRootRoute('MainTabs', { screen: item.tab });
+      return;
+    }
+    openRootRoute(item.route, item.params);
+  };
+
+  const initials = profile.name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part.charAt(0).toUpperCase())
+    .join('');
 
   if (loading) {
     return (
@@ -230,7 +309,9 @@ export default function ProfileScreen({ navigation }) {
           <View style={styles.topBar}>
             <AppText style={styles.screenTitle}>Profile</AppText>
             <Pressable
-              onPress={() => navigation.navigate('Settings')}
+              accessibilityRole="button"
+              accessibilityLabel="Open settings"
+              onPress={() => openRootRoute('Settings')}
               style={styles.settingsBtn}
             >
               <Ionicons name="settings-outline" size={20} color="#FFFFFF" />
@@ -245,17 +326,21 @@ export default function ProfileScreen({ navigation }) {
           <View style={styles.avatarSection}>
             {/* Avatar */}
             <View style={styles.avatarRing}>
-              <Image
-                source={
-                  typeof profile.image === 'string'
-                    ? { uri: profile.image }
-                    : profile.image
-                }
-                style={styles.avatar}
-                onError={() =>
-                  setProfile(prev => ({ ...prev, image: DEFAULT_IMAGE }))
-                }
-              />
+              {profile.image && profile.image !== DEFAULT_IMAGE ? (
+                <Image
+                  source={{ uri: profile.image }}
+                  style={styles.avatar}
+                  onError={() =>
+                    setProfile(prev => ({ ...prev, image: DEFAULT_IMAGE }))
+                  }
+                />
+              ) : (
+                <View style={styles.initialsAvatar}>
+                  <AppText style={styles.initialsText}>
+                    {initials || 'C'}
+                  </AppText>
+                </View>
+              )}
             </View>
 
             {/* Name & phone */}
@@ -263,10 +348,13 @@ export default function ProfileScreen({ navigation }) {
             {profile.phone ? (
               <AppText style={styles.profilePhone}>{profile.phone}</AppText>
             ) : null}
+            {profile.email ? (
+              <AppText style={styles.profileEmail}>{profile.email}</AppText>
+            ) : null}
 
             {/* Edit Profile pill */}
             <Pressable
-              onPress={() => navigation.navigate('PersonalInformation')}
+              onPress={() => openRootRoute('PersonalInformation')}
               style={({ pressed }) => [styles.editPill, pressed && { opacity: 0.75 }]}
             >
               <Ionicons name="create-outline" size={13} color="#FF6B00" />
@@ -281,7 +369,7 @@ export default function ProfileScreen({ navigation }) {
             {QUICK_ACTIONS.map(item => (
               <Pressable
                 key={item.route}
-                onPress={() => navigation.navigate(item.route)}
+                onPress={() => openRootRoute(item.route)}
                 style={({ pressed }) => [
                   styles.quickCard,
                   pressed && styles.pressed,
@@ -296,56 +384,51 @@ export default function ProfileScreen({ navigation }) {
           </View>
         </View>
 
-        {/* ─── Account & Support Menu ───────────────────────────── */}
-        <View style={styles.sectionHeader}>
-          <AppText style={styles.sectionTitle}>Account & Support</AppText>
-        </View>
-
-        <View style={styles.menuCard}>
-          {MENU_ITEMS.map((item, index) => (
-            <React.Fragment key={item.route}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  item.route === 'Notifications' && unreadCount > 0
-                    ? `${item.label}, ${unreadCount} unread`
-                    : item.label
-                }
-                onPress={() => navigation.navigate(item.route)}
-                style={({ pressed }) => [
-                  styles.menuRow,
-                  pressed && styles.menuRowPressed,
-                ]}
-              >
-                {/* Left icon bubble */}
-                <View style={styles.menuIconBubble}>
-                  <Ionicons name={item.icon} size={19} color={colors.primary} />
-                </View>
-
-                {/* Text */}
-                <View style={styles.menuTextBlock}>
-                  <AppText style={styles.menuLabel}>{item.label}</AppText>
-                  <AppText style={styles.menuSubtitle}>{item.subtitle}</AppText>
-                </View>
-
-                {/* Notification badge */}
-                {item.route === 'Notifications' && unreadCount > 0 ? (
-                  <View style={styles.notifBadge}>
-                    <AppText style={styles.notifBadgeText}>
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </AppText>
-                  </View>
-                ) : null}
-
-                <Ionicons name="chevron-forward" size={16} color={colors.subtle} />
-              </Pressable>
-
-              {index < MENU_ITEMS.length - 1 ? (
-                <View style={styles.menuDivider} />
-              ) : null}
-            </React.Fragment>
-          ))}
-        </View>
+        {MENU_SECTIONS.map(section => (
+          <View key={section.title}>
+            <View style={styles.sectionHeader}>
+              <AppText style={styles.sectionTitle}>{section.title}</AppText>
+            </View>
+            <View style={styles.menuCard}>
+              {section.items.map((item, index) => (
+                <React.Fragment key={`${item.route || item.tab}-${item.label}`}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      item.route === 'Notifications' && unreadCount > 0
+                        ? `${item.label}, ${unreadCount} unread`
+                        : item.label
+                    }
+                    onPress={() => openMenuItem(item)}
+                    style={({ pressed }) => [
+                      styles.menuRow,
+                      pressed && styles.menuRowPressed,
+                    ]}
+                  >
+                    <View style={styles.menuIconBubble}>
+                      <Ionicons name={item.icon} size={19} color={colors.primary} />
+                    </View>
+                    <View style={styles.menuTextBlock}>
+                      <AppText style={styles.menuLabel}>{item.label}</AppText>
+                      <AppText style={styles.menuSubtitle}>{item.subtitle}</AppText>
+                    </View>
+                    {item.route === 'Notifications' && unreadCount > 0 ? (
+                      <View style={styles.notifBadge}>
+                        <AppText style={styles.notifBadgeText}>
+                          {unreadCount > 99 ? '99+' : unreadCount}
+                        </AppText>
+                      </View>
+                    ) : null}
+                    <Ionicons name="chevron-forward" size={16} color={colors.subtle} />
+                  </Pressable>
+                  {index < section.items.length - 1 ? (
+                    <View style={styles.menuDivider} />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </View>
+          </View>
+        ))}
 
         {/* ─── Logout Button ────────────────────────────────────── */}
         <Pressable
@@ -358,7 +441,10 @@ export default function ProfileScreen({ navigation }) {
 
         {/* ─── Footer ───────────────────────────────────────────── */}
         <AppText style={styles.footerText}>
-          FoodMitra.in • Good food, good mood
+          FoodMitra • Good food, good mood
+        </AppText>
+        <AppText style={styles.versionText}>
+          App version {APP_VERSION}
         </AppText>
       </ScrollView>
     </SafeAreaView>
@@ -470,6 +556,25 @@ const createStyles = colors =>
       fontSize: 13,
       fontWeight: '600',
       color: 'rgba(255,255,255,0.78)',
+    },
+    profileEmail: {
+      marginTop: 3,
+      fontSize: 12,
+      fontWeight: '500',
+      color: 'rgba(255,255,255,0.72)',
+    },
+    initialsAvatar: {
+      width: '100%',
+      height: '100%',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 44,
+      backgroundColor: '#FFF4E8',
+    },
+    initialsText: {
+      color: '#FF6B00',
+      fontSize: 30,
+      fontWeight: '900',
     },
     editPill: {
       flexDirection: 'row',
@@ -632,6 +737,13 @@ const createStyles = colors =>
       marginTop: 24,
       color: colors.muted,
       fontSize: 12,
+      textAlign: 'center',
+    },
+    versionText: {
+      marginTop: 5,
+      color: colors.subtle,
+      fontSize: 10,
+      fontWeight: '600',
       textAlign: 'center',
     },
 

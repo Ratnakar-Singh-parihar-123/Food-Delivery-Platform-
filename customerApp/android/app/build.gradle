@@ -1,3 +1,137 @@
+// apply plugin: "com.android.application"
+// apply plugin: "org.jetbrains.kotlin.android"
+// apply plugin: "com.facebook.react"
+// apply plugin: "com.google.gms.google-services"
+
+// apply from: project(':react-native-config').projectDir.getPath() + "/dotenv.gradle"
+
+// // react {
+// //     autolinkLibrariesWithApp()
+// //     //
+// //     // Added by install-expo-modules
+// //     entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", rootDir.getAbsoluteFile().getParentFile().getAbsolutePath(), "android", "absolute"].execute(null, rootDir).text.trim())
+// //     cliFile = new File(["node", "--print", "require.resolve('@expo/cli')"].execute(null, rootDir).text.trim())
+// //     bundleCommand = "export:embed"
+// // }
+
+// react {
+//     autolinkLibrariesWithApp()
+
+//     entryFile = file([
+//         "node",
+//         "-e",
+//         "require('expo/scripts/resolveAppEntry')",
+//         rootDir.getAbsoluteFile().getParentFile().getAbsolutePath(),
+//         "android",
+//         "absolute"
+//     ].execute(null, rootDir).text.trim())
+
+//     // cliFile = new File(
+//     //     ["node", "--print", "require.resolve('@expo/cli')"]
+//     //         .execute(null, rootDir.getAbsoluteFile().getParentFile())
+//     //         .text.trim()
+//     // )
+//     cliFile = new File([
+//     "node",
+//     "--print",
+//     "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"
+// ].execute(null, appRoot).text.trim())
+
+//     bundleCommand = "export:embed"
+// }
+
+
+
+// def enableProguardInReleaseBuilds = false
+
+// def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+
+
+// android {
+
+//     ndkVersion rootProject.ext.ndkVersion
+//     buildToolsVersion rootProject.ext.buildToolsVersion
+//     compileSdk rootProject.ext.compileSdkVersion
+
+//     sourceSets {
+//         main {
+//             assets.srcDirs += file("../../assets")
+//         }
+//     }
+
+//     namespace "com.customerapp"
+
+//     defaultConfig {
+
+//         applicationId "com.customerapp"
+
+//         minSdkVersion rootProject.ext.minSdkVersion
+
+//         targetSdkVersion rootProject.ext.targetSdkVersion
+
+//         versionCode 1
+
+//         versionName "1.0"
+//     }
+
+
+//     signingConfigs {
+
+//         debug {
+
+//             storeFile file('debug.keystore')
+
+//             storePassword 'android'
+
+//             keyAlias 'androiddebugkey'
+
+//             keyPassword 'android'
+//         }
+//     }
+
+
+//     buildTypes {
+
+//         debug {
+
+//             signingConfig signingConfigs.debug
+
+//         }
+
+
+//         release {
+
+//             signingConfig signingConfigs.debug
+
+//             minifyEnabled enableProguardInReleaseBuilds
+
+//             proguardFiles getDefaultProguardFile(
+//                 "proguard-android.txt"
+//             ), "proguard-rules.pro"
+//         }
+//     }
+// }
+
+
+
+// dependencies {
+
+//     implementation("com.facebook.react:react-android")
+
+
+//     if (hermesEnabled.toBoolean()) {
+
+//         implementation("com.facebook.react:hermes-android")
+
+//     } else {
+
+//         implementation jscFlavor
+
+//     }
+// }
+
+
+
 apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
@@ -5,23 +139,37 @@ apply plugin: "com.google.gms.google-services"
 
 apply from: project(':react-native-config').projectDir.getPath() + "/dotenv.gradle"
 
+// Customer app root directory
+def appRoot = rootDir.getAbsoluteFile().getParentFile()
+
 react {
     autolinkLibrariesWithApp()
-    //
-    // Added by install-expo-modules
-    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", rootDir.getAbsoluteFile().getParentFile().getAbsolutePath(), "android", "absolute"].execute(null, rootDir).text.trim())
-    cliFile = new File(["node", "--print", "require.resolve('@expo/cli')"].execute(null, rootDir).text.trim())
+
+    // Resolve Expo entry file from customerApp directory
+    entryFile = file([
+        "node",
+        "-e",
+        "require('expo/scripts/resolveAppEntry')",
+        appRoot.absolutePath,
+        "android",
+        "absolute"
+    ].execute(null, appRoot).text.trim())
+
+    // Resolve Expo CLI from Expo's own dependency context
+    cliFile = new File([
+        "node",
+        "--print",
+        "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"
+    ].execute(null, appRoot).text.trim())
+
     bundleCommand = "export:embed"
 }
-
 
 def enableProguardInReleaseBuilds = false
 
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-
 android {
-
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
@@ -35,47 +183,32 @@ android {
     namespace "com.customerapp"
 
     defaultConfig {
-
         applicationId "com.customerapp"
-
         minSdkVersion rootProject.ext.minSdkVersion
-
         targetSdkVersion rootProject.ext.targetSdkVersion
-
         versionCode 1
-
         versionName "1.0"
+        manifestPlaceholders = [
+            GOOGLE_MAPS_API_KEY: project.env.get("GOOGLE_MAPS_API_KEY", "")
+        ]
     }
 
-
     signingConfigs {
-
         debug {
-
             storeFile file('debug.keystore')
-
             storePassword 'android'
-
             keyAlias 'androiddebugkey'
-
             keyPassword 'android'
         }
     }
 
-
     buildTypes {
-
         debug {
-
             signingConfig signingConfigs.debug
-
         }
 
-
         release {
-
             signingConfig signingConfigs.debug
-
             minifyEnabled enableProguardInReleaseBuilds
 
             proguardFiles getDefaultProguardFile(
@@ -85,20 +218,12 @@ android {
     }
 }
 
-
-
 dependencies {
-
     implementation("com.facebook.react:react-android")
 
-
     if (hermesEnabled.toBoolean()) {
-
         implementation("com.facebook.react:hermes-android")
-
     } else {
-
         implementation jscFlavor
-
     }
 }

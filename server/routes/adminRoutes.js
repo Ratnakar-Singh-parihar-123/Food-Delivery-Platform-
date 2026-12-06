@@ -84,8 +84,25 @@ import {
   uploadAdminProfile,
   uploadCategoryImage,
 } from "../middleware/upload.js";
+import {
+  CACHE_TTL_SECONDS,
+  cacheResponse,
+  invalidateAfterSuccessfulResponse,
+  invalidateGlobalCategoryCache,
+  invalidateServiceabilityCache,
+  invalidateVendorPublicCache,
+} from "../services/redisCache.js";
 
 const router = express.Router();
+const invalidateCatalogOnSuccess = invalidateAfterSuccessfulResponse(() =>
+  invalidateGlobalCategoryCache(),
+);
+const invalidateServiceabilityOnSuccess = invalidateAfterSuccessfulResponse(
+  () => invalidateServiceabilityCache(),
+);
+const invalidateVendorOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorPublicCache(req.params.vendorId),
+);
 
 router.get("/locations", protectAdmin, getRiderLocations);
 router.get("/:riderId/location", protectAdmin, getRiderLocation);
@@ -141,11 +158,34 @@ router.delete("/popular/foods/:popularFoodId", adminDeletePopularFood);
 // ─── Service Areas ────────────────────────────────
 router.get("/service/areas", getServiceAreas);
 router.get("/service/areas/:areaId", getServiceAreaById);
-router.post("/service/areas", createServiceArea);
-router.put("/service/areas/:areaId", updateServiceArea);
-router.delete("/service/areas/:areaId", deleteServiceArea);
-router.patch("/service/areas/:areaId/toggle", toggleServiceAreaStatus);
-router.get("/service/areas/check/coverage", checkServiceAreaCoverage);
+router.post("/service/areas", invalidateServiceabilityOnSuccess, createServiceArea);
+router.put(
+  "/service/areas/:areaId",
+  invalidateServiceabilityOnSuccess,
+  updateServiceArea,
+);
+router.delete(
+  "/service/areas/:areaId",
+  invalidateServiceabilityOnSuccess,
+  deleteServiceArea,
+);
+router.patch(
+  "/service/areas/:areaId/toggle",
+  invalidateServiceabilityOnSuccess,
+  toggleServiceAreaStatus,
+);
+router.get(
+  "/service/areas/check/coverage",
+  cacheResponse({
+    namespace: "service-area-coverage",
+    ttlSeconds: CACHE_TTL_SECONDS.serviceAreaCoverage,
+    keyData: (req) => ({
+      latitude: Number(req.query.latitude).toFixed(6),
+      longitude: Number(req.query.longitude).toFixed(6),
+    }),
+  }),
+  checkServiceAreaCoverage,
+);
 
 // ─── Orders ────────────────────────────────────────
 router.get("/orders", adminGetOrders);
@@ -166,30 +206,58 @@ router.put(
 
 // ─── Global Categories (Admin REST API) ─────────────
 router.get("/global-categories", getGlobalCategories);
-router.post("/global-categories", uploadCategoryImage, createGlobalCategory);
+router.post(
+  "/global-categories",
+  uploadCategoryImage,
+  invalidateCatalogOnSuccess,
+  createGlobalCategory,
+);
 router.get("/global-categories/:id", getGlobalCategoryById);
-router.put("/global-categories/:id", uploadCategoryImage, updateGlobalCategory);
-router.patch("/global-categories/:id/status", patchGlobalCategoryStatus);
-router.delete("/global-categories/:id", deleteGlobalCategory);
+router.put(
+  "/global-categories/:id",
+  uploadCategoryImage,
+  invalidateCatalogOnSuccess,
+  updateGlobalCategory,
+);
+router.patch(
+  "/global-categories/:id/status",
+  invalidateCatalogOnSuccess,
+  patchGlobalCategoryStatus,
+);
+router.delete("/global-categories/:id", invalidateCatalogOnSuccess, deleteGlobalCategory);
 
 // Backward-compatible Food Categories aliases
 router.get("/food/categories", getGlobalCategories);
-router.post("/food/categories", uploadCategoryImage, createGlobalCategory);
-router.put("/food/categories/:id", uploadCategoryImage, updateGlobalCategory);
-router.delete("/food/categories/:id", deleteGlobalCategory);
-router.patch("/food/categories/:id/status", patchGlobalCategoryStatus);
+router.post(
+  "/food/categories",
+  uploadCategoryImage,
+  invalidateCatalogOnSuccess,
+  createGlobalCategory,
+);
+router.put(
+  "/food/categories/:id",
+  uploadCategoryImage,
+  invalidateCatalogOnSuccess,
+  updateGlobalCategory,
+);
+router.delete("/food/categories/:id", invalidateCatalogOnSuccess, deleteGlobalCategory);
+router.patch(
+  "/food/categories/:id/status",
+  invalidateCatalogOnSuccess,
+  patchGlobalCategoryStatus,
+);
 
 // ─── Categories (Vendor‑specific – if needed) ────
 router.get("/categories", getAllCategories);
-router.post("/categories", createCategory);
-router.put("/categories/:id", updateCategory);
-router.delete("/categories/:id", deleteCategory);
+router.post("/categories", invalidateCatalogOnSuccess, createCategory);
+router.put("/categories/:id", invalidateCatalogOnSuccess, updateCategory);
+router.delete("/categories/:id", invalidateCatalogOnSuccess, deleteCategory);
 
 // ─── Vendor / Tiffin House Management ──────────────
 router.get("/vendors/:vendorId", getVendorDetails);
-router.put("/vendors/:vendorId/approve", approveVendor);
-router.put("/vendors/:vendorId/reject", rejectVendor);
-router.put("/vendors/:vendorId/block", blockVendor);
-router.put("/vendors/:vendorId/unblock", unblockVendor);
+router.put("/vendors/:vendorId/approve", invalidateVendorOnSuccess, approveVendor);
+router.put("/vendors/:vendorId/reject", invalidateVendorOnSuccess, rejectVendor);
+router.put("/vendors/:vendorId/block", invalidateVendorOnSuccess, blockVendor);
+router.put("/vendors/:vendorId/unblock", invalidateVendorOnSuccess, unblockVendor);
 
 export default router;

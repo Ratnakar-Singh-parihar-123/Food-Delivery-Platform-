@@ -317,6 +317,14 @@ export const getPendingVendorsApi = async () => {
   return response.data;
 };
 
+export const getVendorRegistrationDocumentApi = async (vendorId, field) => {
+  const response = await api.get(
+    `/admin/vendors/${vendorId}/registration-documents/${field}`,
+    { responseType: "blob" },
+  );
+  return response.data;
+};
+
 export const approveVendorApi = async (vendorId, entityType) => {
   const response = await api.patch(
     `/admin/vendors/${vendorId}/approve`,
@@ -953,6 +961,43 @@ export const getPaymentOverview = async () => {
   return response.data;
 };
 
+export const getFinanceDashboardApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/overview", { params });
+  return response.data;
+};
+
+export const getFinancePaymentsApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/payments", { params });
+  return response.data;
+};
+
+export const getFinanceCommissionApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/commission", { params });
+  return response.data;
+};
+
+export const getFinanceReconciliationApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/reconciliation", {
+    params,
+  });
+  return response.data;
+};
+
+export const getFinanceReportApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/reports", {
+    params: { format: "json", ...params },
+  });
+  return response.data;
+};
+
+export const downloadFinanceReportApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/finance/reports", {
+    params,
+    responseType: "blob",
+  });
+  return response;
+};
+
 export const getAdminEventSettlementsApi = async (params = {}) => {
   const query = new URLSearchParams(params).toString();
   const response = await api.get(`/admin/payments/event-settlements?${query}`);
@@ -985,6 +1030,28 @@ export const cancelEventSettlementApi = async (settlementId) => {
   return response.data;
 };
 
+export const getAdminRoomReservationsApi = async (params = {}) => {
+  const response = await api.get("/room-reservations/admin", { params });
+  return response.data;
+};
+
+export const getAdminRoomReservationSettlementsApi = async (params = {}) => {
+  const response = await api.get("/admin/payments/room-reservation-settlements", { params });
+  return response.data;
+};
+
+export const processAdminRoomReservationSettlementApi = async (
+  settlementId,
+  amountPaise,
+  idempotencyKey,
+) => {
+  const response = await api.post(
+    `/admin/payments/room-reservation-settlements/${settlementId}/process`,
+    { amountPaise, idempotencyKey },
+  );
+  return response.data;
+};
+
 /**
  * Get vendor settlements
  * @param {Object} params - { status, vendorId, page, limit }
@@ -1002,6 +1069,13 @@ export const getVendorSettlements = async (params = {}) => {
 export const processVendorSettlement = async (settlementId) => {
   const response = await api.post(
     `/admin/payments/vendor-settlements/${settlementId}/process`,
+  );
+  return response.data;
+};
+
+export const reconcileVendorSettlement = async (settlementId) => {
+  const response = await api.post(
+    `/admin/payments/vendor-settlements/${settlementId}/reconcile`,
   );
   return response.data;
 };
@@ -1048,6 +1122,11 @@ export const getRiderCashRemittances = async (params = {}) => {
   const response = await api.get("/admin/payments/rider-cash-remittances", {
     params,
   });
+  return response.data;
+};
+
+export const getRiderCashReport = async (params = {}) => {
+  const response = await api.get("/admin/payments/rider-cod/report", { params });
   return response.data;
 };
 

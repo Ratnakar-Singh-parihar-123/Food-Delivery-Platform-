@@ -29,6 +29,7 @@ import {
   approveVendorApi,
   getPendingRidersApi,
   getPendingVendorsApi,
+  getVendorRegistrationDocumentApi,
   rejectRiderApi,
   rejectVendorApi,
 } from "../../src/api/adminApi";
@@ -365,6 +366,7 @@ export default function AdminApprovals() {
                             item.fssaiCertificate,
                           item.documents?.ownerIdProof || item.ownerIdProof,
                           item.documents?.panCard || item.panCard,
+                          item.documents?.businessFrontPhoto,
                         ]
                       : [
                           item.documents?.drivingLicense || item.drivingLicense,
@@ -600,9 +602,22 @@ function DetailsDrawer({ data, type, loading, onClose, onApprove, onReject }) {
 
   const documents = isVendor
     ? [
-        { label: "FSSAI Certificate", path: data.documents?.fssaiCertificate },
-        { label: "Owner ID Proof", path: data.documents?.ownerIdProof },
-        { label: "PAN Card", path: data.documents?.panCard },
+        {
+          label: "FSSAI Certificate",
+          field: "fssaiCertificate",
+          path: data.documents?.fssaiCertificate || data.fssaiCertificate,
+        },
+        {
+          label: "Owner ID Proof",
+          field: "ownerIdProof",
+          path: data.documents?.ownerIdProof || data.ownerIdProof,
+        },
+        {
+          label: "PAN Card",
+          field: "panCard",
+          path: data.documents?.panCard || data.panCard,
+        },
+        { label: "Business Front Photo", path: data.documents?.businessFrontPhoto },
       ]
     : [
         {
@@ -772,6 +787,8 @@ function DetailsDrawer({ data, type, loading, onClose, onApprove, onReject }) {
                   key={doc.label}
                   label={doc.label}
                   path={doc.path}
+                  field={doc.field}
+                  vendorId={data._id}
                 />
               ))}
             </div>
@@ -882,12 +899,51 @@ function RejectModal({
 }
 
 // ─── DocumentCard (used in drawer) ────────────────────────
-function DocumentCard({ label, path }) {
-  const url = path
-    ? path.startsWith("http")
-      ? path
-      : `${API_ORIGIN}${path}`
-    : null;
+function DocumentCard({ label, path, field, vendorId }) {
+  const [url, setUrl] = useState(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    if (!path) {
+      setUrl(null);
+      setLoadError(false);
+      return undefined;
+    }
+
+    if (!field) {
+      setUrl(
+        path.startsWith("http")
+          ? path
+          : `${API_ORIGIN}${path}`,
+      );
+      setLoadError(false);
+      return undefined;
+    }
+
+    let active = true;
+    let objectUrl;
+    getVendorRegistrationDocumentApi(vendorId, field)
+      .then((documentBlob) => {
+        objectUrl = URL.createObjectURL(documentBlob);
+        if (active) {
+          setUrl(objectUrl);
+          setLoadError(false);
+        } else {
+          URL.revokeObjectURL(objectUrl);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setUrl(null);
+          setLoadError(true);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [field, path, vendorId]);
 
   return (
     <div className="flex items-center gap-3 p-4 border bg-white/60 rounded-2xl border-gray-200/60">
@@ -901,7 +957,13 @@ function DocumentCard({ label, path }) {
       <div className="flex-1 min-w-0">
         <p className="text-xs font-bold text-gray-800 truncate">{label}</p>
         <p className="text-[10px] text-gray-400">
-          {url ? "Uploaded" : "Not uploaded"}
+          {url
+            ? "Uploaded"
+            : loadError
+              ? "Unable to load"
+              : path
+                ? "Loading document…"
+                : "Not uploaded"}
         </p>
       </div>
       {url && (

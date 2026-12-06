@@ -118,7 +118,14 @@ export const getCartItemIdentity = item => {
       ? item.tiffinHouse?._id || item.tiffinHouse?.id
       : item.tiffinHouse) ||
     '';
-  return `${vendorType}:${String(vendorId)}:${String(itemId)}`;
+  const addons = Array.isArray(item?.addons)
+    ? item.addons
+        .map(addon => `${addon.addonId || addon.id || addon.name}:${Number(addon.quantity || 1)}`)
+        .sort()
+        .join(',')
+    : '';
+  const customMessage = String(item?.customMessage || '').trim();
+  return `${vendorType}:${String(vendorId)}:${String(itemId)}:${addons}:${customMessage}`;
 };
 
 export const getFavouriteItemIdentity = item => getCartItemIdentity(item);
@@ -144,6 +151,7 @@ export function AppUIProvider({ children }) {
   const [locationCoords, setLocationCoordsState] = useState(null);
   const [selectedAddress, setSelectedAddressState] = useState(null);
   const [customerId, setCustomerId] = useState(null);
+  const [isAddressReady, setIsAddressReady] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
   const customerIdRef = useRef(null);
@@ -260,6 +268,7 @@ export function AppUIProvider({ children }) {
       setCustomerId(null);
       setSelectedAddressState(null);
       setLocationCoordsState(null);
+      setIsAddressReady(!token);
 
       if (!token) return;
 
@@ -272,10 +281,6 @@ export function AppUIProvider({ children }) {
           throw new Error('Authenticated customer profile has no customer ID.');
         }
 
-        const addressesResponse = await getAddresses();
-        const addresses = Array.isArray(addressesResponse?.data)
-          ? addressesResponse.data
-          : [];
         const [storedAddress, storedCoords, currentToken] = await Promise.all([
           AsyncStorage.getItem(getUserStorageKey(SELECTED_ADDRESS_KEY, id)),
           AsyncStorage.getItem(getUserStorageKey(LOCATION_COORDS_KEY, id)),
@@ -289,54 +294,124 @@ export function AppUIProvider({ children }) {
           return;
         }
 
-        customerIdRef.current = String(id);
-        setCustomerId(String(id));
+        const customerKey = String(id);
+        customerIdRef.current = customerKey;
+        setCustomerId(customerKey);
 
-        const savedAddress = storedAddress
-          ? normalizeDeliveryAddress(JSON.parse(storedAddress))
-          : null;
-        const savedAddressId = savedAddress?._id || savedAddress?.id;
-        const pendingAddress = pendingAddressRef.current;
-        const pendingAddressId = pendingAddress?._id || pendingAddress?.id;
-        const addressId = pendingAddressId || savedAddressId;
-        const address = addressId
-          ? addresses.find(
-              item =>
-                String(item._id || item.id) === String(addressId),
-            )
-          : null;
-        const selected =
-          address ||
-          addresses.find(item => item.isDefault || item.default) ||
-          addresses[0] ||
-          null;
-        pendingAddressRef.current = null;
-        if (selected) {
-          const normalizedAddress = normalizeDeliveryAddress(selected);
-          setSelectedAddressState(normalizedAddress);
-          const coords = getAddressCoordinates(normalizedAddress);
-          if (coords) {
-            setLocationCoordsState(coords);
+        let cachedAddress = null;
+        if (storedAddress) {
+          try {
+            cachedAddress = normalizeDeliveryAddress(
+              JSON.parse(storedAddress),
+            );
+          } catch (error) {
+            console.warn("Unable to parse this customer's saved address:", error);
           }
-          await AsyncStorage.setItem(
-            getUserStorageKey(SELECTED_ADDRESS_KEY, id),
-            JSON.stringify(normalizedAddress),
+        }
+
+        let cachedCoords = null;
+        if (!cachedAddress && storedCoords) {
+          try {
+            cachedCoords = getAddressCoordinates(JSON.parse(storedCoords));
+          } catch (error) {
+            console.warn("Unable to parse this customer's saved location:", error);
+          }
+        }
+
+        if (cachedAddress) {
+          const cachedAddressCoordinates =
+            getAddressCoordinates(cachedAddress);
+          setSelectedAddressState(cachedAddress);
+          setLocationCoordsState(cachedAddressCoordinates);
+          const locationStorageKey = getUserStorageKey(
+            LOCATION_COORDS_KEY,
+            customerKey,
           );
-        } else if (storedCoords) {
-          const parsedCoords = JSON.parse(storedCoords);
-          if (
-            Number.isFinite(Number(parsedCoords?.lat)) &&
-            Number.isFinite(Number(parsedCoords?.lng))
-          ) {
-            setLocationCoordsState({
-              lat: Number(parsedCoords.lat),
-              lng: Number(parsedCoords.lng),
-            });
+          const saveCachedCoordinates = cachedAddressCoordinates
+            ? AsyncStorage.setItem(
+                locationStorageKey,
+                JSON.stringify(cachedAddressCoordinates),
+              )
+            : AsyncStorage.removeItem(locationStorageKey);
+          saveCachedCoordinates.catch(error =>
+            console.warn('Unable to synchronize cached address coordinates:', error),
+          );
+        } else {
+          setSelectedAddressState(null);
+          setLocationCoordsState(cachedCoords);
+        }
+
+        try {
+          const addressesResponse = await getAddresses();
+          if (!mounted || requestId !== sessionRequestId.current) return;
+          const addresses = Array.isArray(addressesResponse?.data)
+            ? addressesResponse.data
+            : [];
+          const pendingAddress = pendingAddressRef.current;
+          const pendingAddressId = pendingAddress?._id || pendingAddress?.id;
+          const cachedAddressId = cachedAddress?._id || cachedAddress?.id;
+          const addressId = pendingAddressId || cachedAddressId;
+          const address = addressId
+            ? addresses.find(
+                item => String(item._id || item.id) === String(addressId),
+              )
+            : null;
+          const selected =
+            address ||
+            addresses.find(item => item.isDefault || item.default) ||
+            addresses[0] ||
+            null;
+          pendingAddressRef.current = null;
+
+          if (selected) {
+            const normalizedAddress = normalizeDeliveryAddress(selected);
+            const coords = getAddressCoordinates(normalizedAddress);
+            setSelectedAddressState(normalizedAddress);
+            setLocationCoordsState(coords);
+            await AsyncStorage.setItem(
+              getUserStorageKey(SELECTED_ADDRESS_KEY, customerKey),
+              JSON.stringify(normalizedAddress),
+            );
+            if (coords) {
+              await AsyncStorage.setItem(
+                getUserStorageKey(LOCATION_COORDS_KEY, customerKey),
+                JSON.stringify(coords),
+              );
+            } else {
+              await AsyncStorage.removeItem(
+                getUserStorageKey(LOCATION_COORDS_KEY, customerKey),
+              );
+            }
+          } else {
+            setSelectedAddressState(null);
+            const hasIndependentCachedLocation = !cachedAddress && cachedCoords;
+            setLocationCoordsState(
+              hasIndependentCachedLocation ? cachedCoords : null,
+            );
+            await AsyncStorage.removeItem(
+              getUserStorageKey(SELECTED_ADDRESS_KEY, customerKey),
+            );
+            if (!hasIndependentCachedLocation) {
+              await AsyncStorage.removeItem(
+                getUserStorageKey(LOCATION_COORDS_KEY, customerKey),
+              );
+            }
+          }
+        } catch (error) {
+          if (mounted && requestId === sessionRequestId.current) {
+            console.warn(
+              "Unable to refresh this customer's saved addresses; using the authenticated local selection:",
+              error,
+            );
           }
         }
       } catch (error) {
         if (mounted && requestId === sessionRequestId.current) {
-          console.warn('Unable to load this customer’s saved address:', error);
+          console.warn("Unable to load this customer's saved address:", error);
+        }
+      } finally {
+        if (mounted && requestId === sessionRequestId.current) {
+          setIsAddressReady(true);
         }
       }
     };
@@ -347,9 +422,10 @@ export function AppUIProvider({ children }) {
     });
     getCustomerToken()
       .then(activateCustomer)
-      .catch(error =>
-        console.warn('Unable to read customer session for address loading:', error),
-      );
+      .catch(error => {
+        console.warn('Unable to read customer session for address loading:', error);
+        if (mounted) setIsAddressReady(true);
+      });
 
     return () => {
       mounted = false;
@@ -396,6 +472,7 @@ export function AppUIProvider({ children }) {
     const activeCustomerId = customerIdRef.current;
     if (!activeCustomerId) {
       pendingAddressRef.current = normalizedAddress;
+      setLocationCoordsState(getAddressCoordinates(normalizedAddress));
       return;
     }
     const addressStorageKey = getUserStorageKey(
@@ -414,12 +491,16 @@ export function AppUIProvider({ children }) {
         console.warn('Unable to save selected address:', error),
       );
       const coordinates = getAddressCoordinates(normalizedAddress);
+      setLocationCoordsState(coordinates);
       if (coordinates) {
-        setLocationCoordsState(coordinates);
         AsyncStorage.setItem(
           locationStorageKey,
           JSON.stringify(coordinates),
         ).catch(error => console.warn('Unable to save location:', error));
+      } else {
+        AsyncStorage.removeItem(locationStorageKey).catch(error =>
+          console.warn('Unable to clear saved location:', error),
+        );
       }
     } else {
       setLocationCoordsState(null);
@@ -728,6 +809,7 @@ export function AppUIProvider({ children }) {
   const value = useMemo(
     () => ({
       isReady,
+      isAddressReady,
       customerId,
       locationCoords,
       setLocationCoords,
@@ -766,6 +848,7 @@ export function AppUIProvider({ children }) {
     }),
     [
       isReady,
+      isAddressReady,
       customerId,
       locationCoords,
       setLocationCoords,

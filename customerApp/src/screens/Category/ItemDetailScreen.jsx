@@ -1,6 +1,6 @@
 import AppText from '../../components/common/AppText';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { View, Image, StyleSheet, StatusBar, ScrollView, Animated, TouchableOpacity, Pressable, Alert, Platform, useWindowDimensions } from "react-native";
+import { View, Image, StyleSheet, StatusBar, ScrollView, Animated, TouchableOpacity, Pressable, Alert, Platform, TextInput, useWindowDimensions } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
@@ -43,6 +43,24 @@ export default function ItemDetailScreen({ route, navigation }) {
   const [quantity, setQuantity] = useState(1);
   const [isAdded, setIsAdded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [selectedAddOns, setSelectedAddOns] = useState({});
+  const [customMessage, setCustomMessage] = useState('');
+  const addOnOptions = useMemo(
+    () => (Array.isArray(item?.addOns) ? item.addOns : []),
+    [item?.addOns],
+  );
+  const birthdayPackage = item?.birthdayPackage || {};
+
+  useEffect(() => {
+    const requiredSelections = {};
+    for (const addOn of addOnOptions) {
+      if (addOn.required && addOn.isAvailable !== false) {
+        requiredSelections[String(addOn._id || addOn.id)] = 1;
+      }
+    }
+    setSelectedAddOns(requiredSelections);
+    setCustomMessage('');
+  }, [itemId, addOnOptions]);
 
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
@@ -91,7 +109,49 @@ export default function ItemDetailScreen({ route, navigation }) {
     if (quantity > 1) setQuantity(prev => prev - 1);
   };
 
-  const totalPrice = (itemPrice || 0) * quantity;
+  const selectedAddOnData = addOnOptions
+    .filter(addOn => selectedAddOns[String(addOn._id || addOn.id)] > 0)
+    .map(addOn => ({
+      addonId: String(addOn._id || addOn.id),
+      name: addOn.name,
+      quantity: selectedAddOns[String(addOn._id || addOn.id)],
+      price: Number(addOn.price || 0),
+    }));
+  const addOnUnitTotal = selectedAddOnData.reduce(
+    (total, addOn) => total + addOn.price * addOn.quantity,
+    0,
+  );
+  const totalPrice = ((itemPrice || 0) + addOnUnitTotal) * quantity;
+
+  const toggleAddOn = addOn => {
+    const id = String(addOn._id || addOn.id);
+    setSelectedAddOns(current => {
+      if (addOn.required && current[id]) return current;
+      if (current[id]) {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      return { ...current, [id]: 1 };
+    });
+  };
+
+  const updateAddOnQuantity = (addOn, delta) => {
+    const id = String(addOn._id || addOn.id);
+    setSelectedAddOns(current => {
+      const currentQuantity = Number(current[id] || 0);
+      const nextQuantity = Math.min(
+        Number(addOn.maxQuantity || 1),
+        Math.max(addOn.required ? 1 : 0, currentQuantity + delta),
+      );
+      if (nextQuantity === 0) {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      return { ...current, [id]: nextQuantity };
+    });
+  };
 
   const handleAddToCart = () => {
     if (!itemId) {
@@ -104,6 +164,8 @@ export default function ItemDetailScreen({ route, navigation }) {
       vendorId,
       vendorType,
       vendorName,
+      addons: selectedAddOnData,
+      customMessage: customMessage.trim(),
     };
     for (let i = 0; i < quantity; i++) {
       addToCart(cartItem);
@@ -139,6 +201,8 @@ export default function ItemDetailScreen({ route, navigation }) {
         vendorId,
         vendorType,
         vendorName,
+        addons: selectedAddOnData,
+        customMessage: customMessage.trim(),
       },
       directOrder: true,
     });
@@ -279,6 +343,60 @@ export default function ItemDetailScreen({ route, navigation }) {
                   </View>
                 ))}
               </View>
+            </View>
+          ) : null}
+
+          {addOnOptions.length > 0 ? (
+            <View style={styles.sectionWrap}>
+              <AppText style={styles.sectionTitle}>Birthday add-ons</AppText>
+              {addOnOptions.filter(addOn => addOn.isAvailable !== false).map(addOn => {
+                const addOnId = String(addOn._id || addOn.id);
+                const selectedQuantity = Number(selectedAddOns[addOnId] || 0);
+                return (
+                  <View key={addOnId} style={styles.addOnRow}>
+                    <Pressable
+                      onPress={() => toggleAddOn(addOn)}
+                      style={styles.addOnInfo}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selectedQuantity > 0 }}
+                    >
+                      <Ionicons
+                        name={selectedQuantity > 0 ? 'checkbox' : 'square-outline'}
+                        size={20}
+                        color={colors.primary}
+                      />
+                      <View style={styles.addOnText}>
+                        <AppText style={styles.addOnName}>
+                          {addOn.name}{addOn.required ? ' · required' : ''}
+                        </AppText>
+                        <AppText style={styles.addOnPrice}>+₹{Number(addOn.price || 0).toFixed(2)}</AppText>
+                      </View>
+                    </Pressable>
+                    {selectedQuantity > 0 && Number(addOn.maxQuantity || 1) > 1 ? (
+                      <View style={styles.addOnStepper}>
+                        <Pressable onPress={() => updateAddOnQuantity(addOn, -1)}><Ionicons name="remove-circle-outline" size={23} color={colors.primary} /></Pressable>
+                        <AppText style={styles.addOnQuantity}>{selectedQuantity}</AppText>
+                        <Pressable onPress={() => updateAddOnQuantity(addOn, 1)}><Ionicons name="add-circle-outline" size={23} color={colors.primary} /></Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {birthdayPackage.enabled && birthdayPackage.allowCustomMessage ? (
+            <View style={styles.sectionWrap}>
+              <AppText style={styles.sectionTitle}>Cake message</AppText>
+              <TextInput
+                value={customMessage}
+                onChangeText={setCustomMessage}
+                maxLength={birthdayPackage.maxCustomMessageLength || 120}
+                placeholder="Add a short greeting"
+                placeholderTextColor={colors.muted}
+                multiline
+                style={styles.customMessageInput}
+              />
             </View>
           ) : null}
 
@@ -566,6 +684,29 @@ const createStyles = (colors, isDark, screenWidth, heroHeight) =>
       color: colors.title,
       minWidth: 32,
       textAlign: 'center',
+    },
+    addOnRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 9,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    addOnInfo: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 9 },
+    addOnText: { flex: 1 },
+    addOnName: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    addOnPrice: { color: colors.muted, fontSize: 12, marginTop: 2 },
+    addOnStepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    addOnQuantity: { color: colors.text, fontSize: 14, fontWeight: '700' },
+    customMessageInput: {
+      minHeight: 76,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 11,
+      color: colors.text,
+      textAlignVertical: 'top',
     },
 
     // ─── BOTTOM ACTION BAR ─────────────────────────────────────

@@ -11,14 +11,6 @@ const softShadow = (isDark, intensity = 1) => ({
   elevation: 2 * intensity,
 });
 
-const liftedShadow = isDark => ({
-  shadowColor: '#000',
-  shadowOffset: { width: 0, height: 6 },
-  shadowOpacity: isDark ? 0.45 : 0.1,
-  shadowRadius: 16,
-  elevation: 6,
-});
-
 const floatingShadow = isDark => ({
   shadowColor: '#000',
   shadowOffset: { width: 0, height: 10 },
@@ -410,57 +402,98 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
       gap: 16,
     },
 
-    // ─── ACTIVE ORDER CARD ───────────────────────────────
-    activeOrderCardShadow: {
+    // ─── ACTIVE ORDER TRACKING ────────────────────────────
+    activeOrderSection: {
       marginHorizontal: H_PAD,
       marginTop: 14,
       marginBottom: 6,
-      borderRadius: 18,
-      ...liftedShadow(isDark),
+    },
+    activeOrderSectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      marginBottom: 10,
+    },
+    activeOrderSectionTitle: {
+      fontSize: 15 * BASE,
+      fontWeight: '800',
+      color: colors.title,
+    },
+    activeOrderCount: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.muted,
     },
     activeOrderCard: {
-      borderRadius: 18,
-      overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: isDark ? colors.primaryBorder : colors.primaryGlow,
+      width: screenWidth - H_PAD * 2,
+      paddingVertical: 2,
     },
-    activeOrderGradient: { padding: 14 },
+    activeOrderPressed: { opacity: 0.72 },
     activeOrderTopRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: 10,
+      minHeight: 20,
+      marginBottom: 9,
     },
     activeOrderPulseWrap: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 7,
     },
-    activeOrderBeaconDot: { width: 8, height: 8, borderRadius: 4 },
+    activeOrderBeaconDot: { width: 7, height: 7, borderRadius: 4 },
     activeOrderStatusText: {
-      fontSize: 11,
-      fontWeight: '900',
-      letterSpacing: 0.6,
+      fontSize: 12,
+      fontWeight: '800',
     },
     activeOrderEtaText: {
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: '700',
-      color: colors.title,
+      color: colors.muted,
     },
-    activeOrderBody: { flexDirection: 'row', alignItems: 'center' },
+    activeOrderBody: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 48,
+    },
+    activeOrderFoodThumbs: {
+      flexDirection: 'row',
+      gap: 4,
+      marginRight: 10,
+    },
     activeOrderFoodThumb: {
-      width: 54,
-      height: 54,
-      borderRadius: 14,
+      width: isSmall ? 36 : 40,
+      height: isSmall ? 40 : 44,
+      borderRadius: 11,
+      overflow: 'hidden',
       backgroundColor: colors.elevatedSurface,
     },
+    activeOrderFoodImage: { width: '100%', height: '100%' },
     activeOrderFoodThumbFallback: {
+      flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    activeOrderDetails: { flex: 1, marginHorizontal: 12 },
+    activeOrderMoreOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(0,0,0,0.48)',
+    },
+    activeOrderMoreText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    activeOrderDetails: { flex: 1, minWidth: 0 },
+    activeOrderNumber: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.muted,
+      marginBottom: 1,
+    },
     activeOrderVendorName: {
-      fontSize: 14,
+      fontSize: 13 * BASE,
       fontWeight: '800',
       color: colors.title,
     },
@@ -470,25 +503,31 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
       color: colors.muted,
       marginTop: 2,
     },
-    activeOrderSubRow: {
+    activeOrderProgress: {
+      flexDirection: 'row',
+      gap: 4,
+      marginTop: 12,
+    },
+    activeOrderProgressSegment: {
+      flex: 1,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: colors.border,
+    },
+    activeOrderFooter: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      marginTop: 3,
+      justifyContent: 'flex-end',
+      marginTop: 10,
     },
-    activeOrderSubStatus: { fontSize: 11, fontWeight: '600' },
     activeOrderActionBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      backgroundColor: colors.primary,
-      paddingHorizontal: 12,
-      paddingVertical: 7,
-      borderRadius: 14,
-      ...softShadow(isDark, 1.5),
+      gap: 5,
+      paddingVertical: 4,
     },
     activeOrderActionText: {
-      color: '#FFFFFF',
+      color: colors.primary,
       fontSize: 12,
       fontWeight: '800',
     },

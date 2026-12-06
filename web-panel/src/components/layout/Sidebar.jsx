@@ -43,6 +43,7 @@ import {
   FolderOpenDot,
   Calendar,
   ShieldCheck,
+  BedDouble,
 } from "lucide-react";
 
 import { useAdmin } from "../../context/AdminContext";
@@ -128,6 +129,11 @@ const menuItems = [
         label: "Event Bookings",
         path: "/admin/event-bookings",
         icon: Calendar,
+      },
+      {
+        label: "Room Reservations",
+        path: "/admin/room-reservations",
+        icon: BedDouble,
       },
       {
         label: "Feature Subscriptions",
@@ -225,6 +231,7 @@ const menuItems = [
     label: "Finance",
     items: [
       { label: "Payments", path: "/admin/payments", icon: CreditCard },
+      { label: "Finance Centre", path: "/admin/finance", icon: BarChart3 },
       {
         label: "Vendor Settlements",
         path: "/admin/vendor/settlements",
@@ -234,6 +241,11 @@ const menuItems = [
         label: "Event Settlements",
         path: "/admin/event-settlements",
         icon: Calendar,
+      },
+      {
+        label: "Room Settlements",
+        path: "/admin/room-reservation-settlements",
+        icon: BedDouble,
       },
       {
         label: "Vendor Payout Accounts",

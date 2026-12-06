@@ -16,6 +16,7 @@ import { ApiError } from "../utils/ApiError.js";
 import { generateCustomerToken } from "../utils/generateToken.js";
 
 import { sendEmailOtp } from "../services/email.js";
+import { validateCoordinates } from "../utils/geoUtils.js";
 
 const customerCookieOptions = {
   httpOnly: true,
@@ -841,6 +842,10 @@ export const addAddress = asyncHandler(async (req, res) => {
     city,
     state,
     pincode,
+    postalCode,
+    formattedAddress,
+    locality,
+    country,
     location,
     isDefault,
   } = req.body;
@@ -850,6 +855,20 @@ export const addAddress = asyncHandler(async (req, res) => {
       400,
       "Please fill all required fields (name, phone, addressLine, city, state, pincode)",
     );
+  }
+
+  let normalizedLocation;
+  if (location !== undefined) {
+    const longitude = location?.coordinates?.[0] ?? location?.lng ?? location?.longitude;
+    const latitude = location?.coordinates?.[1] ?? location?.lat ?? location?.latitude;
+    const valid = validateCoordinates(latitude, longitude);
+    if (!valid) {
+      throw new ApiError(400, "Valid latitude and longitude are required");
+    }
+    normalizedLocation = {
+      type: "Point",
+      coordinates: [valid.longitude, valid.latitude],
+    };
   }
 
   const customer = await Customer.findById(req.customer._id);
@@ -866,7 +885,11 @@ export const addAddress = asyncHandler(async (req, res) => {
     city: city.trim(),
     state: state.trim(),
     pincode: pincode.trim(),
-    location: location || undefined,
+    postalCode: (postalCode || pincode).trim(),
+    formattedAddress: formattedAddress?.trim() || "",
+    locality: locality?.trim() || landmark?.trim() || "",
+    country: country?.trim() || "India",
+    location: normalizedLocation,
     isDefault: makeDefault,
   };
 
@@ -895,6 +918,10 @@ export const updateAddress = asyncHandler(async (req, res) => {
     city,
     state,
     pincode,
+    postalCode,
+    formattedAddress,
+    locality,
+    country,
     location,
   } = req.body;
 
@@ -912,7 +939,26 @@ export const updateAddress = asyncHandler(async (req, res) => {
   if (city !== undefined) address.city = city.trim();
   if (state !== undefined) address.state = state.trim();
   if (pincode !== undefined) address.pincode = pincode.trim();
-  if (location !== undefined) address.location = location;
+  if (postalCode !== undefined) address.postalCode = postalCode.trim();
+  if (formattedAddress !== undefined) {
+    address.formattedAddress = formattedAddress.trim();
+  }
+  if (locality !== undefined) address.locality = locality.trim();
+  if (country !== undefined) address.country = country.trim();
+  if (location !== undefined) {
+    const longitude =
+      location?.coordinates?.[0] ?? location?.lng ?? location?.longitude;
+    const latitude =
+      location?.coordinates?.[1] ?? location?.lat ?? location?.latitude;
+    const valid = validateCoordinates(latitude, longitude);
+    if (!valid) {
+      throw new ApiError(400, "Valid latitude and longitude are required");
+    }
+    address.location = {
+      type: "Point",
+      coordinates: [valid.longitude, valid.latitude],
+    };
+  }
   if (label !== undefined) address.label = label;
 
   await customer.save();

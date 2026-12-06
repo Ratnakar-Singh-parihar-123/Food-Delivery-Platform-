@@ -1,5 +1,25 @@
 import mongoose from "mongoose";
 
+const menuItemAddOnSchema = new mongoose.Schema(
+  {
+    name: { type: String, trim: true, required: true, maxlength: 60 },
+    price: { type: Number, min: 0, required: true },
+    required: { type: Boolean, default: false },
+    maxQuantity: { type: Number, min: 1, max: 20, default: 1 },
+    isAvailable: { type: Boolean, default: true },
+  },
+  { timestamps: false },
+);
+
+const birthdayPackageSchema = new mongoose.Schema(
+  {
+    enabled: { type: Boolean, default: false },
+    allowCustomMessage: { type: Boolean, default: false },
+    maxCustomMessageLength: { type: Number, min: 1, max: 300, default: 120 },
+  },
+  { _id: false },
+);
+
 const menuItemSchema = new mongoose.Schema(
   {
     vendorId: {
@@ -38,6 +58,29 @@ const menuItemSchema = new mongoose.Schema(
       type: Boolean,
       default: null,
     },
+    variants: {
+      type: [
+        {
+          name: { type: String, trim: true, maxlength: 60 },
+          price: { type: Number, min: 0 },
+        },
+      ],
+      default: () => [],
+    },
+    addOns: { type: [menuItemAddOnSchema], default: () => [] },
+    birthdayPackage: {
+      type: birthdayPackageSchema,
+      default: () => ({ enabled: false }),
+    },
+    smartImportId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "VendorMenuImport",
+      default: undefined,
+    },
+    smartImportItemId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: undefined,
+    },
     preparationTime: {
       type: Number,
       default: 10, // minutes
@@ -66,6 +109,16 @@ const menuItemSchema = new mongoose.Schema(
 );
 
 menuItemSchema.index({ vendorId: 1, categoryId: 1, sortOrder: 1 });
+menuItemSchema.index(
+  { vendorId: 1, smartImportId: 1, smartImportItemId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      smartImportId: { $type: "objectId" },
+      smartImportItemId: { $type: "objectId" },
+    },
+  },
+);
 
 const MenuItem =
   mongoose.models.MenuItem || mongoose.model("MenuItem", menuItemSchema);

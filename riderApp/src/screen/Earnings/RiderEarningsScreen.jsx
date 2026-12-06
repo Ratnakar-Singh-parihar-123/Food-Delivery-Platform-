@@ -18,7 +18,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 
-import { getRiderEarnings, requestWithdrawal } from '../../api/riderApi';
+import {
+  getRiderEarnings,
+  requestWithdrawal,
+  submitRiderCashDeposit,
+} from '../../api/riderApi';
 
 const { width } = Dimensions.get('window');
 
@@ -47,6 +51,28 @@ export default function RiderEarningsScreen({ navigation }) {
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [withdrawLoading, setWithdrawLoading] = useState(false);
+  const [showDepositModal, setShowDepositModal] = useState(false);
+  const [depositAmount, setDepositAmount] = useState('');
+  const [depositReference, setDepositReference] = useState('');
+  const [depositNotes, setDepositNotes] = useState('');
+  const [depositLoading, setDepositLoading] = useState(false);
+  const [depositRequestKey, setDepositRequestKey] = useState('');
+
+  const formatPaise = value =>
+    `₹${(Number(value || 0) / 100).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
+  const parseAmountPaise = value => {
+    const trimmed = value.trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
+    const [rupees, fraction = ''] = trimmed.split('.');
+    const amountPaise = Number(rupees) * 100 + Number(fraction.padEnd(2, '0'));
+    return Number.isSafeInteger(amountPaise) && amountPaise > 0
+      ? amountPaise
+      : null;
+  };
 
   const fetchEarnings = useCallback(async () => {
     try {
@@ -69,6 +95,48 @@ export default function RiderEarningsScreen({ navigation }) {
   const onRefresh = () => {
     setRefreshing(true);
     fetchEarnings();
+  };
+
+  const handleCashDeposit = async () => {
+    const amountPaise = parseAmountPaise(depositAmount);
+    if (!amountPaise) {
+      Alert.alert('Invalid amount', 'Enter a deposit amount with up to two decimals.');
+      return;
+    }
+    if (amountPaise > (earnings?.cash?.availableForDepositPaise || 0)) {
+      Alert.alert('Amount unavailable', 'The deposit exceeds collected COD cash available.');
+      return;
+    }
+    const idempotencyKey =
+      depositRequestKey ||
+      `rider-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    setDepositRequestKey(idempotencyKey);
+    try {
+      setDepositLoading(true);
+      const response = await submitRiderCashDeposit({
+        amountPaise,
+        reference: depositReference.trim(),
+        notes: depositNotes.trim(),
+        idempotencyKey,
+      });
+      Alert.alert(
+        'Deposit submitted',
+        response?.message || 'Your deposit is waiting for admin verification.',
+      );
+      setShowDepositModal(false);
+      setDepositAmount('');
+      setDepositReference('');
+      setDepositNotes('');
+      setDepositRequestKey('');
+      await fetchEarnings();
+    } catch (error) {
+      Alert.alert(
+        'Deposit not submitted',
+        error.response?.data?.message || 'Could not submit COD deposit.',
+      );
+    } finally {
+      setDepositLoading(false);
+    }
   };
 
   const handleWithdraw = async () => {
@@ -222,6 +290,140 @@ export default function RiderEarningsScreen({ navigation }) {
             <Text style={styles.statValue}>₹{earnings?.thisMonth || 0}</Text>
             <Text style={styles.statLabel}>This Month</Text>
           </View>
+        </View>
+
+        <View style={styles.codSection}>
+          <View style={styles.historyHeaderRow}>
+            <View>
+              <Text style={styles.historyTitle}>COD cash ledger</Text>
+              <Text style={styles.codSubtext}>
+                Cash assignments stay restricted until deposits are verified.
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => setShowDepositModal(true)}
+              disabled={!earnings?.cash?.availableForDepositPaise}
+              style={[
+                styles.depositButton,
+                !earnings?.cash?.availableForDepositPaise && styles.disabledBtn,
+              ]}
+            >
+              <Text style={styles.depositButtonText}>Submit deposit</Text>
+            </Pressable>
+          </View>
+          <View style={styles.codStatsRow}>
+            <View style={styles.codStatCard}>
+              <Text style={styles.codStatLabel}>Outstanding COD</Text>
+              <Text style={styles.codStatValue}>
+                {formatPaise(earnings?.cash?.outstandingPaise)}
+              </Text>
+            </View>
+            <View style={styles.codStatCard}>
+              <Text style={styles.codStatLabel}>Collected today</Text>
+              <Text style={styles.codStatValue}>
+                {formatPaise(earnings?.cash?.collectedTodayPaise)}
+              </Text>
+            </View>
+            <View style={styles.codStatCard}>
+              <Text style={styles.codStatLabel}>Deposit verification pending</Text>
+              <Text style={styles.codStatValue}>
+                {formatPaise(earnings?.cash?.remittancePendingPaise)}
+              </Text>
+            </View>
+          </View>
+          {(earnings?.cash?.outstandingPaise || 0) > 0 && (
+            <Text style={styles.codWarning}>
+              New COD-eligible orders are blocked until the outstanding cash is
+              deposited and verified. Prepaid orders remain available.
+            </Text>
+          )}
+          <Text style={styles.codListTitle}>Order-wise COD collections</Text>
+          {earnings?.cashCollections?.length ? (
+            earnings.cashCollections.map(item => (
+              <View key={item._id} style={styles.codCollectionRow}>
+                <View style={styles.historyLeft}>
+                  <View style={styles.codOrderIcon}>
+                    <Ionicons
+                      name="receipt-outline"
+                      size={17}
+                      color={COLORS.primary}
+                    />
+                  </View>
+                  <View>
+                    <Text style={styles.codOrderTitle}>
+                      {item.orderId?.orderNumber ||
+                        String(item.orderId?._id || item.orderId || '').slice(-8) ||
+                        'Order'}
+                    </Text>
+                    <Text style={styles.historyDate}>
+                      {item.collectedAt
+                        ? new Date(item.collectedAt).toLocaleDateString('en-IN')
+                        : 'Collection date unavailable'}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.codAmountBox}>
+                  <Text style={styles.codCollectionAmount}>
+                    {formatPaise(item.amountPaise)}
+                  </Text>
+                  <Text style={styles.codOutstandingText}>
+                    {item.outstandingPaise > 0
+                      ? `${formatPaise(item.outstandingPaise)} outstanding`
+                      : 'Deposited'}
+                  </Text>
+                </View>
+              </View>
+            ))
+          ) : (
+            <Text style={styles.codEmptyText}>No delivered COD collections yet.</Text>
+          )}
+          {earnings?.cashCollectionsPagination?.total > earnings?.cashCollections?.length && (
+            <Text style={styles.codSubtext}>
+              Showing the latest {earnings.cashCollections.length} of{' '}
+              {earnings.cashCollectionsPagination.total} collections.
+            </Text>
+          )}
+          <Text style={styles.codListTitle}>Deposit history</Text>
+          {earnings?.recentRemittances?.length ? (
+            earnings.recentRemittances.map(item => (
+              <View key={item._id} style={styles.codCollectionRow}>
+                <View>
+                  <Text style={styles.codOrderTitle}>
+                    {formatPaise(item.amountPaise)} ·{' '}
+                    {item.status === 'confirmed'
+                      ? 'Approved'
+                      : item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+                  </Text>
+                  <Text style={styles.historyDate}>
+                    {new Date(item.createdAt).toLocaleDateString('en-IN')}
+                    {item.reference ? ` · ${item.reference}` : ''}
+                  </Text>
+                  {item.failureReason ? (
+                    <Text style={styles.codRejectedReason}>{item.failureReason}</Text>
+                  ) : null}
+                </View>
+                <Ionicons
+                  name={
+                    item.status === 'confirmed'
+                      ? 'checkmark-circle'
+                      : item.status === 'rejected'
+                        ? 'close-circle'
+                        : 'time-outline'
+                  }
+                  size={20}
+                  color={
+                    item.status === 'confirmed'
+                      ? COLORS.success
+                      : item.status === 'rejected'
+                        ? COLORS.danger
+                        : COLORS.warning
+                  }
+                />
+              </View>
+            ))
+          ) : (
+            <Text style={styles.codEmptyText}>No deposits submitted yet.</Text>
+          )}
         </View>
 
         {/* Withdrawal History Section */}
@@ -393,6 +595,75 @@ export default function RiderEarningsScreen({ navigation }) {
           </View>
         </View>
       </Modal>
+      <Modal visible={showDepositModal} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.bottomSheetContent}>
+            <View style={styles.modalHeader}>
+              <View>
+                <Text style={styles.modalTitle}>Submit COD deposit</Text>
+                <Text style={styles.modalSubTitle}>
+                  Admin verification is required before your balance is cleared.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setShowDepositModal(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Ionicons name="close" size={20} color={COLORS.title} />
+              </Pressable>
+            </View>
+            <View style={styles.availCard}>
+              <Text style={styles.availCardLabel}>Available to submit</Text>
+              <Text style={styles.availCardAmount}>
+                {formatPaise(earnings?.cash?.availableForDepositPaise)}
+              </Text>
+            </View>
+            <TextInput
+              style={styles.depositInput}
+              placeholder="Amount in rupees"
+              placeholderTextColor={COLORS.lightMuted}
+              keyboardType="decimal-pad"
+              value={depositAmount}
+              onChangeText={setDepositAmount}
+            />
+            <TextInput
+              style={styles.depositInput}
+              placeholder="Deposit reference (optional)"
+              placeholderTextColor={COLORS.lightMuted}
+              value={depositReference}
+              maxLength={120}
+              onChangeText={setDepositReference}
+            />
+            <TextInput
+              style={[styles.depositInput, styles.depositNotesInput]}
+              placeholder="Notes (optional)"
+              placeholderTextColor={COLORS.lightMuted}
+              value={depositNotes}
+              maxLength={300}
+              multiline
+              onChangeText={setDepositNotes}
+            />
+            <Pressable
+              style={[styles.modalWithdrawBtn, depositLoading && styles.disabledBtn]}
+              onPress={handleCashDeposit}
+              disabled={depositLoading}
+            >
+              <LinearGradient
+                colors={[COLORS.primary, COLORS.primaryDark]}
+                style={styles.modalGradientBtn}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+              >
+                {depositLoading ? (
+                  <ActivityIndicator color="#FFF" />
+                ) : (
+                  <Text style={styles.modalWithdrawText}>Submit for verification</Text>
+                )}
+              </LinearGradient>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -551,6 +822,83 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     marginTop: 2,
   },
+
+  codSection: {
+    backgroundColor: COLORS.white,
+    borderRadius: 22,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 24,
+  },
+  codSubtext: { color: COLORS.muted, fontSize: 11, marginTop: 4 },
+  depositButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  depositButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
+  codStatsRow: { flexDirection: 'row', gap: 8, marginVertical: 16 },
+  codStatCard: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 10,
+    minHeight: 72,
+  },
+  codStatLabel: { color: COLORS.muted, fontSize: 10, fontWeight: '700' },
+  codStatValue: { color: COLORS.title, fontSize: 14, fontWeight: '900', marginTop: 8 },
+  codWarning: {
+    backgroundColor: COLORS.warningBg,
+    color: '#92400E',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 11,
+    lineHeight: 16,
+    marginBottom: 14,
+  },
+  codListTitle: {
+    color: COLORS.title,
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 12,
+    marginBottom: 5,
+  },
+  codCollectionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  codOrderIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  codOrderTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
+  codAmountBox: { alignItems: 'flex-end' },
+  codCollectionAmount: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
+  codOutstandingText: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+  codEmptyText: { color: COLORS.muted, fontSize: 11, paddingVertical: 12 },
+  codRejectedReason: { color: COLORS.danger, fontSize: 10, marginTop: 3 },
+  depositInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    color: COLORS.title,
+    fontSize: 14,
+    marginBottom: 10,
+  },
+  depositNotesInput: { minHeight: 72, textAlignVertical: 'top' },
 
   /* History Section */
   historySection: {

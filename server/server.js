@@ -5,6 +5,7 @@ import app, { corsOptions } from "./app.js";
 import connectDB from "./config/db.js";
 import { initializeSocket } from "./socket/socket.js";
 import { processExpiredVendorOrders } from "./services/orderTimeoutService.js";
+import { closeRedis, connectRedis } from "./services/redisCache.js";
 
 /* =====================================================
    ENV VALIDATION
@@ -44,6 +45,7 @@ const startServer = async () => {
   try {
     await connectDB();
     console.log("✅ Database connected successfully");
+    connectRedis();
 
     const orderTimeoutInterval = setInterval(() => {
       processExpiredVendorOrders().catch((error) => {
@@ -86,6 +88,7 @@ const shutdown = (signal) => {
     } catch (err) {
       console.error("Error closing MongoDB connection:", err);
     }
+    await closeRedis();
     if (io) {
       io.close(() => {
         console.log("✅ Socket.IO server closed.");

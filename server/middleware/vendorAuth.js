@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 
 import Vendor from "../models/vendor.js";
+import VendorAuthSession from "../models/VendorAuthSession.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 
@@ -12,19 +13,14 @@ export const protectVendor = asyncHandler(async (req, res, next) => {
   let token = null;
 
   /* =========================
-       COOKIE TOKEN
-    ========================= */
-
-  if (req.cookies?.vendorToken) {
-    token = req.cookies.vendorToken;
-  }
-
-  /* =========================
        BEARER TOKEN
     ========================= */
 
-  if (!token && req.headers.authorization?.startsWith("Bearer ")) {
+  if (req.headers.authorization?.startsWith("Bearer ")) {
     token = req.headers.authorization.split(" ")[1];
+  }
+  if (!token && req.cookies?.vendorToken) {
+    token = req.cookies.vendorToken;
   }
 
   if (!token) {
@@ -52,7 +48,7 @@ export const protectVendor = asyncHandler(async (req, res, next) => {
     throw new ApiError(401, "Invalid vendor token payload");
   }
 
-  const vendor = await Vendor.findById(vendorId);
+  const vendor = await Vendor.findById(vendorId).select("+authVersion");
 
   if (!vendor) {
     throw new ApiError(401, "Vendor account does not exist");
@@ -66,7 +62,26 @@ export const protectVendor = asyncHandler(async (req, res, next) => {
     throw new ApiError(403, vendor.blockReason || "Vendor account is blocked");
   }
 
+  const tokenVersion = Number(decoded.authVersion || 0);
+  const currentVersion = Number(vendor.authVersion || 0);
+  if (tokenVersion !== currentVersion) {
+    throw new ApiError(401, "Vendor session has been revoked");
+  }
+
+  if (decoded.jti) {
+    const activeSession = await VendorAuthSession.exists({
+      vendorId: vendor._id,
+      jti: decoded.jti,
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!activeSession) {
+      throw new ApiError(401, "Vendor session has been revoked or expired");
+    }
+  }
+
   req.vendor = vendor;
+  req.vendorSessionId = decoded.jti || null;
 
   next();
 });

@@ -1,21 +1,36 @@
+import mongoose from "mongoose";
 import Order from "../models/order.js";
 import Delivery from "../models/Delivery.js";
 import Rider from "../models/rider.js";
+import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
 import RiderEarning from "../models/RiderEarning.js";
+import { createAuditLog } from "../services/auditLogService.js";
+import { submitRiderCashDeposit } from "../services/riderFinancialService.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 export const getRiderEarnings = asyncHandler(async (req, res) => {
-  const riderId = req.user.id;
+  const riderId = new mongoose.Types.ObjectId(req.user.id);
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 50);
+  const skip = (page - 1) * limit;
   const todayStart = new Date();
   todayStart.setUTCHours(0, 0, 0, 0);
   const weekStart = new Date(todayStart);
   weekStart.setUTCDate(
     todayStart.getUTCDate() - ((todayStart.getUTCDay() + 6) % 7),
   );
-  const [earnings, deliveries, totalOrders, rider, remittances] =
-    await Promise.all([
+  const [
+    earnings,
+    deliveries,
+    totalOrders,
+    rider,
+    remittances,
+    collectedToday,
+    collections,
+    collectionCount,
+  ] = await Promise.all([
       RiderEarning.aggregate([
         { $match: { riderId, status: { $ne: "reversed" } } },
         {
@@ -38,12 +53,36 @@ export const getRiderEarnings = asyncHandler(async (req, res) => {
       Delivery.countDocuments({ riderId, status: "delivered" }),
       Order.countDocuments({ rider: riderId }),
       Rider.findById(riderId).select(
-        "rating.average cashOutstandingPaise cashCollectedPaise cashRemittancePendingPaise",
+        "rating.average cashOutstandingPaise cashReservedPaise cashCollectedPaise cashRemittancePendingPaise",
       ),
       RiderCashRemittance.find({ riderId })
+        .select("-idempotencyKey")
         .sort({ createdAt: -1 })
-        .limit(10)
+        .limit(20)
         .lean(),
+      RiderCashCollection.aggregate([
+        {
+          $match: {
+            riderId,
+            status: { $in: ["collected", "remitted"] },
+            collectedAt: { $gte: todayStart },
+          },
+        },
+        { $group: { _id: null, amountPaise: { $sum: "$amountPaise" } } },
+      ]),
+      RiderCashCollection.find({
+        riderId,
+        status: { $in: ["collected", "remitted"] },
+      })
+        .sort({ collectedAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate("orderId", "orderNumber pricing.grandTotal")
+        .lean(),
+      RiderCashCollection.countDocuments({
+        riderId,
+        status: { $in: ["collected", "remitted"] },
+      }),
     ]);
   const finance = earnings[0] || {};
 
@@ -58,8 +97,28 @@ export const getRiderEarnings = asyncHandler(async (req, res) => {
       rating: Number(rider?.rating?.average || 0),
       cash: {
         outstandingPaise: Number(rider?.cashOutstandingPaise || 0),
+        reservedPaise: Number(rider?.cashReservedPaise || 0),
         collectedPaise: Number(rider?.cashCollectedPaise || 0),
         remittancePendingPaise: Number(rider?.cashRemittancePendingPaise || 0),
+        collectedTodayPaise: Number(collectedToday[0]?.amountPaise || 0),
+        availableForDepositPaise: Math.max(
+          Number(rider?.cashCollectedPaise || 0) -
+            Number(rider?.cashRemittancePendingPaise || 0),
+          0,
+        ),
+      },
+      cashCollections: collections.map((collection) => ({
+        ...collection,
+        outstandingPaise: Math.max(
+          collection.amountPaise - Number(collection.remittedAmountPaise || 0),
+          0,
+        ),
+      })),
+      cashCollectionsPagination: {
+        page,
+        limit,
+        total: collectionCount,
+        pages: Math.ceil(collectionCount / limit),
       },
       recentRemittances: remittances,
     },
@@ -70,51 +129,57 @@ export const submitRiderCashRemittance = asyncHandler(async (req, res) => {
   const amountPaise = Number(req.body?.amountPaise);
   const reference =
     typeof req.body?.reference === "string" ? req.body.reference.trim() : "";
+  const notes =
+    typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+  const idempotencyKey =
+    typeof req.body?.idempotencyKey === "string"
+      ? req.body.idempotencyKey.trim()
+      : req.get("Idempotency-Key")?.trim();
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
     throw new ApiError(400, "amountPaise must be a positive integer");
   }
-  if (reference.length > 120) {
-    throw new ApiError(400, "Reference must be 120 characters or fewer");
+  if (reference.length > 120 || notes.length > 300) {
+    throw new ApiError(400, "Reference or notes exceed the allowed length");
+  }
+  if (
+    typeof idempotencyKey !== "string" ||
+    !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)
+  ) {
+    throw new ApiError(400, "A valid idempotencyKey is required");
   }
 
-  const rider = await Rider.findOneAndUpdate(
-    {
-      _id: req.user.id,
-      $expr: {
-        $gte: [
-          {
-            $subtract: [
-              { $ifNull: ["$cashCollectedPaise", 0] },
-              { $ifNull: ["$cashRemittancePendingPaise", 0] },
-            ],
-          },
-          amountPaise,
-        ],
+  const result = await submitRiderCashDeposit({
+    riderId: req.user.id,
+    amountPaise,
+    reference,
+    notes,
+    idempotencyKey,
+  });
+  if (!result.alreadySubmitted) {
+    await createAuditLog({
+      actor: {
+        id: req.user.id,
+        type: "rider",
+        name: req.user.name || req.user.fullName || "Rider",
+        email: req.user.email || "",
       },
-    },
-    { $inc: { cashRemittancePendingPaise: amountPaise } },
-    { new: true },
-  );
-  if (!rider) {
-    throw new ApiError(409, "Remittance amount exceeds collected cash available");
+      action: "cash_deposit_submitted",
+      module: "rider_finance",
+      target: {
+        id: result.remittance._id,
+        type: "cash_deposit",
+        name: String(result.remittance._id),
+      },
+      description: `Rider submitted COD cash deposit of ${amountPaise} paise for verification`,
+      req,
+    });
   }
 
-  try {
-    const remittance = await RiderCashRemittance.create({
-      riderId: rider._id,
-      amountPaise,
-      reference,
-    });
-    res.status(201).json({
-      success: true,
-      message: "Cash remittance submitted for Admin confirmation",
-      data: { remittance },
-    });
-  } catch (error) {
-    await Rider.updateOne(
-      { _id: rider._id, cashRemittancePendingPaise: { $gte: amountPaise } },
-      { $inc: { cashRemittancePendingPaise: -amountPaise } },
-    );
-    throw error;
-  }
+  res.status(result.alreadySubmitted ? 200 : 201).json({
+    success: true,
+    message: result.alreadySubmitted
+      ? "Deposit request already submitted"
+      : "Cash deposit submitted for admin verification",
+    data: { remittance: result.remittance },
+  });
 });

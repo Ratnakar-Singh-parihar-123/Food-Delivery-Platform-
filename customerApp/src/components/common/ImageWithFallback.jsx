@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 
 export default function ImageWithFallback({
@@ -15,10 +15,12 @@ export default function ImageWithFallback({
 }) {
   const [failed, setFailed] = useState(false);
   const [showingFallback, setShowingFallback] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     setFailed(false);
     setShowingFallback(false);
+    setLoading(false);
   }, [fallbackUri, uri]);
 
   const imageUri = !uri || showingFallback ? fallbackUri : uri;
@@ -36,23 +38,46 @@ export default function ImageWithFallback({
   }
 
   return (
-    <Image
+    <View
+      accessibilityRole="image"
       accessibilityLabel={accessibilityLabel}
-      source={{ uri: imageUri }}
-      style={style}
-      resizeMode={resizeMode}
-      onError={() => {
-        if (uri && !showingFallback && fallbackUri && fallbackUri !== uri) {
-          setShowingFallback(true);
-          return;
-        }
-        setFailed(true);
-      }}
-    />
+      style={[styles.imageContainer, style]}
+    >
+      <Image
+        accessible={false}
+        source={{ uri: imageUri }}
+        style={StyleSheet.absoluteFill}
+        resizeMode={resizeMode}
+        onLoadStart={() => setLoading(true)}
+        onLoadEnd={() => setLoading(false)}
+        onError={() => {
+          setLoading(false);
+          if (uri && !showingFallback && fallbackUri && fallbackUri !== uri) {
+            setShowingFallback(true);
+            return;
+          }
+          setFailed(true);
+        }}
+      />
+      {loading ? (
+        <View pointerEvents="none" style={styles.loadingOverlay}>
+          <ActivityIndicator size="small" color={iconColor} />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  imageContainer: {
+    overflow: 'hidden',
+    backgroundColor: '#FFF5EB',
+  },
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   placeholder: {
     alignItems: 'center',
     justifyContent: 'center',

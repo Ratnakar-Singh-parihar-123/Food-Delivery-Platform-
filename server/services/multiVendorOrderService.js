@@ -17,8 +17,13 @@ import {
   fromPaise,
   toPaise,
 } from "../utils/money.js";
-import { calculateDistance, generateOrderNumber } from "../utils/geoUtils.js";
+import {
+  calculateDistance,
+  generateOrderNumber,
+  isVendorServiceable,
+} from "../utils/geoUtils.js";
 import { ApiError } from "../utils/ApiError.js";
+import { resolveMenuAddOnSnapshot } from "./menuAddOnService.js";
 
 const badRequest = (message) => new ApiError(400, message);
 
@@ -439,7 +444,17 @@ const buildItems = async (group, session) => {
       throw badRequest("Item quantities must be integers between 1 and 100");
     }
     const unitPricePaise = toPaise(product.price);
-    const totalPricePaise = unitPricePaise * quantity;
+    const addonSnapshot =
+      group.vendorType === "tiffinHouse"
+        ? { addonTotalPaise: 0, addons: [], customMessage: "" }
+        : resolveMenuAddOnSnapshot({
+            menuItem: product,
+            selectedAddons: requestedItem.addons,
+            itemQuantity: quantity,
+            customMessage: requestedItem.customMessage,
+          });
+    const totalPricePaise =
+      unitPricePaise * quantity + addonSnapshot.addonTotalPaise;
     if (!Number.isSafeInteger(totalPricePaise)) {
       throw badRequest("Order item amount exceeds safe paise precision");
     }
@@ -451,8 +466,10 @@ const buildItems = async (group, session) => {
       quantity,
       unitPrice: fromPaise(unitPricePaise),
       totalPrice: fromPaise(totalPricePaise),
+      addonTotalPrice: fromPaise(addonSnapshot.addonTotalPaise),
       variant: requestedItem.variant || {},
-      addons: [],
+      addons: addonSnapshot.addons,
+      customMessage: addonSnapshot.customMessage,
     });
   }
   if (!Number.isSafeInteger(itemTotalPaise) || itemTotalPaise <= 0) {
@@ -580,8 +597,23 @@ export const quoteMultiVendorOrder = async ({
 
   for (const group of groups) {
     const vendor = await loadVendor(group);
-    const products = await buildItems(group);
     const coordinates = vendorLocation(vendor, group.vendorType);
+    if (group.vendorType !== "tiffinHouse") {
+      const serviceability = await isVendorServiceable({
+        vendorId: vendor._id,
+        vendorLocation: { type: "Point", coordinates },
+        deliveryLocation: deliveryAddress.location,
+        pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+        locality: deliveryAddress.locality || deliveryAddress.landmark,
+      });
+      if (!serviceability.serviceable) {
+        throw badRequest(
+          serviceability.reason ||
+            "Delivery address is outside this vendor's service area",
+        );
+      }
+    }
+    const products = await buildItems(group);
     const distanceKm = calculateDistance(
       coordinates[1],
       coordinates[0],
@@ -774,8 +806,23 @@ export const createMultiVendorParentOrder = async ({
       let totalItemPaise = 0;
       for (const group of groups) {
         const vendor = await loadVendor(group, session);
-        const products = await buildItems(group, session);
         const coordinates = vendorLocation(vendor, group.vendorType);
+        if (group.vendorType !== "tiffinHouse") {
+          const serviceability = await isVendorServiceable({
+            vendorId: vendor._id,
+            vendorLocation: { type: "Point", coordinates },
+            deliveryLocation: deliveryAddress.location,
+            pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+            locality: deliveryAddress.locality || deliveryAddress.landmark,
+          });
+          if (!serviceability.serviceable) {
+            throw badRequest(
+              serviceability.reason ||
+                "Delivery address is outside this vendor's service area",
+            );
+          }
+        }
+        const products = await buildItems(group, session);
         const distanceKm = calculateDistance(
           coordinates[1],
           coordinates[0],

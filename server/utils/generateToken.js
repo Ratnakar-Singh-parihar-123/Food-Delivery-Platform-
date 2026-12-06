@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
 
 const signToken = ({ payload, secret, expiresIn, audience }) => {
   if (!secret) {
@@ -69,15 +70,21 @@ export const generateAdminToken = (admin) => {
 
 // ─── Vendor ──────────────────────────────────────────────────
 export const generateVendorToken = (vendor) => {
-  return signToken({
-    payload: {
+  const jti = randomUUID();
+  return jwt.sign(
+    {
       id: vendor._id.toString(),
       type: "vendor",
+      authVersion: Number(vendor.authVersion || 0),
     },
-    secret: process.env.JWT_VENDOR_SECRET,
-    expiresIn: process.env.JWT_VENDOR_EXPIRES_IN,
-    audience: "vendor-panel",
-  });
+    process.env.JWT_VENDOR_SECRET,
+    {
+      expiresIn: process.env.JWT_VENDOR_EXPIRES_IN || "7d",
+      issuer: "food-delivery-platform",
+      audience: "vendor-panel",
+      jwtid: jti,
+    },
+  );
 };
 
 // ─── Customer ──────────────────────────────────────────────

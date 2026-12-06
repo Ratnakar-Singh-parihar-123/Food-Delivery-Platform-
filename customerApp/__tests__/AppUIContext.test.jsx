@@ -285,3 +285,134 @@ test('hydrates delivery addresses only for the authenticated customer', async ()
     renderer.unmount();
   });
 });
+
+test('restores a customer-scoped address while the server address request is pending', async () => {
+  mockStorage.clear();
+  mockStorage.set('customerToken', 'token-cache');
+  mockStorage.set(
+    '@foodmitra/selected-delivery-address:user-cache',
+    JSON.stringify({
+      _id: 'cached-address',
+      label: 'Home',
+      addressLine: 'Cached street',
+      location: { type: 'Point', coordinates: [77.2, 28.7] },
+    }),
+  );
+  mockStorage.set(
+    '@foodmitra/location-coordinates:user-cache',
+    JSON.stringify({ lat: 18.5, lng: 73.8 }),
+  );
+  getCustomerProfile.mockResolvedValue({
+    data: { customer: { _id: 'user-cache' } },
+  });
+
+  let rejectAddresses;
+  getAddresses.mockReturnValue(
+    new Promise((_, reject) => {
+      rejectAddresses = reject;
+    }),
+  );
+
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  let renderer;
+  const waitForSession = () => new Promise(resolve => setTimeout(resolve, 10));
+
+  try {
+    await ReactTestRenderer.act(async () => {
+      renderer = ReactTestRenderer.create(
+        <AppUIProvider>
+          <AddressIsolationProbe />
+        </AppUIProvider>,
+      );
+      await waitForSession();
+    });
+
+    const readState = () =>
+      JSON.parse(
+        renderer.root.findByProps({ testID: 'address-state' }).props.children,
+      );
+    expect(readState()).toMatchObject({
+      customerId: 'user-cache',
+      selectedAddress: { _id: 'cached-address' },
+      locationCoords: { lat: 28.7, lng: 77.2 },
+    });
+    expect(
+      JSON.parse(
+        mockStorage.get('@foodmitra/location-coordinates:user-cache'),
+      ),
+    ).toEqual({ lat: 28.7, lng: 77.2 });
+
+    await ReactTestRenderer.act(async () => {
+      rejectAddresses(new Error('offline'));
+      await waitForSession();
+    });
+
+    expect(readState().selectedAddress._id).toBe('cached-address');
+    await ReactTestRenderer.act(async () => renderer.unmount());
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+function AddressSelectionProbe() {
+  const {
+    customerId,
+    isAddressReady,
+    locationCoords,
+    selectedAddress,
+    setSelectedAddress,
+  } = useAppUI();
+
+  React.useEffect(() => {
+    if (customerId && isAddressReady) {
+      setSelectedAddress({
+        _id: 'address-without-pin',
+        label: 'Work',
+        addressLine: 'Address without map pin',
+      });
+    }
+  }, [customerId, isAddressReady, setSelectedAddress]);
+
+  return (
+    <Text testID="selected-address">
+      {JSON.stringify({ locationCoords, selectedAddress })}
+    </Text>
+  );
+}
+
+test('clears stale coordinates when selecting an address without a map pin', async () => {
+  mockStorage.clear();
+  mockStorage.set('customerToken', 'token-with-pin');
+  getCustomerProfile.mockResolvedValue({
+    data: { customer: { _id: 'user-with-pin' } },
+  });
+  getAddresses.mockResolvedValue({
+    data: [
+      {
+        _id: 'address-with-pin',
+        isDefault: true,
+        location: { type: 'Point', coordinates: [77.1, 28.6] },
+      },
+    ],
+  });
+
+  let renderer;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <AppUIProvider>
+        <AddressSelectionProbe />
+      </AppUIProvider>,
+    );
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+
+  const state = JSON.parse(
+    renderer.root.findByProps({ testID: 'selected-address' }).props.children,
+  );
+  expect(state.selectedAddress._id).toBe('address-without-pin');
+  expect(state.locationCoords).toBeNull();
+  expect(
+    mockStorage.has('@foodmitra/location-coordinates:user-with-pin'),
+  ).toBe(false);
+  await ReactTestRenderer.act(async () => renderer.unmount());
+});

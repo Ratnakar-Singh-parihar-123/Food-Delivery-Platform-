@@ -10,9 +10,13 @@ const addressSchema = new mongoose.Schema(
   {
     addressLine: { type: String, trim: true, default: "" },
     landmark: { type: String, trim: true, default: "" },
+    formattedAddress: { type: String, trim: true, default: "" },
+    locality: { type: String, trim: true, default: "" },
     city: { type: String, trim: true, default: "" },
     state: { type: String, trim: true, default: "" },
     pincode: { type: String, trim: true, default: "" },
+    postalCode: { type: String, trim: true, default: "" },
+    country: { type: String, trim: true, default: "India" },
     location: {
       type: { type: String, enum: ["Point"], default: "Point" },
       coordinates: { type: [Number], default: undefined },
@@ -66,6 +70,17 @@ const tableBookingSlotSchema = new mongoose.Schema({
   },
 });
 
+const restaurantTableSchema = new mongoose.Schema({
+  identifier: { type: String, trim: true, required: true, maxlength: 30 },
+  capacity: { type: Number, required: true, min: 1, max: 100 },
+  type: { type: String, trim: true, required: true, maxlength: 40 },
+  section: { type: String, trim: true, default: "", maxlength: 60 },
+  bookingDurationMinutes: { type: Number, min: 15, max: 1440, default: 120 },
+  minimumGuests: { type: Number, min: 1, max: 100, default: 1 },
+  minimumSpendPaise: { type: Number, min: 0, default: 0 },
+  isAvailable: { type: Boolean, default: true },
+});
+
 const tableBookingSchema = new mongoose.Schema(
   {
     enabled: { type: Boolean, default: false },
@@ -92,6 +107,7 @@ const tableBookingSchema = new mongoose.Schema(
       default: () => [],
     },
     slots: { type: [tableBookingSlotSchema], default: () => [] },
+    tables: { type: [restaurantTableSchema], default: () => [] },
     blockedDates: {
       type: [{ type: String, match: /^\d{4}-\d{2}-\d{2}$/ }],
       default: () => [],
@@ -215,6 +231,10 @@ const vendorCommissionOverridesSchema = new mongoose.Schema(
       type: vendorCommissionOverrideRuleSchema,
       default: undefined,
     },
+    roomReservations: {
+      type: vendorCommissionOverrideRuleSchema,
+      default: undefined,
+    },
   },
   { _id: false },
 );
@@ -230,6 +250,7 @@ const documentSchema = new mongoose.Schema(
     ownerIdProof: { type: String, default: "" },
     gstCertificate: { type: String, default: "" },
     cancelledCheque: { type: String, default: "" },
+    businessFrontPhoto: { type: String, default: "" },
   },
   { _id: false },
 );
@@ -310,6 +331,12 @@ const vendorSchema = new mongoose.Schema(
       minlength: 8,
       select: false,
     },
+    pushTokens: {
+      type: [{ type: String, trim: true, maxlength: 512 }],
+      default: () => [],
+      select: false,
+    },
+    authVersion: { type: Number, default: 0, select: false },
 
     // ─── Business ──────────────────────────────────────
     businessName: { type: String, required: true, trim: true, index: true },
@@ -322,6 +349,7 @@ const vendorSchema = new mongoose.Schema(
       enum: [
         "restaurant",
         "dhaba",
+        "hotel",
         "bakery",
         "cafe",
         "tiffin_center",
@@ -435,6 +463,16 @@ const vendorSchema = new mongoose.Schema(
     },
     razorpayLinkedAccountId: { type: String, default: "", select: false },
     razorpayLinkedAccountVerified: { type: Boolean, default: false },
+    razorpayRouteStatus: {
+      type: String,
+      enum: ["not_submitted", "pending", "verified", "rejected"],
+      default: "not_submitted",
+      index: true,
+    },
+    razorpayRouteStatusReason: { type: String, trim: true, maxlength: 300, default: "" },
+    razorpayRouteCheckedAt: { type: Date, default: null },
+    razorpayRouteVerifiedAt: { type: Date, default: null },
+    razorpayRouteCreatedAt: { type: Date, default: null },
     minimumOrderAmount: { type: Number, min: 0, default: 0 },
     averagePreparationTime: { type: Number, min: 5, default: 30 },
 

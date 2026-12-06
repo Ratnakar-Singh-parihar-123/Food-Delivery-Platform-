@@ -5,7 +5,6 @@ import {
   Settings,
   LogOut,
   ChevronDown,
-  ShieldCheck,
   LifeBuoy,
   CreditCard,
   Sparkles,
@@ -20,7 +19,6 @@ import { useVendor } from "../../src/context/VendorContext";
 import { updateVendorOnlineStatusApi } from "../../src/api/vendorApi";
 
 /* ─── Springs (shared with rest of app) ───────────────── */
-const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
 const springSoft = { type: "spring", stiffness: 260, damping: 26 };
 const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
 
@@ -308,27 +306,7 @@ export default function VendorTopbar({ onMenuClick }) {
             className="relative flex items-center justify-center w-10 h-10 transition-colors rounded-xl text-slate-500 hover:bg-orange-50 hover:text-orange-600"
             title="Notifications"
           >
-            <motion.span
-              animate={{ rotate: [0, -12, 12, -6, 0] }}
-              transition={{
-                duration: 0.9,
-                repeat: Infinity,
-                repeatDelay: 5,
-                ease: "easeInOut",
-              }}
-              className="flex items-center"
-            >
-              <Bell className="w-5 h-5" />
-            </motion.span>
-            <motion.span
-              initial={{ scale: 0 }}
-              animate={{ scale: 1 }}
-              transition={springSnappy}
-              className="absolute right-1.5 top-1.5 flex h-2.5 w-2.5"
-            >
-              <span className="absolute inline-flex w-full h-full bg-orange-400 rounded-full opacity-75 animate-ping" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-orange-500 ring-2 ring-white" />
-            </motion.span>
+            <Bell className="w-5 h-5" />
           </Link>
         </motion.div>
 

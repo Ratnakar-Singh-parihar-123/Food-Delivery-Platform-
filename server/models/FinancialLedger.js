@@ -67,7 +67,16 @@ const financialLedgerSchema = new mongoose.Schema({
   },
   settlementStatus: {
     type: String,
-    enum: ["pending", "eligible", "processing", "paid", "failed", "held"],
+    enum: [
+      "pending",
+      "eligible",
+      "processing",
+      "paid",
+      "failed",
+      "held",
+      "reversed",
+      "partially_reversed",
+    ],
     default: "pending",
   },
   financialSnapshot: { type: mongoose.Schema.Types.Mixed, immutable: true },

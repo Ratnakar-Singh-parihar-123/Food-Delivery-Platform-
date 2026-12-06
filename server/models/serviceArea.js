@@ -3,6 +3,12 @@ import mongoose from "mongoose";
 
 const serviceAreaSchema = new mongoose.Schema(
   {
+    vendorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Vendor",
+      default: null,
+      index: true,
+    },
     name: {
       type: String,
       required: true,
@@ -31,6 +37,14 @@ const serviceAreaSchema = new mongoose.Schema(
     deliveryCharge: {
       type: Number,
       default: 0,
+    },
+    pinCodes: {
+      type: [{ type: String, trim: true }],
+      default: () => [],
+    },
+    localities: {
+      type: [{ type: String, trim: true }],
+      default: () => [],
     },
     minOrderAmount: {
       type: Number,

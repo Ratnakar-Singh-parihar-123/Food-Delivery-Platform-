@@ -15,6 +15,7 @@ const riderCashCollectionSchema = new mongoose.Schema(
       index: true,
     },
     amountPaise: { type: Number, min: 1, required: true },
+    remittedAmountPaise: { type: Number, min: 0, default: 0 },
     status: {
       type: String,
       enum: ["reserved", "processing", "collected", "remitted", "released"],

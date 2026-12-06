@@ -1,9 +1,8 @@
 import AppText from '../../components/common/AppText';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import React, { useMemo, useState } from 'react';
+import { Alert, Linking, Modal, Pressable, ScrollView, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import ScreenHeader from '../../components/ScreenHeader';
 import SettingRow from '../../components/SettingRow';
@@ -23,44 +22,8 @@ const THEME_OPTIONS = [
 export default function SettingsScreen({ navigation }) {
   const { showFloatingCart, setShowFloatingCart } = useAppUI();
   const { colors, isDark, preference, setPreference } = useAppTheme();
-  const [autoPlayVideos, setAutoPlayVideos] = useState(true);
-  const [useLocation, setUseLocation] = useState(true);
   const [themeDialogVisible, setThemeDialogVisible] = useState(false);
-  const preferenceKey = '@foodmitra/app-preferences';
   const styles = useMemo(() => createStyles(colors), [colors]);
-
-  useEffect(() => {
-    let active = true;
-    AsyncStorage.getItem(preferenceKey)
-      .then(value => {
-        if (!active || !value) return;
-        const preferences = JSON.parse(value);
-        setAutoPlayVideos(preferences.autoPlayVideos !== false);
-        setUseLocation(preferences.useLocation !== false);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const savePreference = async patch => {
-    try {
-      const existing = await AsyncStorage.getItem(preferenceKey);
-      const preferences = existing ? JSON.parse(existing) : {};
-      await AsyncStorage.setItem(
-        preferenceKey,
-        JSON.stringify({
-          autoPlayVideos,
-          useLocation,
-          ...preferences,
-          ...patch,
-        }),
-      );
-    } catch {
-      // The switch remains responsive even if persistence fails.
-    }
-  };
 
   const selectTheme = async value => {
     try {
@@ -109,24 +72,23 @@ export default function SettingsScreen({ navigation }) {
             onPress={() => setThemeDialogVisible(true)}
           />
           <SettingRow
-            icon="play-circle-outline"
-            label="Auto-play videos"
-            subtitle="Play food previews automatically in the feed"
-            switchValue={autoPlayVideos}
-            onSwitchChange={value => {
-              setAutoPlayVideos(value);
-              savePreference({ autoPlayVideos: value });
-            }}
+            icon="location-outline"
+            label="Saved delivery addresses"
+            subtitle="Add, edit, or choose an address"
+            onPress={() => navigation.navigate('Addresses')}
           />
           <SettingRow
             icon="navigate-outline"
-            label="Precise location"
-            subtitle="Used for accurate delivery time estimates"
-            switchValue={useLocation}
-            onSwitchChange={value => {
-              setUseLocation(value);
-              savePreference({ useLocation: value });
-            }}
+            label="Location permission"
+            subtitle="Manage FoodMitra's GPS access in device settings"
+            onPress={() =>
+              Linking.openSettings().catch(() =>
+                Alert.alert(
+                  'Could not open settings',
+                  'Please manage location access from your device settings.',
+                ),
+              )
+            }
           />
         </View>
 

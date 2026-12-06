@@ -42,6 +42,18 @@ const restaurantBookingSchema = new mongoose.Schema(
     slotLabel: { type: String, required: true, trim: true },
     startTime: { type: String, required: true },
     endTime: { type: String, required: true },
+    tableId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+      index: true,
+    },
+    tableSnapshot: {
+      identifier: { type: String, trim: true, default: "" },
+      type: { type: String, trim: true, default: "" },
+      section: { type: String, trim: true, default: "" },
+      capacity: { type: Number, min: 1, default: null },
+      minimumSpendPaise: { type: Number, min: 0, default: 0 },
+    },
     guests: { type: Number, required: true, min: 1, max: 100 },
     tableType: { type: String, trim: true, default: "" },
     specialRequests: { type: String, trim: true, maxlength: 500, default: "" },
@@ -107,4 +119,29 @@ const RestaurantBooking = mongoose.models.RestaurantBooking ||
   mongoose.model("RestaurantBooking", restaurantBookingSchema);
 
 export { RestaurantBookingSlot };
+
+const restaurantBookingTableLockSchema = new mongoose.Schema(
+  {
+    vendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Vendor",
+      required: true,
+    },
+    dateKey: { type: String, required: true },
+    tableId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    revision: { type: Number, default: 0 },
+  },
+  { timestamps: true, versionKey: false },
+);
+restaurantBookingTableLockSchema.index(
+  { vendor: 1, dateKey: 1, tableId: 1 },
+  { unique: true },
+);
+
+const RestaurantBookingTableLock =
+  mongoose.models.RestaurantBookingTableLock ||
+  mongoose.model("RestaurantBookingTableLock", restaurantBookingTableLockSchema);
+
+export { RestaurantBookingTableLock };
+
 export default RestaurantBooking;

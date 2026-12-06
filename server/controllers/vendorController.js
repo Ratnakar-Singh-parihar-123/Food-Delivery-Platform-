@@ -4,18 +4,27 @@ import axios from "axios";
 import mongoose from "mongoose";
 
 import Vendor from "../models/vendor.js";
+import { buildVendorRegistrationDocuments } from "../utils/vendorRegistrationDocuments.js";
+import { assertVendorPathOwnership } from "../utils/vendorRouteAuthorization.js";
 import MenuItem from "../models/MenuItem.js";
 import Category from "../models/VendorCategory.js"; // vendor‑specific categories
 import FoodCategory from "../models/FoodCategory.js"; // global categories
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
-import { generateVendorToken } from "../utils/generateToken.js";
+import { removeStoredMenuImage } from "../services/menuImageStorage.js";
+import {
+  createVendorAuthSession,
+  revokeAllVendorAuthSessions,
+  revokeOtherVendorAuthSessions,
+  revokeVendorAuthSession,
+} from "../services/vendorAuthSessionService.js";
 import { sendEmailOtp } from "../services/email.js";
 import { createAdminEventNotification } from "../services/notificationService.js";
 import {
   getCustomerCoverImage,
   getCustomerVisibleGallery,
 } from "../services/vendorGalleryService.js";
+import { isVendorServiceable, validateCoordinates } from "../utils/geoUtils.js";
 
 // ─── Cookie options ──────────────────────────────────────
 const cookieOptions = {
@@ -42,6 +51,9 @@ const formatVendor = (vendor) => {
     businessName: vendor.businessName || "",
     businessType: vendor.businessType || "",
     foodType: vendor.foodType || "veg_non_veg",
+    fssaiNumber: vendor.fssaiNumber || "",
+    gstNumber: vendor.gstNumber || "",
+    panNumber: vendor.panNumber || "",
     description: vendor.description || "",
     profileImage: vendor.profileImage || "",
     coverImage: vendor.coverImage || "",
@@ -64,14 +76,19 @@ const formatVendor = (vendor) => {
     address: {
       addressLine: address.addressLine || "",
       landmark: address.landmark || "",
+      formattedAddress: address.formattedAddress || "",
+      locality: address.locality || address.landmark || "",
       city: address.city || "",
       state: address.state || "",
       pincode: address.pincode || "",
+      postalCode: address.postalCode || address.pincode || "",
+      country: address.country || "India",
       location: address.location || null,
     },
     timings: vendor.timings || [],
     approvalStatus: vendor.approvalStatus || "pending",
     rejectionReason: vendor.rejectionReason || "",
+    documents: vendor.documents || {},
     isEmailVerified: vendor.isEmailVerified || false,
     isActive: vendor.isActive !== undefined ? vendor.isActive : true,
     isBlocked: vendor.isBlocked || false,
@@ -303,9 +320,13 @@ export const registerVendor = asyncHandler(async (req, res) => {
     address: {
       addressLine: addressLine?.trim() || "",
       landmark: landmark?.trim() || "",
+      formattedAddress: req.body.formattedAddress?.trim() || "",
+      locality: req.body.locality?.trim() || landmark?.trim() || "",
       city: city?.trim() || "",
       state: state?.trim() || "",
       pincode: pincode?.trim() || "",
+      postalCode: req.body.postalCode?.trim() || pincode?.trim() || "",
+      country: req.body.country?.trim() || "India",
     },
     bankDetails: {
       accountHolderName: accountHolderName?.trim() || "",
@@ -315,6 +336,7 @@ export const registerVendor = asyncHandler(async (req, res) => {
       upiId: upiId?.trim() || "",
       isVerified: false,
     },
+    documents: buildVendorRegistrationDocuments(req.files),
     timings: parsedTimings,
     approvalStatus: "pending",
     isEmailVerified: false,
@@ -322,22 +344,39 @@ export const registerVendor = asyncHandler(async (req, res) => {
   };
 
   // ─── Location ──────────────────────────────────────────────
-  if (latitude && longitude) {
+  if (latitude !== undefined && longitude !== undefined) {
+    const valid = validateCoordinates(latitude, longitude);
+    if (!valid) throw new ApiError(400, "Valid latitude and longitude are required");
     vendorData.address.location = {
       type: "Point",
-      coordinates: [parseFloat(longitude), parseFloat(latitude)],
+      coordinates: [valid.longitude, valid.latitude],
     };
     const addressData = await fetchAddressFromCoords(
-      parseFloat(latitude),
-      parseFloat(longitude),
+      valid.latitude,
+      valid.longitude,
     );
     if (addressData) {
-      vendorData.address.addressLine =
-        addressData.addressLine || vendorData.address.addressLine;
-      vendorData.address.city = addressData.city || vendorData.address.city;
-      vendorData.address.state = addressData.state || vendorData.address.state;
-      vendorData.address.pincode =
-        addressData.pincode || vendorData.address.pincode;
+      if (!vendorData.address.addressLine) {
+        vendorData.address.addressLine = addressData.addressLine || "";
+      }
+      if (!vendorData.address.formattedAddress) {
+        vendorData.address.formattedAddress = addressData.display || "";
+      }
+      if (!vendorData.address.locality) {
+        vendorData.address.locality = addressData.area || "";
+      }
+      if (!vendorData.address.city) {
+        vendorData.address.city = addressData.city || "";
+      }
+      if (!vendorData.address.state) {
+        vendorData.address.state = addressData.state || "";
+      }
+      if (!vendorData.address.pincode) {
+        vendorData.address.pincode = addressData.pincode || "";
+      }
+      if (!vendorData.address.postalCode) {
+        vendorData.address.postalCode = addressData.pincode || "";
+      }
     }
   }
 
@@ -387,7 +426,7 @@ export const verifyVendorEmail = asyncHandler(async (req, res) => {
 
   const vendor = await Vendor.findOne({
     email: email.trim().toLowerCase(),
-  }).select("+emailOtp +emailOtpExpires +emailOtpAttempts");
+  }).select("+emailOtp +emailOtpExpires +emailOtpAttempts +authVersion");
 
   if (!vendor) throw new ApiError(400, "Invalid email or OTP");
 
@@ -415,7 +454,10 @@ export const verifyVendorEmail = asyncHandler(async (req, res) => {
   vendor.emailOtpAttempts = 0;
   await vendor.save({ validateBeforeSave: false });
 
-  const token = generateVendorToken(vendor);
+  const token = await createVendorAuthSession(vendor, {
+    clientType: req.get("x-client-platform"),
+    userAgent: req.get("user-agent"),
+  });
   res.cookie("vendorToken", token, cookieOptions);
 
   res.status(200).json({
@@ -437,7 +479,7 @@ export const loginVendor = asyncHandler(async (req, res) => {
 
   const vendor = await Vendor.findOne({
     email: email.trim().toLowerCase(),
-  }).select("+password");
+  }).select("+password +authVersion");
 
   if (!vendor) {
     throw new ApiError(401, "Invalid credentials");
@@ -507,7 +549,10 @@ export const loginVendor = asyncHandler(async (req, res) => {
   vendor.lastLoginIp = req.ip || req.headers["x-forwarded-for"] || "";
   await vendor.save({ validateBeforeSave: false });
 
-  const token = generateVendorToken(vendor);
+  const token = await createVendorAuthSession(vendor, {
+    clientType: req.get("x-client-platform"),
+    userAgent: req.get("user-agent"),
+  });
   res.cookie("vendorToken", token, cookieOptions);
 
   res.status(200).json({
@@ -520,14 +565,72 @@ export const loginVendor = asyncHandler(async (req, res) => {
   });
 });
 
+// ─── MOBILE PUSH DEVICE TOKEN ──────────────────────────────
+export const registerVendorPushToken = asyncHandler(async (req, res) => {
+  const token =
+    typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const vendor = await Vendor.findById(req.vendor._id).select("+pushTokens");
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+
+  if (!token) {
+    await Vendor.updateOne(
+      { _id: vendor._id },
+      { $pull: { pushTokens: req.body?.removeToken } },
+    );
+  } else {
+    await Vendor.updateOne(
+      { _id: vendor._id },
+      { $addToSet: { pushTokens: token } },
+    );
+  }
+
+  res.status(200).json({
+    success: true,
+    message: token ? "Device token registered" : "Device token removed",
+  });
+});
+
+export const removeVendorPushToken = asyncHandler(async (req, res) => {
+  const token =
+    typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  if (token) {
+    await Vendor.updateOne(
+      { _id: req.vendor._id },
+      { $pull: { pushTokens: token } },
+    );
+  }
+  res.status(200).json({ success: true, message: "Device token removed" });
+});
+
 // ─── LOGOUT ──────────────────────────────────────────────────
 export const logoutVendor = asyncHandler(async (req, res) => {
+  await revokeVendorAuthSession(req.vendor._id, req.vendorSessionId);
   res.clearCookie("vendorToken", {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
   });
   res.status(200).json({ success: true, message: "Logged out" });
+});
+
+export const revokeOtherVendorSessions = asyncHandler(async (req, res) => {
+  const revokedCount = await revokeOtherVendorAuthSessions(
+    req.vendor._id,
+    req.vendorSessionId,
+  );
+  res.status(200).json({
+    success: true,
+    data: { revokedCount },
+  });
+});
+
+export const revokeAllVendorSessions = asyncHandler(async (req, res) => {
+  const revoked = await revokeAllVendorAuthSessions(req.vendor._id);
+  if (!revoked) throw new ApiError(404, "Vendor not found");
+  res.status(200).json({
+    success: true,
+    message: "All vendor sessions have been revoked",
+  });
 });
 
 // ─── GET PROFILE ────────────────────────────────────────────
@@ -614,8 +717,19 @@ export const updateVendorAddress = asyncHandler(async (req, res) => {
   // Ensure address sub‑document exists
   if (!vendor.address) vendor.address = {};
 
-  const { addressLine, landmark, city, state, pincode, latitude, longitude } =
-    req.body;
+  const {
+    addressLine,
+    landmark,
+    formattedAddress,
+    locality,
+    city,
+    state,
+    pincode,
+    postalCode,
+    country,
+    latitude,
+    longitude,
+  } = req.body;
 
   // Update only provided fields
   if (addressLine !== undefined)
@@ -624,11 +738,21 @@ export const updateVendorAddress = asyncHandler(async (req, res) => {
   if (city !== undefined) vendor.address.city = city.trim();
   if (state !== undefined) vendor.address.state = state.trim();
   if (pincode !== undefined) vendor.address.pincode = pincode.trim();
+  if (formattedAddress !== undefined) {
+    vendor.address.formattedAddress = formattedAddress.trim();
+  }
+  if (locality !== undefined) vendor.address.locality = locality.trim();
+  if (postalCode !== undefined) vendor.address.postalCode = postalCode.trim();
+  if (country !== undefined) vendor.address.country = country.trim();
 
   if (latitude !== undefined && longitude !== undefined) {
+    const valid = validateCoordinates(latitude, longitude);
+    if (!valid) {
+      throw new ApiError(400, "Valid latitude and longitude are required");
+    }
     vendor.address.location = {
       type: "Point",
-      coordinates: [Number(longitude), Number(latitude)],
+      coordinates: [valid.longitude, valid.latitude],
     };
   }
 
@@ -946,6 +1070,14 @@ export const updateVendorBank = asyncHandler(async (req, res) => {
       },
     ],
   };
+  vendor.razorpayLinkedAccountId = "";
+  vendor.razorpayLinkedAccountVerified = false;
+  vendor.razorpayRouteStatus = "not_submitted";
+  vendor.razorpayRouteStatusReason =
+    "Bank details changed; associate and verify the updated settlement account.";
+  vendor.razorpayRouteCheckedAt = null;
+  vendor.razorpayRouteVerifiedAt = null;
+  vendor.razorpayRouteCreatedAt = null;
   await vendor.save();
   res.status(200).json({
     success: true,
@@ -961,16 +1093,27 @@ export const changeVendorPassword = asyncHandler(async (req, res) => {
   if (newPassword !== confirmPassword)
     throw new ApiError(400, "Passwords do not match");
   if (newPassword.length < 8) throw new ApiError(400, "Minimum 8 characters");
-  const vendor = await Vendor.findById(req.vendor._id).select("+password");
+  const vendor = await Vendor.findById(req.vendor._id).select(
+    "+password +authVersion",
+  );
   const correct = await vendor.comparePassword(currentPassword);
   if (!correct) throw new ApiError(401, "Current password incorrect");
   const same = await vendor.comparePassword(newPassword);
   if (same) throw new ApiError(400, "New password must be different");
   vendor.password = newPassword;
+  vendor.authVersion = Number(vendor.authVersion || 0) + 1;
   await vendor.save();
-  const token = generateVendorToken(vendor);
+  await revokeOtherVendorAuthSessions(vendor._id);
+  const token = await createVendorAuthSession(vendor, {
+    clientType: req.get("x-client-platform"),
+    userAgent: req.get("user-agent"),
+  });
   res.cookie("vendorToken", token, cookieOptions);
-  res.status(200).json({ success: true, message: "Password changed" });
+  res.status(200).json({
+    success: true,
+    message: "Password changed",
+    data: { token },
+  });
 });
 
 // ─── FORGOT PASSWORD – SEND OTP ────────────────────────────
@@ -1075,21 +1218,40 @@ export const resendVendorEmailOtp = asyncHandler(async (req, res) => {
 // ─── REVERSE GEOCODE ──────────────────────────────────────
 export const reverseGeocodeVendor = asyncHandler(async (req, res) => {
   const { lat, lng } = req.body;
-  if (!lat || !lng) throw new ApiError(400, "Latitude and longitude required");
+  const valid = validateCoordinates(lat, lng);
+  if (!valid) throw new ApiError(400, "Valid latitude and longitude required");
   const vendor = await Vendor.findById(req.vendor._id);
   if (!vendor) throw new ApiError(404, "Vendor not found");
-  const addressData = await fetchAddressFromCoords(Number(lat), Number(lng));
-  if (!addressData) throw new ApiError(404, "Could not resolve address");
-  vendor.address.addressLine =
-    addressData.addressLine || vendor.address.addressLine || "";
-  vendor.address.landmark =
-    addressData.landmark || vendor.address.landmark || "";
-  vendor.address.city = addressData.city || vendor.address.city || "";
-  vendor.address.state = addressData.state || vendor.address.state || "";
-  vendor.address.pincode = addressData.pincode || vendor.address.pincode || "";
+  const addressData = await fetchAddressFromCoords(valid.latitude, valid.longitude);
+  if (addressData) {
+    if (!vendor.address.addressLine && addressData.addressLine) {
+      vendor.address.addressLine = addressData.addressLine;
+    }
+    if (!vendor.address.landmark && addressData.landmark) {
+      vendor.address.landmark = addressData.landmark;
+    }
+    if (!vendor.address.formattedAddress && addressData.display) {
+      vendor.address.formattedAddress = addressData.display;
+    }
+    if (!vendor.address.locality && addressData.area) {
+      vendor.address.locality = addressData.area;
+    }
+    if (!vendor.address.city && addressData.city) {
+      vendor.address.city = addressData.city;
+    }
+    if (!vendor.address.state && addressData.state) {
+      vendor.address.state = addressData.state;
+    }
+    if (!vendor.address.pincode && addressData.pincode) {
+      vendor.address.pincode = addressData.pincode;
+    }
+    if (!vendor.address.postalCode && addressData.pincode) {
+      vendor.address.postalCode = addressData.pincode;
+    }
+  }
   vendor.address.location = {
     type: "Point",
-    coordinates: [Number(lng), Number(lat)],
+    coordinates: [valid.longitude, valid.latitude],
   };
   await vendor.save();
   res.status(200).json({
@@ -1110,14 +1272,17 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
     minRating,
     isVeg,
     onlineOnly = false,
+    pinCode,
+    locality,
     page = 1,
     limit = 10,
   } = req.query;
 
   if (!lat || !lng) throw new ApiError(400, "Latitude and longitude required");
-  const latitude = parseFloat(lat),
-    longitude = parseFloat(lng);
-  if (isNaN(latitude) || isNaN(longitude))
+  const latitude = parseFloat(lat);
+  const longitude = parseFloat(lng);
+  const validCoordinates = validateCoordinates(latitude, longitude);
+  if (!validCoordinates)
     throw new ApiError(400, "Invalid coordinates");
 
   const parsedRadius = parseFloat(radius) * 1000; // km → meters
@@ -1194,8 +1359,25 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
   });
 
   const result = await Vendor.aggregate(pipeline);
-  const vendors = result[0]?.data || [];
-  const total = result[0]?.metadata[0]?.total || 0;
+  const candidates = result[0]?.data || [];
+  const serviceabilityResults = await Promise.all(
+    candidates.map(async (vendor) =>
+      isVendorServiceable({
+        vendorId: vendor._id,
+        vendorLocation: vendor.address?.location,
+        deliveryLocation: {
+          type: "Point",
+          coordinates: [validCoordinates.longitude, validCoordinates.latitude],
+        },
+        pinCode,
+        locality,
+      }),
+    ),
+  );
+  const vendors = candidates.filter(
+    (_vendor, index) => serviceabilityResults[index].serviceable,
+  );
+  const total = vendors.length;
 
   res.status(200).json({
     success: true,
@@ -1520,7 +1702,7 @@ export const getVendorById = asyncHandler(async (req, res) => {
 ============================================================ */
 
 export const getVendorCategories = asyncHandler(async (req, res) => {
-  const { vendorId } = req.params;
+  const vendorId = assertVendorPathOwnership(req.vendor?._id, req.params.vendorId);
   const categories = await Category.find({ vendorId, isActive: true })
     .populate("globalCategoryId")
     .populate("globalCategory")
@@ -1530,7 +1712,7 @@ export const getVendorCategories = asyncHandler(async (req, res) => {
   const categoryIds = categories.map((c) => c._id);
   const counts = categoryIds.length
     ? await MenuItem.aggregate([
-        { $match: { categoryId: { $in: categoryIds } } },
+      { $match: { vendorId, categoryId: { $in: categoryIds } } },
         { $group: { _id: "$categoryId", count: { $sum: 1 } } },
       ])
     : [];
@@ -1550,7 +1732,7 @@ export const getVendorCategories = asyncHandler(async (req, res) => {
 });
 
 export const addVendorCategory = asyncHandler(async (req, res) => {
-  const { vendorId } = req.params;
+  const vendorId = assertVendorPathOwnership(req.vendor?._id, req.params.vendorId);
   const { name, description, sortOrder, globalCategory } = req.body;
 
   if (!name?.trim()) throw new ApiError(400, "Category name is required");
@@ -1577,7 +1759,8 @@ export const addVendorCategory = asyncHandler(async (req, res) => {
 });
 
 export const updateVendorCategory = asyncHandler(async (req, res) => {
-  const { vendorId, categoryId } = req.params;
+  const { categoryId } = req.params;
+  const vendorId = assertVendorPathOwnership(req.vendor?._id, req.params.vendorId);
   const { name, description, sortOrder, isActive, globalCategory } = req.body;
 
   const category = await Category.findOne({ _id: categoryId, vendorId });
@@ -1601,7 +1784,8 @@ export const updateVendorCategory = asyncHandler(async (req, res) => {
 });
 
 export const deleteVendorCategory = asyncHandler(async (req, res) => {
-  const { vendorId, categoryId } = req.params;
+  const { categoryId } = req.params;
+  const vendorId = assertVendorPathOwnership(req.vendor?._id, req.params.vendorId);
   const category = await Category.findOneAndDelete({
     _id: categoryId,
     vendorId,
@@ -1626,6 +1810,96 @@ const parseOptionalDietaryValue = (value) => {
   if (value === true || value === "true") return true;
   if (value === false || value === "false") return false;
   throw new ApiError(400, "Dietary classification must be true or false");
+};
+
+const parseJsonField = (value, label) => {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new ApiError(400, `${label} must be valid JSON`);
+  }
+};
+
+const normalizeMenuAddOns = (value, fallback = []) => {
+  const addOns = value === undefined ? fallback : parseJsonField(value, "Add-ons");
+  if (!Array.isArray(addOns) || addOns.length > 30) {
+    throw new ApiError(400, "A menu item may have up to 30 add-ons");
+  }
+  const names = new Set();
+  return addOns.map((addOn) => {
+    const name = String(addOn?.name || "").trim();
+    const price = Number(addOn?.price);
+    const maxQuantity = Number(addOn?.maxQuantity ?? 1);
+    const normalizedName = name.toLocaleLowerCase("en");
+    if (
+      !name ||
+      name.length > 60 ||
+      names.has(normalizedName) ||
+      !Number.isFinite(price) ||
+      price < 0 ||
+      !Number.isSafeInteger(Math.round(price * 100)) ||
+      Math.abs(price * 100 - Math.round(price * 100)) > 1e-8 ||
+      !Number.isInteger(maxQuantity) ||
+      maxQuantity < 1 ||
+      maxQuantity > 20
+    ) {
+      throw new ApiError(400, "Each add-on needs a unique name, paise-precision price and valid quantity");
+    }
+    names.add(normalizedName);
+    const required =
+      addOn?.required === true || addOn?.required === "true";
+    const isAvailable =
+      addOn?.isAvailable === undefined
+        ? true
+        : addOn.isAvailable === true || addOn.isAvailable === "true";
+    if (
+      (addOn?.required !== undefined &&
+        ![true, false, "true", "false"].includes(addOn.required)) ||
+      (addOn?.isAvailable !== undefined &&
+        ![true, false, "true", "false"].includes(addOn.isAvailable))
+    ) {
+      throw new ApiError(400, "Add-on required and availability settings must be boolean");
+    }
+    return {
+      ...(addOn?._id && mongoose.isValidObjectId(addOn._id)
+        ? { _id: addOn._id }
+        : {}),
+      name,
+      price: Math.round(price * 100) / 100,
+      maxQuantity,
+      required,
+      isAvailable,
+    };
+  });
+};
+
+const normalizeBirthdayPackage = (value, fallback = {}) => {
+  const config =
+    value === undefined
+      ? fallback
+      : parseJsonField(value, "Birthday package settings");
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    throw new ApiError(400, "Birthday package settings must be an object");
+  }
+  const enabled =
+    config.enabled === true || config.enabled === "true";
+  const allowCustomMessage =
+    config.allowCustomMessage === true || config.allowCustomMessage === "true";
+  const maxCustomMessageLength = Number(config.maxCustomMessageLength ?? 120);
+  if (
+    (config.enabled !== undefined &&
+      ![true, false, "true", "false"].includes(config.enabled)) ||
+    (config.allowCustomMessage !== undefined &&
+      ![true, false, "true", "false"].includes(config.allowCustomMessage)) ||
+    !Number.isInteger(maxCustomMessageLength) ||
+    maxCustomMessageLength < 1 ||
+    maxCustomMessageLength > 300 ||
+    (allowCustomMessage && !enabled)
+  ) {
+    throw new ApiError(400, "Birthday package message settings are invalid");
+  }
+  return { enabled, allowCustomMessage, maxCustomMessageLength };
 };
 
 export const getVendorMenuItems = asyncHandler(async (req, res) => {
@@ -1695,6 +1969,8 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
     isAvailable,
     foodCategory,
     isVeg,
+    addOns,
+    birthdayPackage,
   } = req.body;
 
   if (!name?.trim()) {
@@ -1790,6 +2066,8 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
     isAvailable: isAvailable === "true" || isAvailable === true,
     foodCategory: resolvedGlobalCatId || null,
     isVeg: parseOptionalDietaryValue(isVeg),
+    addOns: normalizeMenuAddOns(addOns),
+    birthdayPackage: normalizeBirthdayPackage(birthdayPackage),
   };
 
   if (req.file) {
@@ -1817,6 +2095,9 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     isAvailable,
     foodCategory,
     isVeg,
+    addOns,
+    birthdayPackage,
+    removeImage,
   } = req.body;
 
   const item = await MenuItem.findOne({
@@ -1824,6 +2105,13 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     $or: [{ vendor: vendorId }, { vendorId: vendorId }],
   });
   if (!item) throw new ApiError(404, "Item not found");
+  if (
+    removeImage !== undefined &&
+    ![true, false, "true", "false"].includes(removeImage)
+  ) {
+    throw new ApiError(400, "removeImage must be true or false.");
+  }
+  const oldImage = item.image;
 
   if (name !== undefined) item.name = name.trim();
   if (description !== undefined) item.description = description.trim();
@@ -1924,9 +2212,35 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
   if (isAvailable !== undefined)
     item.isAvailable = isAvailable === "true" || isAvailable === true;
   if (isVeg !== undefined) item.isVeg = parseOptionalDietaryValue(isVeg);
-  if (req.file) item.image = `/uploads/vendors/menu/${req.file.filename}`;
+  if (addOns !== undefined) item.addOns = normalizeMenuAddOns(addOns, item.addOns);
+  if (birthdayPackage !== undefined) {
+    item.birthdayPackage = normalizeBirthdayPackage(
+      birthdayPackage,
+      item.birthdayPackage?.toObject?.() || item.birthdayPackage || {},
+    );
+  }
+  if (req.file) {
+    item.image = `/uploads/vendors/menu/${req.file.filename}`;
+  } else if (removeImage === true || removeImage === "true") {
+    item.image = "";
+  }
 
   await item.save();
+  if ((req.file || removeImage === true || removeImage === "true") && oldImage) {
+    try {
+      await removeStoredMenuImage(oldImage);
+    } catch (error) {
+      console.error("Could not remove replaced vendor menu image:", {
+        vendorId: String(req.vendor?._id || vendorId),
+        itemId: String(itemId),
+        errorName: error.name,
+      });
+      throw new ApiError(
+        500,
+        "Menu item was updated, but its previous image could not be removed from storage.",
+      );
+    }
+  }
 
   res.json({
     success: true,

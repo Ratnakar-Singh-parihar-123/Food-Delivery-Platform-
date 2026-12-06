@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  ImageBackground,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -25,11 +24,8 @@ import LinearGradient from 'react-native-linear-gradient';
 import { getAuth, signInWithPhoneNumber } from '@react-native-firebase/auth';
 import Ionicons from '@react-native-vector-icons/ionicons';
 
+import AppLogo from '../components/AppLogo';
 import { useAppTheme } from '../theme/ThemeContext';
-
-// 🔁 Replace with your own food spread image (or local asset via require)
-const HERO_FOOD_IMAGE =
-  'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=1200&q=85';
 
 export default function PhoneLoginScreen({ navigation }) {
   const { colors, isDark } = useAppTheme();
@@ -44,7 +40,6 @@ export default function PhoneLoginScreen({ navigation }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [isFocused, setIsFocused] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
 
   // ── Animations ──
   const screenOpacity = useRef(new Animated.Value(0)).current;
@@ -143,7 +138,6 @@ export default function PhoneLoginScreen({ navigation }) {
       navigation.navigate('OtpVerification', {
         phoneNumber,
         confirmation,
-        rememberMe,
       });
     } catch (err) {
       console.log('Firebase OTP Error:', err);
@@ -186,24 +180,17 @@ export default function PhoneLoginScreen({ navigation }) {
               transform: [{ translateY: screenTranslateY }],
             }}
           >
-            {/* ────── HERO: black top + food photo bottom ────── */}
-            <ImageBackground
-              source={{ uri: HERO_FOOD_IMAGE }}
+            {/* ────── BRANDED HERO ────── */}
+            <View
               style={[
                 styles.heroContainer,
                 { height: heroHeight, paddingTop: insets.top + 24 },
               ]}
-              resizeMode="cover"
             >
               <LinearGradient
-                colors={[
-                  'rgba(0,0,0,1)',
-                  'rgba(0,0,0,1)',
-                  'rgba(0,0,0,0.85)',
-                  'rgba(0,0,0,0.15)',
-                  'rgba(0,0,0,0)',
-                ]}
-                locations={[0, 0.28, 0.55, 0.8, 1]}
+                colors={['#111111', '#3B1A05', '#101010']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={StyleSheet.absoluteFillObject}
               />
 
@@ -212,34 +199,30 @@ export default function PhoneLoginScreen({ navigation }) {
                   GOOD FOOD,{'\n'}CLOSER TO HOME
                 </AppText>
 
-                <View style={styles.logoBadge}>
-                  <AppText style={styles.logoBadgeText}>FoodMitra</AppText>
-                </View>
+                <AppLogo
+                  size={72}
+                  light
+                  showName={false}
+                  showTagline={false}
+                  autoPlay={false}
+                />
               </View>
-            </ImageBackground>
+            </View>
 
             {/* ────── WHITE FORM SECTION ────── */}
             <View style={styles.formSection}>
               <AppText style={styles.formTitle}>Log in or sign up</AppText>
 
-              {/* Country picker + Phone input row */}
+              {/* Fixed country code + phone input */}
               <View style={styles.phoneRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Select country code"
-                  style={({ pressed }) => [
-                    styles.countryBox,
-                    pressed && { opacity: 0.7 },
-                  ]}
+                <View
+                  accessible
+                  accessibilityLabel="Country code India, plus 91"
+                  style={styles.countryBox}
                 >
                   <AppText style={styles.flag}>🇮🇳</AppText>
-                  <Ionicons
-                    name="chevron-down"
-                    size={12}
-                    color={colors.title}
-                    style={{ marginLeft: 3 }}
-                  />
-                </Pressable>
+                  <AppText style={styles.countryCode}>+91</AppText>
+                </View>
 
                 <Animated.View
                   style={[
@@ -249,7 +232,6 @@ export default function PhoneLoginScreen({ navigation }) {
                     { transform: [{ translateX: errorShake }] },
                   ]}
                 >
-                  <AppText style={styles.phonePrefix}>+91</AppText>
                   <AppTextInput
                     value={phoneNumber}
                     onChangeText={handlePhoneChange}
@@ -291,28 +273,6 @@ export default function PhoneLoginScreen({ navigation }) {
                 </View>
               ) : null}
 
-              {/* Remember me checkbox */}
-              <Pressable
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: rememberMe }}
-                onPress={() => setRememberMe(v => !v)}
-                style={styles.rememberRow}
-              >
-                <View
-                  style={[
-                    styles.checkbox,
-                    rememberMe && styles.checkboxChecked,
-                  ]}
-                >
-                  {rememberMe && (
-                    <Ionicons name="checkmark" size={13} color="#FFFFFF" />
-                  )}
-                </View>
-                <AppText style={styles.rememberText}>
-                  Remember my login for faster sign-in
-                </AppText>
-              </Pressable>
-
               {/* Continue button */}
               <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
                 <Pressable
@@ -345,12 +305,39 @@ export default function PhoneLoginScreen({ navigation }) {
 
               {/* Terms & policies */}
               <AppText style={styles.termsText}>
-                By continuing, you agree to our{'\n'}
-                <AppText style={styles.termsLink}>Terms of Service</AppText>
+                Policy documents are not currently available in the app.{'\n'}
+                <AppText
+                  onPress={() =>
+                    navigation.navigate('LegalPolicies', {
+                      documentName: 'Terms of Service',
+                    })
+                  }
+                  style={styles.termsLink}
+                >
+                  Terms of Service
+                </AppText>
                 {'  '}
-                <AppText style={styles.termsLink}>Privacy Policy</AppText>
+                <AppText
+                  onPress={() =>
+                    navigation.navigate('LegalPolicies', {
+                      documentName: 'Privacy Policy',
+                    })
+                  }
+                  style={styles.termsLink}
+                >
+                  Privacy Policy
+                </AppText>
                 {'  '}
-                <AppText style={styles.termsLink}>Content Policy</AppText>
+                <AppText
+                  onPress={() =>
+                    navigation.navigate('LegalPolicies', {
+                      documentName: 'Content Policy',
+                    })
+                  }
+                  style={styles.termsLink}
+                >
+                  Content Policy
+                </AppText>
               </AppText>
             </View>
           </Animated.View>
@@ -395,27 +382,6 @@ const createStyles = (colors, isDark) =>
       textShadowOffset: { width: 0, height: 2 },
       textShadowRadius: 6,
     },
-    logoBadge: {
-      marginTop: 20,
-      backgroundColor: colors.primary,
-      paddingHorizontal: 26,
-      paddingVertical: 9,
-      borderRadius: 22,
-      transform: [{ rotate: '-2deg' }],
-      shadowColor: colors.primary,
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.45,
-      shadowRadius: 10,
-      elevation: 8,
-    },
-    logoBadgeText: {
-      color: '#FFFFFF',
-      fontSize: 22,
-      fontWeight: '900',
-      fontStyle: 'italic',
-      letterSpacing: 0.6,
-    },
-
     // ── FORM SECTION ──
     formSection: {
       backgroundColor: isDark ? colors.background : '#FFFFFF',
@@ -437,7 +403,7 @@ const createStyles = (colors, isDark) =>
       gap: 12,
     },
     countryBox: {
-      width: 58,
+      width: 82,
       height: 56,
       borderRadius: 16,
       borderWidth: 1.5,
@@ -449,6 +415,12 @@ const createStyles = (colors, isDark) =>
     },
     flag: {
       fontSize: 22,
+    },
+    countryCode: {
+      marginLeft: 4,
+      color: isDark ? colors.title : '#1A1A1A',
+      fontSize: 13,
+      fontWeight: '700',
     },
     phoneInputBox: {
       flex: 1,
@@ -467,12 +439,6 @@ const createStyles = (colors, isDark) =>
     },
     phoneInputBoxError: {
       borderColor: colors.danger,
-    },
-    phonePrefix: {
-      fontSize: 15,
-      fontWeight: '800',
-      color: isDark ? colors.title : '#1A1A1A',
-      marginRight: 8,
     },
     phoneInput: {
       flex: 1,
@@ -495,30 +461,6 @@ const createStyles = (colors, isDark) =>
       fontWeight: '600',
     },
 
-    rememberRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginTop: 16,
-    },
-    checkbox: {
-      width: 20,
-      height: 20,
-      borderRadius: 4,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.primary,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: 10,
-      backgroundColor: 'transparent',
-    },
-    checkboxChecked: {
-      backgroundColor: colors.primary,
-    },
-    rememberText: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: isDark ? colors.text : '#3D3D3D',
-    },
 
     continueButton: {
       height: 54,

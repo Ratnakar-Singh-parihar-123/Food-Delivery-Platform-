@@ -2,14 +2,21 @@ import crypto from "crypto";
 import {
   capturePayment,
   confirmRefundFromProvider,
-  confirmVendorTransferFromProvider,
   failRefundFromProvider,
 } from "../services/paymentService.js";
+import { confirmVendorTransferFromProvider } from "../services/vendorSettlementService.js";
 import Payment from "../models/payment.js";
 import Order from "../models/order.js";
 import ParentOrder from "../models/ParentOrder.js";
 import RazorpayWebhookEvent from "../models/RazorpayWebhookEvent.js";
 import { confirmEventTransferFromProvider } from "../services/eventSettlementService.js";
+import {
+  captureRoomReservationPaymentFromProvider,
+  failRoomReservationPaymentFromProvider,
+  confirmRoomReservationRefundFromProvider,
+  failRoomReservationRefundFromProvider,
+} from "./roomReservationController.js";
+import { confirmRoomReservationTransferFromProvider } from "../services/roomReservationSettlementService.js";
 
 export const verifyWebhookSignature = (rawBody, signature, secret) => {
   if (!Buffer.isBuffer(rawBody) || !signature || !secret) {
@@ -60,6 +67,7 @@ export const handleRazorpayWebhook = async (req, res) => {
 
   const { event, payload } = eventPayload;
   let eventId = null;
+  const leaseExpiresAt = new Date(Date.now() + 2 * 60 * 1000);
 
   try {
     eventId =
@@ -69,19 +77,49 @@ export const handleRazorpayWebhook = async (req, res) => {
         .update(rawBody)
         .digest("hex");
 
-    let eventRecord;
     try {
-      eventRecord = await RazorpayWebhookEvent.create({
+      await RazorpayWebhookEvent.create({
         eventId,
         event: event || "unknown",
+        leaseExpiresAt,
       });
     } catch (error) {
       if (error?.code === 11000) {
-        const existing = await RazorpayWebhookEvent.findOne({ eventId }).lean();
+        let existing = await RazorpayWebhookEvent.findOne({ eventId }).lean();
         if (existing?.status === "processed") {
           return res.status(200).json({ success: true });
         }
-        if (existing?.status === "processing") {
+        if (
+          existing?.status === "processing" &&
+          existing.leaseExpiresAt &&
+          existing.leaseExpiresAt > new Date()
+        ) {
+          return res.status(200).json({
+            success: true,
+            message: "Webhook event is already being processed",
+          });
+        }
+        existing = await RazorpayWebhookEvent.findOneAndUpdate(
+          {
+            eventId,
+            $or: [
+              { status: "failed" },
+              { status: "processing", leaseExpiresAt: { $lte: new Date() } },
+              { status: "processing", leaseExpiresAt: null },
+            ],
+          },
+          {
+            $set: {
+              event: event || "unknown",
+              status: "processing",
+              failureReason: "",
+              leaseExpiresAt,
+            },
+            $inc: { attempts: 1 },
+          },
+          { new: true },
+        );
+        if (!existing) {
           return res.status(200).json({
             success: true,
             message: "Webhook event is already being processed",
@@ -95,9 +133,13 @@ export const handleRazorpayWebhook = async (req, res) => {
     if (event === "payment.captured") {
       const paymentEntity = payload?.payment?.entity;
       if (!paymentEntity) {
-        return res.status(400).json({ success: false, message: "Missing payment entity" });
+        throw new Error("Missing payment entity");
       }
-      await capturePayment(paymentEntity.id, paymentEntity.order_id);
+      const roomReservation =
+        await captureRoomReservationPaymentFromProvider(paymentEntity);
+      if (!roomReservation) {
+        await capturePayment(paymentEntity.id, paymentEntity.order_id);
+      }
     } else if (event === "payment.failed") {
       const paymentEntity = payload?.payment?.entity;
       const failureReason =
@@ -105,15 +147,22 @@ export const handleRazorpayWebhook = async (req, res) => {
         paymentEntity?.error_reason ||
         "Payment failed";
       if (paymentEntity?.id) {
+        await failRoomReservationPaymentFromProvider(paymentEntity);
         await Payment.findOneAndUpdate(
-          { razorpayPaymentId: paymentEntity.id },
+          {
+            razorpayPaymentId: paymentEntity.id,
+            status: { $in: ["created", "pending", "authorized", "processing"] },
+          },
           { status: "failed", failureReason },
           { new: true },
         );
       }
       if (paymentEntity?.order_id) {
         await ParentOrder.updateMany(
-          { razorpayOrderId: paymentEntity.order_id },
+          {
+            razorpayOrderId: paymentEntity.order_id,
+            "payment.status": { $in: ["pending", "created"] },
+          },
           {
             $set: {
               "payment.status": "failed",
@@ -122,7 +171,10 @@ export const handleRazorpayWebhook = async (req, res) => {
           },
         );
         await Order.updateMany(
-          { razorpayOrderId: paymentEntity.order_id },
+          {
+            razorpayOrderId: paymentEntity.order_id,
+            "payment.status": { $in: ["pending", "created"] },
+          },
           {
             $set: {
               "payment.status": "failed",
@@ -135,21 +187,37 @@ export const handleRazorpayWebhook = async (req, res) => {
       }
     } else if (event === "refund.processed") {
       const refundEntity = payload?.refund?.entity;
-      const refund = await confirmRefundFromProvider(refundEntity);
+      const refund =
+        (await confirmRefundFromProvider(refundEntity)) ||
+        (await confirmRoomReservationRefundFromProvider(refundEntity));
       if (!refund) {
         throw new Error("Refund record not found for provider confirmation");
       }
     } else if (event === "refund.failed") {
       const refundEntity = payload?.refund?.entity;
-      const refund = await failRefundFromProvider(refundEntity);
+      const refund =
+        (await failRefundFromProvider(refundEntity)) ||
+        (await failRoomReservationRefundFromProvider(refundEntity));
       if (!refund) {
         throw new Error("Refund record not found for provider failure event");
       }
-    } else if (event === "transfer.processed" || event === "transfer.failed") {
+    } else if (
+      [
+        "transfer.processed",
+        "transfer.failed",
+        "transfer.reversed",
+        "transfer.partially_reversed",
+      ].includes(event)
+    ) {
       const transferEntity = payload?.transfer?.entity;
-      const eventSettlement =
+      const roomSettlement =
+        await confirmRoomReservationTransferFromProvider(transferEntity);
+      const eventSettlement = roomSettlement
+        ? null
+        :
         await confirmEventTransferFromProvider(transferEntity);
       const settlement =
+        roomSettlement ||
         eventSettlement ||
         (await confirmVendorTransferFromProvider(transferEntity));
       if (!settlement) {
@@ -159,11 +227,23 @@ export const handleRazorpayWebhook = async (req, res) => {
 
     await RazorpayWebhookEvent.updateOne(
       { eventId, status: "processing" },
-      { $set: { status: "processed", failureReason: "" } },
+      {
+        $set: {
+          status: "processed",
+          failureReason: "",
+          leaseExpiresAt: null,
+        },
+      },
     );
     return res.status(200).json({ success: true });
   } catch (error) {
-    console.error("Webhook error:", error);
+    console.error("Webhook processing failed:", {
+      eventId,
+      event,
+      errorName: error.name,
+      errorCode: error.code,
+      errorMessage: error.message,
+    });
     if (typeof eventId === "string" && eventId) {
       await RazorpayWebhookEvent.updateOne(
         { eventId, status: "processing" },
@@ -171,10 +251,14 @@ export const handleRazorpayWebhook = async (req, res) => {
           $set: {
             status: "failed",
             failureReason: "Webhook processing failed",
+            leaseExpiresAt: null,
           },
         },
       );
     }
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({
+      success: false,
+      message: "Webhook processing failed",
+    });
   }
 };

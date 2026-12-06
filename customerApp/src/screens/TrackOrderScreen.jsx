@@ -11,15 +11,17 @@ import {
   View,
   Pressable,
   ScrollView,
+  AppState,
   StatusBar,
   StyleSheet,
   Alert,
   ActivityIndicator,
   Platform,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
+import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { format } from 'date-fns';
 import { getOrderDetails, cancelOrder } from '../api/customerApi';
 import { socket } from '../services/socket.js';
@@ -27,15 +29,26 @@ import { useAppTheme } from '../theme/ThemeContext';
 import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import {
-  getFoodFallbackImage,
+  buildImageUrl,
   getFoodItemImageUri,
 } from '../utils/foodImageHelper';
 import {
   getOrderItemKey,
   getOrderItemName,
+  getOrderItemOptions,
   getOrderItemTotal,
   getOrderItems,
 } from '../utils/orderSummary';
+import {
+  getMapFitKey,
+  getOrderRiderLocations,
+  getOrderTrackingMapData,
+  getOrderUpdatePayloads,
+  getParentOrderMapMarkers,
+  getRiderLocationFromEvent,
+} from '../utils/orderTrackingUtils';
+import { subscribeToOrderTrackingRooms } from '../utils/orderTrackingSocket';
+import { getDialablePhone } from '../utils/riderDetailsUtils';
 
 const STATUS_STEPS = [
   { id: 'placed', label: 'Order placed', icon: 'checkmark' },
@@ -55,6 +68,7 @@ const STATUS_STEPS = [
 const STATUS_INDEX_MAP = Object.fromEntries(
   STATUS_STEPS.map((s, i) => [s.id, i]),
 );
+const LIVE_LOCATION_TIMEOUT_MS = 60_000;
 
 const DARK_MAP_STYLE = [
   { elementType: 'geometry', stylers: [{ color: '#18231f' }] },
@@ -87,55 +101,6 @@ const formatOrderTime = value => {
     : null;
 };
 
-const getValidCoordinatePair = coordinates => {
-  if (
-    !Array.isArray(coordinates) ||
-    coordinates.length < 2 ||
-    coordinates
-      .slice(0, 2)
-      .some(value => value === null || value === undefined || value === '')
-  ) {
-    return null;
-  }
-  const [longitude, latitude] = coordinates.map(Number);
-  return Number.isFinite(longitude) &&
-    Number.isFinite(latitude) &&
-    (longitude !== 0 || latitude !== 0) &&
-    longitude >= -180 &&
-    longitude <= 180 &&
-    latitude >= -90 &&
-    latitude <= 90
-    ? [longitude, latitude]
-    : null;
-};
-
-const getRiderLocation = rider => {
-  const coordinates = getValidCoordinatePair(
-    rider?.currentLocation?.coordinates,
-  );
-  return coordinates
-    ? { longitude: coordinates[0], latitude: coordinates[1] }
-    : null;
-};
-
-const getAddressCoordinatePair = address =>
-  getValidCoordinatePair(address?.location?.coordinates);
-
-const getVendorCoordinatePair = vendor =>
-  getValidCoordinatePair(
-    vendor?.address?.location?.coordinates ||
-      vendor?.location?.coordinates || [vendor?.longitude, vendor?.latitude],
-  );
-
-const getOrderRiderLocations = (order, subOrders = []) => {
-  const locations = {};
-  [...(order ? [order] : []), ...subOrders].forEach(trackedOrder => {
-    const id = trackedOrder?._id || trackedOrder?.id;
-    const location = getRiderLocation(trackedOrder?.rider);
-    if (id && location) locations[String(id)] = location;
-  });
-  return locations;
-};
 
 export default function TrackOrderScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
@@ -155,6 +120,8 @@ export default function TrackOrderScreen({ navigation, route }) {
     getOrderRiderLocations(initialOrder, route.params?.subOrders || []),
   );
   const [liveRiderOrderIds, setLiveRiderOrderIds] = useState({});
+  const liveRiderOrderIdsRef = useRef({});
+  const liveRiderTimeoutsRef = useRef({});
   const pollInterval = useRef(null);
   const trackingRoomIds = useMemo(
     () =>
@@ -180,25 +147,34 @@ export default function TrackOrderScreen({ navigation, route }) {
     }
 
     const roomIds = trackingRoomKey.split('|').filter(Boolean);
-    let orderRoomsJoined = false;
-    const joinOrderRoom = () => {
-      if (orderRoomsJoined) return;
-      orderRoomsJoined = true;
-      roomIds.forEach(id => socket.emit('join-order', id));
+    const unsubscribeFromRooms = subscribeToOrderTrackingRooms(
+      socket,
+      roomIds,
+    );
+    const clearLiveRiderTimeouts = () => {
+      Object.values(liveRiderTimeoutsRef.current).forEach(clearTimeout);
+      liveRiderTimeoutsRef.current = {};
     };
     const onSocketDisconnect = () => {
-      orderRoomsJoined = false;
+      clearLiveRiderTimeouts();
+      liveRiderOrderIdsRef.current = {};
+      setLiveRiderOrderIds({});
     };
-    socket.on('connect', joinOrderRoom);
     socket.on('disconnect', onSocketDisconnect);
-    if (socket.connected) joinOrderRoom();
 
     // Order status updates
-    const onOrderUpdate = updatedOrder => {
-      const updatedId = String(updatedOrder?._id || updatedOrder?.id || '');
-      if (updatedId === String(orderId)) {
-        setOrder(updatedOrder);
-      } else {
+    const onOrderUpdate = payload => {
+      const { order: updatedOrder, subOrders: updatedSubOrders } =
+        getOrderUpdatePayloads(payload);
+      const updatedId = String(
+        updatedOrder?._id ||
+          updatedOrder?.id ||
+          payload?.orderId ||
+          '',
+      );
+      if (updatedOrder && updatedId === String(orderId)) {
+        setOrder(current => ({ ...current, ...updatedOrder }));
+      } else if (updatedOrder) {
         setSubOrders(current =>
           current.map(subOrder =>
             String(subOrder?._id || subOrder?.id) === updatedId
@@ -207,84 +183,114 @@ export default function TrackOrderScreen({ navigation, route }) {
           ),
         );
       }
+      if (Array.isArray(payload?.subOrders)) {
+        setSubOrders(payload.subOrders);
+      } else if (updatedSubOrders.length) {
+        setSubOrders(current => {
+          const byId = new Map(
+            current.map(subOrder => [
+              String(subOrder?._id || subOrder?.id),
+              subOrder,
+            ]),
+          );
+          updatedSubOrders.forEach(subOrder => {
+            const id = String(subOrder?._id || subOrder?.id);
+            byId.set(id, { ...byId.get(id), ...subOrder });
+          });
+          return [...byId.values()];
+        });
+      }
+      if (
+        !updatedOrder &&
+        updatedId === String(orderId) &&
+        payload?.paymentStatus
+      ) {
+        setOrder(current => ({
+          ...current,
+          payment: { ...current?.payment, status: payload.paymentStatus },
+        }));
+      }
       if (
         updatedId === String(orderId) &&
-        ['delivered', 'cancelled', 'rejected'].includes(updatedOrder.status)
+        ['delivered', 'cancelled', 'rejected'].includes(
+          updatedOrder?.status,
+        )
       ) {
         if (pollInterval.current) clearInterval(pollInterval.current);
       }
     };
     socket.on('order:updated', onOrderUpdate);
 
-    // Rider location updates
-    // const onRiderLocation = data => {
-    //   const coordinates = getValidCoordinatePair([
-    //     data?.longitude,
-    //     data?.latitude,
-    //   ]);
-    //   const updatedId = data?.orderId
-    //     ? String(data.orderId)
-    //     : roomIds.length === 1
-    //     ? roomIds[0]
-    //     : null;
-    //   if (!coordinates || !updatedId || !roomIds.includes(updatedId)) return;
-    //   setRiderLocations(current => ({
-    //     ...current,
-    //     [updatedId]: {
-    //       latitude: coordinates[1],
-    //       longitude: coordinates[0],
-    //     },
-    //   }));
-    //   setLiveRiderOrderIds(current => ({ ...current, [updatedId]: true }));
-    // };
     const onRiderLocation = data => {
-      const coordinates = getCoordinateFromSources(
-        data?.coordinates,
-        data?.location?.coordinates,
-        data?.location,
-        {
-          latitude: data?.latitude ?? data?.lat,
-          longitude: data?.longitude ?? data?.lng,
-        },
-      );
-
-      const updatedId = data?.orderId
-        ? String(data.orderId)
-        : roomIds.length === 1
-        ? roomIds[0]
-        : null;
-
-      if (!coordinates || !updatedId || !roomIds.includes(updatedId)) {
-        return;
-      }
-
-      const location = {
-        longitude: coordinates[0],
-        latitude: coordinates[1],
-      };
+      const update = getRiderLocationFromEvent(data, roomIds);
+      if (!update) return;
 
       setRiderLocations(current => ({
         ...current,
-        [updatedId]: location,
+        [update.orderId]: update.location,
       }));
-
+      liveRiderOrderIdsRef.current = {
+        ...liveRiderOrderIdsRef.current,
+        [update.orderId]: true,
+      };
+      clearTimeout(liveRiderTimeoutsRef.current[update.orderId]);
+      liveRiderTimeoutsRef.current[update.orderId] = setTimeout(() => {
+        delete liveRiderTimeoutsRef.current[update.orderId];
+        setLiveRiderOrderIds(current => {
+          const next = { ...current };
+          delete next[update.orderId];
+          return next;
+        });
+      }, LIVE_LOCATION_TIMEOUT_MS);
       setLiveRiderOrderIds(current => ({
         ...current,
-        [updatedId]: true,
+        [update.orderId]: true,
       }));
     };
     socket.on('rider:location', onRiderLocation);
 
+    const onRiderAssigned = payload => {
+      if (!payload?.rider) return;
+      const assignedOrderId = String(payload.orderId || '');
+      const rider = {
+        _id: payload.rider.id,
+        firstName: payload.rider.name?.split(/\s+/)[0] || '',
+        lastName:
+          payload.rider.name?.split(/\s+/).slice(1).join(' ') || '',
+        phone: payload.rider.phone || '',
+        profileImage: payload.rider.profileImage || '',
+      };
+
+      if (assignedOrderId === String(orderId)) {
+        setOrder(current => ({ ...current, rider, status: 'rider_assigned' }));
+      } else {
+        setSubOrders(current =>
+          current.map(subOrder =>
+            String(subOrder._id || subOrder.id) === assignedOrderId
+              ? { ...subOrder, rider, status: 'rider_assigned' }
+              : subOrder,
+          ),
+        );
+      }
+    };
+    socket.on('rider:assigned', onRiderAssigned);
+
     return () => {
       socket.off('order:updated', onOrderUpdate);
       socket.off('rider:location', onRiderLocation);
-      socket.off('connect', joinOrderRoom);
+      socket.off('rider:assigned', onRiderAssigned);
       socket.off('disconnect', onSocketDisconnect);
-      if (socket.connected) {
-        roomIds.forEach(id => socket.emit('leave-order', id));
-      }
+      unsubscribeFromRooms();
     };
   }, [orderId, trackingRoomKey]);
+
+  useEffect(
+    () => () => {
+      Object.values(liveRiderTimeoutsRef.current).forEach(clearTimeout);
+      liveRiderTimeoutsRef.current = {};
+    },
+    [],
+  );
 
   // ─── Polling fallback ──────────────────────────────────
   const fetchOrderDetails = useCallback(async () => {
@@ -299,7 +305,18 @@ export default function TrackOrderScreen({ navigation, route }) {
       const updatedSubOrders = res.data.subOrders || [];
       setOrder(updated);
       setSubOrders(updatedSubOrders);
-      setRiderLocations(getOrderRiderLocations(updated, updatedSubOrders));
+      const fetchedLocations = getOrderRiderLocations(
+        updated,
+        updatedSubOrders,
+      );
+      setRiderLocations(current => ({
+        ...fetchedLocations,
+        ...Object.fromEntries(
+          Object.keys(liveRiderOrderIdsRef.current)
+            .filter(id => current[id])
+            .map(id => [id, current[id]]),
+        ),
+      }));
       if (['delivered', 'cancelled', 'rejected'].includes(updated.status)) {
         if (pollInterval.current) clearInterval(pollInterval.current);
       }
@@ -316,6 +333,20 @@ export default function TrackOrderScreen({ navigation, route }) {
       setLoadingLocations(false);
     }
   }, [order?.vendors?.length, orderId, subOrders.length]);
+
+  useEffect(() => {
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', nextState => {
+      const resumed =
+        /inactive|background/.test(previousState) && nextState === 'active';
+      previousState = nextState;
+      if (!resumed) return;
+      if (socket && !socket.connected) socket.connect();
+      fetchOrderDetails();
+    });
+
+    return () => subscription.remove();
+  }, [fetchOrderDetails]);
 
   useEffect(() => {
     if (orderId) {
@@ -398,57 +429,16 @@ export default function TrackOrderScreen({ navigation, route }) {
   const orderItems = getOrderItems(order);
 
   // ─── Map coordinates ───────────────────────────────────
-  const riderLocation =
-    riderLocations[String(orderId)] || getRiderLocation(order.rider);
   const riderIsLive = Boolean(liveRiderOrderIds[String(orderId)]);
   const riderName = [order.rider?.firstName, order.rider?.lastName]
     .filter(Boolean)
     .join(' ');
-  const validVendorCoords = getVendorCoordinatePair(order.vendor);
-  const validCustomerCoords = getAddressCoordinatePair(order.deliveryAddress);
-  const mapMarkers = [
-    validVendorCoords && {
-      id: 'vendor',
-      type: 'restaurant',
-      coordinate: {
-        longitude: validVendorCoords[0],
-        latitude: validVendorCoords[1],
-      },
-    },
-    validCustomerCoords && {
-      id: 'customer',
-      type: 'customer',
-      coordinate: {
-        longitude: validCustomerCoords[0],
-        latitude: validCustomerCoords[1],
-      },
-    },
-    isActive &&
-      riderLocation && {
-        id: 'rider',
-        type: 'rider',
-        coordinate: riderLocation,
-      },
-  ].filter(Boolean);
-  const mapRoute =
-    validCustomerCoords && riderLocation
-      ? [
-          riderLocation,
-          {
-            longitude: validCustomerCoords[0],
-            latitude: validCustomerCoords[1],
-          },
-        ]
-      : validVendorCoords && validCustomerCoords
-      ? [
-          { longitude: validVendorCoords[0], latitude: validVendorCoords[1] },
-          {
-            longitude: validCustomerCoords[0],
-            latitude: validCustomerCoords[1],
-          },
-        ]
-      : [];
-  const updatedTime = formatOrderTime(order.updatedAt);
+  const { markers: mapMarkers, riderLocation } = getOrderTrackingMapData({
+    order,
+    orderId,
+    riderLocations,
+    isActive,
+  });
   const estimatedDeliveryTime = formatOrderTime(order.estimatedDeliveryAt);
 
   return (
@@ -462,7 +452,6 @@ export default function TrackOrderScreen({ navigation, route }) {
         <View style={styles.mapContainer}>
           <TrackingMap
             markers={mapMarkers}
-            routes={mapRoute.length ? [mapRoute] : []}
             loading={loadingLocations}
           />
 
@@ -517,13 +506,11 @@ export default function TrackOrderScreen({ navigation, route }) {
                     : 'Status'}
                 </AppText>
                 <AppText style={styles.mapStatusSubtitle} numberOfLines={1}>
-                  {riderName
-                    ? `${riderName}${
-                        updatedTime ? ` · Updated ${updatedTime}` : ''
-                      }`
-                    : updatedTime
-                    ? `Updated ${updatedTime}`
-                    : 'Update time unavailable'}
+                  {riderIsLive
+                    ? `${riderName ? `${riderName} · ` : ''}Live location updates`
+                    : riderLocation
+                    ? 'Live rider location is unavailable; showing the latest known position'
+                    : 'Live rider location is not available yet'}
                 </AppText>
               </View>
               <View style={styles.liveBadge}>
@@ -565,9 +552,6 @@ export default function TrackOrderScreen({ navigation, route }) {
                     >
                       <ImageWithFallback
                         uri={getFoodItemImageUri(item)}
-                        fallbackUri={getFoodFallbackImage(
-                          getOrderItemName(item),
-                        )}
                         style={styles.trackingItemImage}
                         placeholderStyle={styles.trackingItemImageFallback}
                         icon="fast-food-outline"
@@ -585,6 +569,11 @@ export default function TrackOrderScreen({ navigation, route }) {
                         <AppText style={styles.trackingItemMeta}>
                           Qty {item.quantity || 1}
                         </AppText>
+                        {getOrderItemOptions(item) ? (
+                          <AppText style={styles.trackingItemMeta}>
+                            {getOrderItemOptions(item)}
+                          </AppText>
+                        ) : null}
                       </View>
                       <AppText style={styles.trackingItemPrice}>
                         {formatMoney(getOrderItemTotal(item))}
@@ -598,24 +587,28 @@ export default function TrackOrderScreen({ navigation, route }) {
               <DeliveryDone order={order} />
             ) : (
               <>
-                <View style={styles.deliverySummary}>
-                  <View>
-                    <AppText style={styles.summaryLabel}>ARRIVING IN</AppText>
-                    <AppText style={styles.summaryTime}>
-                      {estimatedDeliveryTime || 'Not available'}
-                    </AppText>
-                    <AppText style={styles.summarySubtitle}>
-                      Estimated delivery
-                    </AppText>
+                {estimatedDeliveryTime ? (
+                  <View style={styles.deliverySummary}>
+                    <View>
+                      <AppText style={styles.summaryLabel}>
+                        ESTIMATED ARRIVAL
+                      </AppText>
+                      <AppText style={styles.summaryTime}>
+                        {estimatedDeliveryTime}
+                      </AppText>
+                      <AppText style={styles.summarySubtitle}>
+                        Estimated delivery
+                      </AppText>
+                    </View>
+                    <View style={styles.summaryIcon}>
+                      <Ionicons
+                        name="time-outline"
+                        size={27}
+                        color={colors.primary}
+                      />
+                    </View>
                   </View>
-                  <View style={styles.summaryIcon}>
-                    <Ionicons
-                      name="time-outline"
-                      size={27}
-                      color={colors.primary}
-                    />
-                  </View>
-                </View>
+                ) : null}
 
                 <View style={styles.sectionHeader}>
                   <AppText style={styles.sectionTitle}>Order status</AppText>
@@ -681,7 +674,7 @@ export default function TrackOrderScreen({ navigation, route }) {
                   })}
                 </View>
 
-                {order.rider && (
+                {order.rider ? (
                   <>
                     <View style={styles.sectionHeader}>
                       <AppText style={styles.sectionTitle}>
@@ -690,7 +683,7 @@ export default function TrackOrderScreen({ navigation, route }) {
                     </View>
                     <View style={styles.riderCard}>
                       <ImageWithFallback
-                        uri={order.rider.profileImage}
+                        uri={buildImageUrl(order.rider.profileImage)}
                         style={styles.riderImage}
                         placeholderStyle={styles.riderImagePlaceholder}
                         icon="person-outline"
@@ -701,9 +694,66 @@ export default function TrackOrderScreen({ navigation, route }) {
                         <AppText style={styles.riderName}>
                           {order.rider.firstName} {order.rider.lastName}
                         </AppText>
+                        <AppText style={styles.riderMeta}>
+                          Delivery partner · Assigned
+                        </AppText>
+                        {getDialablePhone(order.rider.phone) ? (
+                          <AppText style={styles.riderMeta}>
+                            {order.rider.phone}
+                          </AppText>
+                        ) : null}
                       </View>
+                      {getDialablePhone(order.rider.phone) ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Call ${order.rider.firstName || 'delivery partner'}`}
+                          onPress={() =>
+                            Linking.openURL(
+                              `tel:${getDialablePhone(order.rider.phone)}`,
+                            ).catch(() =>
+                              Alert.alert(
+                                'Call unavailable',
+                                'This device could not open the dialer.',
+                              ),
+                            )
+                          }
+                          style={styles.riderCallButton}
+                        >
+                          <Ionicons name="call" size={18} color="#FFFFFF" />
+                        </Pressable>
+                      ) : null}
                     </View>
                   </>
+                ) : (
+                  isActive &&
+                  ['ready_for_pickup', 'preparing', 'confirmed', 'placed'].includes(
+                    order.status,
+                  ) && (
+                    <>
+                      <View style={styles.sectionHeader}>
+                        <AppText style={styles.sectionTitle}>
+                          Delivery partner
+                        </AppText>
+                      </View>
+                      <View style={styles.riderPendingCard}>
+                        <View style={styles.riderPendingIcon}>
+                          <Ionicons
+                            name="bicycle-outline"
+                            size={21}
+                            color={colors.primary}
+                          />
+                        </View>
+                        <View style={styles.riderContent}>
+                          <AppText style={styles.riderName}>
+                            Finding your delivery partner
+                          </AppText>
+                          <AppText style={styles.riderMeta}>
+                            We will update this when a rider is assigned.
+                          </AppText>
+                        </View>
+                      </View>
+                    </>
+                  )
                 )}
 
                 <View style={styles.sectionHeader}>
@@ -807,12 +857,13 @@ function getMapRegion(markers) {
   };
 }
 
-function TrackingMap({ markers = [], routes = [], loading = false }) {
+function TrackingMap({ markers = [], loading = false }) {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const mapRef = useRef(null);
   const mapReady = useRef(false);
+  const lastFitKey = useRef(null);
   const riderMarkerRefs = useRef({});
   const lastRiderCoordinates = useRef({});
 
@@ -833,24 +884,6 @@ function TrackingMap({ markers = [], routes = [], loading = false }) {
     [markers],
   );
 
-  const validRoutes = useMemo(
-    () =>
-      routes
-        .map(route =>
-          (route || []).filter(
-            coordinate =>
-              Number.isFinite(coordinate?.latitude) &&
-              Number.isFinite(coordinate?.longitude) &&
-              coordinate.latitude >= -90 &&
-              coordinate.latitude <= 90 &&
-              coordinate.longitude >= -180 &&
-              coordinate.longitude <= 180,
-          ),
-        )
-        .filter(route => route.length > 1),
-    [routes],
-  );
-
   const initialRegion = useMemo(
     () => getMapRegion(validMarkers),
     [validMarkers],
@@ -861,6 +894,9 @@ function TrackingMap({ markers = [], routes = [], loading = false }) {
       return;
     }
 
+    const fitKey = getMapFitKey(validMarkers);
+    if (fitKey === lastFitKey.current) return;
+    lastFitKey.current = fitKey;
     const coordinates = validMarkers.map(marker => marker.coordinate);
 
     if (coordinates.length > 1) {
@@ -953,17 +989,6 @@ function TrackingMap({ markers = [], routes = [], loading = false }) {
           setTimeout(fitMap, 350);
         }}
       >
-        {validRoutes.map((coordinates, index) => (
-          <Polyline
-            key={`route-${index}`}
-            coordinates={coordinates}
-            strokeColor={colors.primary}
-            strokeWidth={4}
-            lineCap="round"
-            lineJoin="round"
-          />
-        ))}
-
         {validMarkers.map(marker => {
           const isRestaurant = marker.type === 'restaurant';
           const isRider = marker.type === 'rider';
@@ -1048,149 +1073,13 @@ function ParentOrderTracking({
     order.payment?.method === 'cash' && order.payment?.status === 'pending'
       ? 'Due on delivery'
       : order.payment?.status || 'unknown';
-  // const parentDestination = getAddressCoordinatePair(order.deliveryAddress);
-  // const parentMapMarkers = [
-  //   parentDestination && {
-  //     id: 'customer',
-  //     type: 'customer',
-  //     coordinate: {
-  //       longitude: parentDestination[0],
-  //       latitude: parentDestination[1],
-  //     },
-  //   },
-  //   ...subOrders.flatMap((subOrder, index) => {
-  //     const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
-  //     const orderId = String(subOrder._id || subOrder.id || index);
-  //     const riderLocation =
-  //       riderLocations[orderId] || getRiderLocation(subOrder.rider);
-  //     return [
-  //       vendorCoordinates && {
-  //         id: `vendor-${orderId}`,
-  //         type: 'restaurant',
-  //         coordinate: {
-  //           longitude: vendorCoordinates[0],
-  //           latitude: vendorCoordinates[1],
-  //         },
-  //       },
-  //       riderLocation && {
-  //         id: `rider-${orderId}`,
-  //         type: 'rider',
-  //         coordinate: riderLocation,
-  //       },
-  //     ].filter(Boolean);
-  //   }),
-  // ].filter(Boolean);
-  const parentDestination = getAddressCoordinatePair(order.deliveryAddress);
-
-  const parentMapMarkers = [
-    parentDestination && {
-      id: 'customer',
-      type: 'customer',
-      title: 'Delivery address',
-      coordinate: {
-        longitude: parentDestination[0],
-        latitude: parentDestination[1],
-      },
-    },
-
-    ...subOrders.flatMap((subOrder, index) => {
-      const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
-
-      // Parent address missing ho toh sub-order address use karo.
-      const customerCoordinates =
-        getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
-
-      const subOrderId = String(subOrder._id || subOrder.id || index);
-
-      const riderLocation =
-        riderLocations[subOrderId] || getRiderLocation(subOrder.rider);
-
-      return [
-        vendorCoordinates && {
-          id: `vendor-${subOrderId}`,
-          type: 'restaurant',
-          title: subOrder.vendor?.businessName || 'Restaurant',
-          coordinate: {
-            longitude: vendorCoordinates[0],
-            latitude: vendorCoordinates[1],
-          },
-        },
-
-        customerCoordinates && {
-          id: `customer-${subOrderId}`,
-          type: 'customer',
-          title: 'Delivery address',
-          coordinate: {
-            longitude: customerCoordinates[0],
-            latitude: customerCoordinates[1],
-          },
-        },
-
-        riderLocation && {
-          id: `rider-${subOrderId}`,
-          type: 'rider',
-          title: 'Delivery partner',
-          coordinate: riderLocation,
-        },
-      ].filter(Boolean);
-    }),
-  ].filter(Boolean);
-  // const parentMapRoutes = subOrders.flatMap(subOrder => {
-  //   const destination =
-  //     getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
-  //   const origin =
-  //     riderLocations[String(subOrder._id || subOrder.id)] ||
-  //     getRiderLocation(subOrder.rider) ||
-  //     (() => {
-  //       const coordinates = getVendorCoordinatePair(subOrder.vendor);
-  //       return coordinates
-  //         ? { longitude: coordinates[0], latitude: coordinates[1] }
-  //         : null;
-  //     })();
-  //   return destination && origin
-  //     ? [
-  //         [
-  //           origin,
-  //           {
-  //             longitude: destination[0],
-  //             latitude: destination[1],
-  //           },
-  //         ],
-  //       ]
-  //     : [];
-  // });
-  const parentMapRoutes = subOrders.flatMap(subOrder => {
-    const destination =
-      getAddressCoordinatePair(subOrder.deliveryAddress) || parentDestination;
-
-    const subOrderId = String(subOrder._id || subOrder.id || '');
-
-    const riderLocation =
-      riderLocations[subOrderId] || getRiderLocation(subOrder.rider);
-
-    const vendorCoordinates = getVendorCoordinatePair(subOrder.vendor);
-
-    const origin =
-      riderLocation ||
-      (vendorCoordinates
-        ? {
-            longitude: vendorCoordinates[0],
-            latitude: vendorCoordinates[1],
-          }
-        : null);
-
-    return destination && origin
-      ? [
-          [
-            origin,
-            {
-              longitude: destination[0],
-              latitude: destination[1],
-            },
-          ],
-        ]
-      : [];
-  });
+  const parentMapMarkers = useMemo(
+    () => getParentOrderMapMarkers({ order, subOrders, riderLocations }),
+    [order, riderLocations, subOrders],
+  );
+  const hasRiderLocation = parentMapMarkers.some(
+    marker => marker.type === 'rider',
+  );
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar
@@ -1219,7 +1108,6 @@ function ParentOrderTracking({
         <View style={styles.parentMapContainer}>
           <TrackingMap
             markers={parentMapMarkers}
-            routes={parentMapRoutes}
             loading={loading}
           />
           <View style={styles.parentMapStatus}>
@@ -1232,9 +1120,11 @@ function ParentOrderTracking({
               </AppText>
               <AppText style={styles.mapStatusSubtitle} numberOfLines={1}>
                 {assignedRiderCount
-                  ? `${assignedRiderCount} delivery ${
-                      assignedRiderCount === 1 ? 'partner' : 'partners'
-                    } assigned`
+                  ? !hasRiderLocation
+                    ? 'Delivery partner location is not available yet'
+                    : `${assignedRiderCount} delivery ${
+                        assignedRiderCount === 1 ? 'partner' : 'partners'
+                      } assigned · latest locations shown`
                   : 'Waiting for delivery partners'}
               </AppText>
             </View>
@@ -1300,6 +1190,46 @@ function ParentOrderTracking({
                     Cancellation: {subOrder.cancellation.reason}
                   </AppText>
                 ) : null}
+                {subOrder.rider ? (
+                  <View style={styles.parentRiderRow}>
+                    <ImageWithFallback
+                      uri={buildImageUrl(subOrder.rider.profileImage)}
+                      style={styles.parentRiderImage}
+                      placeholderStyle={styles.parentRiderImageFallback}
+                      icon="person-outline"
+                      iconColor={colors.primary}
+                      iconSize={18}
+                    />
+                    <View style={styles.parentRiderCopy}>
+                      <AppText style={styles.parentRiderName}>
+                        {[subOrder.rider.firstName, subOrder.rider.lastName]
+                          .filter(Boolean)
+                          .join(' ') || 'Delivery partner'}
+                      </AppText>
+                      <AppText style={styles.parentRiderMeta}>
+                        Assigned · {subOrder.status?.replace(/_/g, ' ') || 'Rider assigned'}
+                      </AppText>
+                    </View>
+                    {getDialablePhone(subOrder.rider.phone) ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Call delivery partner"
+                        onPress={() =>
+                          Linking.openURL(
+                            `tel:${getDialablePhone(subOrder.rider.phone)}`,
+                          )
+                        }
+                        style={styles.parentRiderCall}
+                      >
+                        <Ionicons name="call" size={16} color="#FFFFFF" />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : (
+                  <AppText style={styles.parentMeta}>
+                    Finding your delivery partner
+                  </AppText>
+                )}
                 {getOrderItems(subOrder).map((item, itemIndex) => (
                   <View
                     key={getOrderItemKey(item, itemIndex, 'vendor-item')}
@@ -1307,7 +1237,6 @@ function ParentOrderTracking({
                   >
                     <ImageWithFallback
                       uri={getFoodItemImageUri(item)}
-                      fallbackUri={getFoodFallbackImage(getOrderItemName(item))}
                       style={styles.parentItemImage}
                       placeholderStyle={styles.parentItemImageFallback}
                       icon="fast-food-outline"
@@ -1322,6 +1251,11 @@ function ParentOrderTracking({
                       <AppText style={styles.parentItemQuantity}>
                         Qty {item.quantity || 1}
                       </AppText>
+                      {getOrderItemOptions(item) ? (
+                        <AppText style={styles.parentItemQuantity}>
+                          {getOrderItemOptions(item)}
+                        </AppText>
+                      ) : null}
                     </View>
                     <AppText style={styles.parentItemTotal}>
                       {formatMoney(getOrderItemTotal(item))}
@@ -1513,6 +1447,35 @@ const createStyles = colors => {
     parentItemName: { color: DARK, fontSize: 13, fontWeight: '700' },
     parentItemQuantity: { marginTop: 3, color: MUTED, fontSize: 11 },
     parentItemTotal: { color: DARK, fontSize: 13, fontWeight: '700' },
+    parentRiderRow: {
+      marginTop: 12,
+      padding: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 14,
+      backgroundColor: colors.primaryLight,
+    },
+    parentRiderImage: { width: 42, height: 42, borderRadius: 21 },
+    parentRiderImageFallback: {
+      borderRadius: 21,
+      backgroundColor: colors.surface,
+    },
+    parentRiderCopy: { flex: 1, marginHorizontal: 10 },
+    parentRiderName: { color: DARK, fontSize: 12, fontWeight: '900' },
+    parentRiderMeta: {
+      marginTop: 3,
+      color: MUTED,
+      fontSize: 10,
+      textTransform: 'capitalize',
+    },
+    parentRiderCall: {
+      width: 38,
+      height: 38,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 19,
+      backgroundColor: PRIMARY,
+    },
     parentError: { color: colors.danger, fontSize: 13, lineHeight: 19 },
     parentCancelButton: {
       minHeight: 48,
@@ -1874,6 +1837,33 @@ const createStyles = colors => {
     },
     riderContent: { flex: 1, marginLeft: 12 },
     riderName: { color: DARK, fontSize: 15, fontWeight: '800' },
+    riderMeta: { marginTop: 3, color: MUTED, fontSize: 11, lineHeight: 16 },
+    riderCallButton: {
+      width: 42,
+      height: 42,
+      marginLeft: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      backgroundColor: PRIMARY,
+    },
+    riderPendingCard: {
+      padding: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.primaryBorder,
+      backgroundColor: colors.primaryLight,
+    },
+    riderPendingIcon: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      backgroundColor: colors.surface,
+    },
     ratingRow: { marginTop: 4, flexDirection: 'row', alignItems: 'center' },
     ratingText: {
       marginLeft: 5,

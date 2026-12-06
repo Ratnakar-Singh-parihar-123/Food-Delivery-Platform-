@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
+  getOrderDetails,
   getCustomerOrders,
   getCustomerProfile,
   getFoodCategories,
@@ -11,8 +12,12 @@ import {
   getNearbyVendors,
   TIFFIN_HOUSE_SEARCH_RADIUS_KM,
 } from '../api/vendorApi';
-import { buildImageUrl } from '../utils/foodImageHelper';
+import {
+  buildImageUrl,
+  getFoodItemImageUri,
+} from '../utils/foodImageHelper';
 import { getFormattedDistance } from '../utils/distanceUtils';
+import { isTerminalOrderStatus } from '../utils/activeOrderUtils';
 
 const isCanceled = error =>
   error?.code === 'ERR_CANCELED' || error?.name === 'CanceledError';
@@ -54,7 +59,7 @@ const formatVendor = (vendor, userCoords = null) => ({
 export default function useCustomerHomeData(locationCoords) {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState({ name: 'Customer', avatar: null });
-  const [activeOrder, setActiveOrder] = useState(null);
+  const [activeOrders, setActiveOrders] = useState([]);
   const [foodCategories, setFoodCategories] = useState([]);
   const [nearbyVendors, setNearbyVendors] = useState([]);
   const [nearbyPopularFoods, setNearbyPopularFoods] = useState([]);
@@ -95,14 +100,56 @@ export default function useCustomerHomeData(locationCoords) {
         { signal: controller.signal },
       );
       if (!mountedRef.current || controller.signal.aborted) return;
-      const orderList = response?.data?.orders || [];
-      const current = orderList.find(
-        order =>
-          !['delivered', 'cancelled', 'rejected'].includes(
-            order.status?.toLowerCase(),
-          ),
+      const orderList = Array.isArray(response?.data?.orders)
+        ? response.data.orders
+        : [];
+      const currentOrders = orderList.filter(
+        order => !isTerminalOrderStatus(order?.status),
       );
-      setActiveOrder(current || null);
+      const ordersWithDetails = await Promise.all(
+        currentOrders.map(async order => {
+          const itemLists = [
+            ...(Array.isArray(order?.items) ? [order.items] : []),
+            ...(Array.isArray(order?.subOrders)
+              ? order.subOrders.map(subOrder => subOrder?.items || [])
+              : []),
+          ];
+          const hasMissingItemImage = itemLists.some(items =>
+            items.some(item => !getFoodItemImageUri(item)),
+          );
+          const isParentOrder =
+            Array.isArray(order?.vendors) && order.vendors.length > 0;
+          if (!isParentOrder && !hasMissingItemImage) {
+            return order;
+          }
+
+          const orderId = order._id || order.id;
+          if (!orderId) return order;
+
+          try {
+            const details = await getOrderDetails(orderId, {
+              signal: controller.signal,
+            });
+            return {
+              ...order,
+              ...(details?.data?.order || {}),
+              ...(details?.data?.subOrders
+                ? { subOrders: details.data.subOrders }
+                : {}),
+            };
+          } catch (error) {
+            if (!isCanceled(error) && !controller.signal.aborted) {
+              console.warn(
+                'Failed to load active order item details:',
+                error,
+              );
+            }
+            return order;
+          }
+        }),
+      );
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setActiveOrders(ordersWithDetails);
     } catch (error) {
       if (!isCanceled(error)) {
         console.warn('Failed to fetch active order on home screen:', error);
@@ -334,6 +381,17 @@ export default function useCustomerHomeData(locationCoords) {
     ],
   );
 
+  useEffect(() => {
+    if (
+      Number.isFinite(locationCoords?.lat) &&
+      Number.isFinite(locationCoords?.lng)
+    ) {
+      loadLocationDependentData(locationCoords.lat, locationCoords.lng);
+    } else {
+      loadLocationDependentData(null, null);
+    }
+  }, [loadLocationDependentData, locationCoords]);
+
   const applyFilter = useCallback(
     async (filterType, foodType) => {
       setAppliedFilter(filterType);
@@ -410,7 +468,7 @@ export default function useCustomerHomeData(locationCoords) {
   }, [fetchFoodCategories]);
 
   return {
-    activeOrder,
+    activeOrders,
     appliedFilter,
     applyFilter,
     cancelActiveOrder,

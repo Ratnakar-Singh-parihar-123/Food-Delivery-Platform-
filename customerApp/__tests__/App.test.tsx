@@ -42,10 +42,12 @@ jest.mock('react-native-razorpay', () => ({
   open: jest.fn(),
 }));
 jest.mock('react-native-sound', () => {
-  return function MockSound() {
+  function MockSound() {
     this.play = jest.fn();
     this.release = jest.fn();
-  };
+  }
+  MockSound.setCategory = jest.fn();
+  return MockSound;
 });
 
 import App from '../App';

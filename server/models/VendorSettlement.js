@@ -24,7 +24,9 @@ const vendorSettlementSchema = new mongoose.Schema({
   },
 
   grossAmount: { type: Number, required: true }, // vendor item subtotal before commission
+  grossAmountPaise: { type: Number, min: 0, default: null },
   commission: { type: Number, required: true },
+  commissionPaise: { type: Number, min: 0, default: null },
   commissionType: {
     type: String,
     enum: ["percentage", "fixed"],
@@ -33,12 +35,20 @@ const vendorSettlementSchema = new mongoose.Schema({
   commissionRateBps: { type: Number, min: 0, max: 10000, default: 0 },
   commissionFixedAmount: { type: Number, min: 0, default: 0 },
   taxAmount: { type: Number, min: 0, default: 0 },
+  taxPaise: { type: Number, min: 0, default: null },
   additionalCharges: { type: Number, min: 0, default: 0 },
+  gatewayFeePaise: { type: Number, min: 0, default: null },
+  gatewayTaxPaise: { type: Number, min: 0, default: null },
   financialSnapshot: { type: mongoose.Schema.Types.Mixed, immutable: true },
   refundAmount: { type: Number, default: 0 },
+  refundAmountPaise: { type: Number, min: 0, default: 0 },
   vendorRefundAmount: { type: Number, default: 0 },
+  vendorRefundAmountPaise: { type: Number, min: 0, default: 0 },
   refundIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Refund" }],
   netPayable: { type: Number, required: true }, // vendor subtotal - commission - vendor refund share
+  basePayablePaise: { type: Number, min: 0, default: null },
+  netPayablePaise: { type: Number, min: 0, default: null },
+  adjustmentPaise: { type: Number, default: 0 },
 
   // Status: pending | eligible | processing | paid | failed | held | reversed
   status: {
@@ -51,12 +61,40 @@ const vendorSettlementSchema = new mongoose.Schema({
       "failed",
       "held",
       "reversed",
+      "partially_reversed",
     ],
     default: "pending",
   },
 
   // Razorpay transfer details (if using Route)
   transferId: { type: String },
+  holdCode: { type: String, default: "" },
+  attemptCount: { type: Number, min: 0, default: 0 },
+  attempts: {
+    type: [
+      new mongoose.Schema(
+        {
+          attemptId: { type: String, required: true },
+          transferId: { type: String, default: "" },
+          linkedAccountId: { type: String, default: "" },
+          amountPaise: { type: Number, min: 0, required: true },
+          routeFeePaise: { type: Number, min: 0, default: null },
+          routeTaxPaise: { type: Number, min: 0, default: null },
+          status: {
+            type: String,
+            enum: ["processing", "paid", "failed", "reversed"],
+            default: "processing",
+          },
+          failureReason: { type: String, default: "" },
+          createdAt: { type: Date, default: Date.now },
+          processedAt: { type: Date, default: null },
+          reversedAmountPaise: { type: Number, min: 0, default: 0 },
+        },
+        { _id: false },
+      ),
+    ],
+    default: () => [],
+  },
   processedAt: { type: Date },
   failureReason: { type: String },
 

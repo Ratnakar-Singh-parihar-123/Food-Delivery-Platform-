@@ -47,6 +47,7 @@ export default function TableBookingScreen({ navigation, route }) {
   const [selectedSlot, setSelectedSlot] = useState(null);
   const [guests, setGuests] = useState(2);
   const [tableType, setTableType] = useState('');
+  const [selectedTableId, setSelectedTableId] = useState('');
   const [specialRequests, setSpecialRequests] = useState('');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -64,6 +65,7 @@ export default function TableBookingScreen({ navigation, route }) {
     setError('');
     setSelectedSlot(null);
     setTableType('');
+    setSelectedTableId('');
     try {
       const response = await getTableBookingOptions(vendorId, dateKey);
       setOptions(response?.data || null);
@@ -90,11 +92,21 @@ export default function TableBookingScreen({ navigation, route }) {
   const selectedSlotData = options?.slots?.find(
     slot => slot.slotId === selectedSlot,
   );
+  const availableTables = (selectedSlotData?.tables || []).filter(
+    table => guests <= table.capacity && guests >= table.minimumGuests,
+  );
+  const selectedTable = availableTables.find(
+    table => table.id === selectedTableId,
+  );
   const maximumGuests = options?.maxGuests || 12;
 
   const handleSubmit = async () => {
     if (!selectedSlot) {
       Alert.alert('Choose a time', 'Select an available reservation time.');
+      return;
+    }
+    if (options?.hasTableInventory && !selectedTable) {
+      Alert.alert('Choose a table', 'Select a table that fits your party size.');
       return;
     }
     if (
@@ -112,7 +124,9 @@ export default function TableBookingScreen({ navigation, route }) {
         dateKey,
         slotId: selectedSlot,
         guests,
-        tableType,
+        ...(selectedTable
+          ? { tableId: selectedTable.id, tableType: selectedTable.type }
+          : { tableType }),
         specialRequests: specialRequests.trim(),
       });
       Alert.alert(
@@ -250,6 +264,7 @@ export default function TableBookingScreen({ navigation, route }) {
                   onPress={() => {
                     setSelectedSlot(slot.slotId);
                     setTableType('');
+                    setSelectedTableId('');
                   }}
                   style={[
                     styles.slotButton,
@@ -309,7 +324,10 @@ export default function TableBookingScreen({ navigation, route }) {
               accessibilityRole="button"
               accessibilityLabel="Remove one guest"
               disabled={guests <= 1}
-              onPress={() => setGuests(value => Math.max(1, value - 1))}
+              onPress={() => {
+                setSelectedTableId('');
+                setGuests(value => Math.max(1, value - 1));
+              }}
               style={styles.stepButton}
             >
               <Ionicons name="remove" size={18} color={colors.primary} />
@@ -319,7 +337,10 @@ export default function TableBookingScreen({ navigation, route }) {
               accessibilityRole="button"
               accessibilityLabel="Add one guest"
               disabled={guests >= maximumGuests}
-              onPress={() => setGuests(value => Math.min(maximumGuests, value + 1))}
+              onPress={() =>               setGuests(value => {
+                setSelectedTableId('');
+                return Math.min(maximumGuests, value + 1);
+              })}
               style={styles.stepButton}
             >
               <Ionicons name="add" size={18} color={colors.primary} />
@@ -327,7 +348,43 @@ export default function TableBookingScreen({ navigation, route }) {
           </View>
         </View>
 
-        {selectedSlotData?.tableTypes?.length ? (
+        {options?.hasTableInventory ? (
+          <>
+            <AppText style={styles.sectionTitle}>Available tables</AppText>
+            <View style={styles.slotGrid}>
+              {availableTables.map(table => {
+                const active = selectedTableId === table.id;
+                return (
+                  <Pressable
+                    key={table.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => {
+                      setSelectedTableId(table.id);
+                      setTableType(table.type);
+                    }}
+                    style={[styles.slotButton, active && styles.slotButtonActive]}
+                  >
+                    <AppText style={[styles.slotLabel, active && styles.slotLabelActive]}>
+                      {table.identifier} · {table.type}
+                    </AppText>
+                    <AppText style={[styles.slotTime, active && styles.slotLabelActive]}>
+                      Up to {table.capacity} guests
+                    </AppText>
+                    {table.minimumSpendPaise > 0 ? (
+                      <AppText style={[styles.slotAvailability, active && styles.slotLabelActive]}>
+                        Minimum spend {`₹${(table.minimumSpendPaise / 100).toFixed(2)}`}
+                      </AppText>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+            {availableTables.length === 0 ? (
+              <AppText style={styles.stateText}>No available table fits this party size.</AppText>
+            ) : null}
+          </>
+        ) : selectedSlotData?.tableTypes?.length ? (
           <>
             <AppText style={styles.sectionTitle}>Table preference</AppText>
             <View style={styles.typeRow}>
@@ -379,12 +436,22 @@ export default function TableBookingScreen({ navigation, route }) {
 
         <Pressable
           accessibilityRole="button"
-          disabled={submitting || loading || !options?.enabled || !selectedSlot}
+          disabled={
+            submitting ||
+            loading ||
+            !options?.enabled ||
+            !selectedSlot ||
+            (options?.hasTableInventory && !selectedTable)
+          }
           onPress={handleSubmit}
           style={({ pressed }) => [
             styles.submitButton,
             pressed && styles.submitPressed,
-            (submitting || loading || !options?.enabled || !selectedSlot) &&
+            (submitting ||
+              loading ||
+              !options?.enabled ||
+              !selectedSlot ||
+              (options?.hasTableInventory && !selectedTable)) &&
               styles.submitDisabled,
           ]}
         >

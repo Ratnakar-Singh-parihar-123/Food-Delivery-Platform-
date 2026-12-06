@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import RestaurantBooking, {
+  RestaurantBookingTableLock,
   RestaurantBookingSlot,
 } from "../models/RestaurantBooking.js";
 import Vendor from "../models/vendor.js";
@@ -19,6 +20,67 @@ const WEEK_DAYS = [
   "saturday",
 ];
 const ELIGIBLE_BUSINESS_TYPES = new Set(["restaurant", "dhaba", "cafe"]);
+
+const touchTableBookingLock = async ({ vendorId, dateKey, tableId, session }) =>
+  RestaurantBookingTableLock.updateOne(
+    { vendor: vendorId, dateKey, tableId },
+    {
+      $setOnInsert: { vendor: vendorId, dateKey, tableId },
+      $inc: { revision: 1 },
+    },
+    { upsert: true, session },
+  );
+
+const addMinutesToTime = (time, durationMinutes) => {
+  const [hours, minutes] = time.split(":").map(Number);
+  const endMinutes = hours * 60 + minutes + durationMinutes;
+  if (endMinutes > 1439) {
+    return null;
+  }
+  return `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(
+    endMinutes % 60,
+  ).padStart(2, "0")}`;
+};
+
+const getAvailableTables = async (vendorId, dateKey, slot, tables) => {
+  const activeBookings = await RestaurantBooking.find({
+    vendor: vendorId,
+    dateKey,
+    tableId: { $ne: null },
+    status: { $in: ACTIVE_BOOKING_STATUSES },
+  })
+    .select("tableId")
+    .lean();
+  return tables
+    .filter(
+      (table) => {
+        const tableEndTime = addMinutesToTime(
+          slot.startTime,
+          table.bookingDurationMinutes || 120,
+        );
+        return (
+          table.isAvailable &&
+          table.capacity > 0 &&
+          tableEndTime &&
+          !activeBookings.some(
+          (booking) =>
+            String(booking.tableId) === String(table._id) &&
+            booking.startTime < tableEndTime &&
+            booking.endTime > slot.startTime,
+          )
+        );
+      },
+    )
+    .map((table) => ({
+      id: String(table._id),
+      identifier: table.identifier,
+      capacity: table.capacity,
+      type: table.type,
+      section: table.section || "",
+      minimumGuests: table.minimumGuests || 1,
+      minimumSpendPaise: table.minimumSpendPaise || 0,
+    }));
+};
 
 export const getLocalDateParts = (date = new Date()) => {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -147,6 +209,14 @@ const releaseReservation = async (booking, status, note = "") => {
         { new: true, session },
       );
       if (updated && ["cancelled", "rejected"].includes(status)) {
+        if (updated.tableId) {
+          await touchTableBookingLock({
+            vendorId: updated.vendor,
+            dateKey: updated.dateKey,
+            tableId: updated.tableId,
+            session,
+          });
+        }
         const slotUpdate = await RestaurantBookingSlot.updateOne(
           {
             vendor: updated.vendor,
@@ -175,6 +245,7 @@ export const validateVendorSchedule = (body) => {
   const maxGuests = Number(body.maxGuests);
   const maxDaysInAdvance = Number(body.maxDaysInAdvance);
   const blockedDates = body.blockedDates;
+  const rawTables = body.tables;
 
   if (
     !Array.isArray(days) ||
@@ -243,6 +314,59 @@ export const validateVendorSchedule = (body) => {
   if (blockedDates.some((date) => !isValidDateKey(date))) {
     throw new ApiError(400, "Blocked dates must use valid YYYY-MM-DD dates");
   }
+  let tables;
+  if (rawTables !== undefined) {
+    if (!Array.isArray(rawTables) || rawTables.length > 200) {
+      throw new ApiError(400, "Configure no more than 200 restaurant tables");
+    }
+    const identifiers = new Set();
+    tables = rawTables.map((table) => {
+      const identifier = String(table?.identifier || "").trim();
+      const type = String(table?.type || "").trim();
+      const capacity = Number(table?.capacity);
+      const bookingDurationMinutes = Number(table?.bookingDurationMinutes ?? 120);
+      const minimumGuests = Number(table?.minimumGuests ?? 1);
+      const minimumSpendPaise = Number(table?.minimumSpendPaise ?? 0);
+      const section = String(table?.section || "").trim();
+      if (
+        !identifier ||
+        identifier.length > 30 ||
+        !type ||
+        type.length > 40 ||
+        !Number.isInteger(capacity) ||
+        capacity < 1 ||
+        capacity > 100 ||
+        !Number.isInteger(bookingDurationMinutes) ||
+        bookingDurationMinutes < 15 ||
+        bookingDurationMinutes > 1440 ||
+        !Number.isInteger(minimumGuests) ||
+        minimumGuests < 1 ||
+        minimumGuests > capacity ||
+        !Number.isSafeInteger(minimumSpendPaise) ||
+        minimumSpendPaise < 0 ||
+        section.length > 60 ||
+        (table?._id && !mongoose.isValidObjectId(table._id))
+      ) {
+        throw new ApiError(400, "Each table needs valid capacity, type and booking requirements");
+      }
+      const normalizedIdentifier = identifier.toLocaleLowerCase("en");
+      if (identifiers.has(normalizedIdentifier)) {
+        throw new ApiError(400, "Table identifiers must be unique");
+      }
+      identifiers.add(normalizedIdentifier);
+      return {
+        ...(table?._id ? { _id: table._id } : {}),
+        identifier,
+        type,
+        capacity,
+        bookingDurationMinutes,
+        minimumGuests,
+        minimumSpendPaise,
+        section,
+        isAvailable: table?.isAvailable !== false,
+      };
+    });
+  }
 
   return {
     days,
@@ -250,6 +374,7 @@ export const validateVendorSchedule = (body) => {
     maxGuests,
     maxDaysInAdvance,
     blockedDates: [...new Set(blockedDates)],
+    ...(tables ? { tables } : {}),
   };
 };
 
@@ -274,6 +399,7 @@ export const getPublicTableBookingOptions = asyncHandler(async (req, res) => {
         maxDaysInAdvance: feature.maxDaysInAdvance || 30,
         maxGuests: feature.maxGuests || 12,
         bookingFeePaise: 0,
+        hasTableInventory: Boolean(feature.tables?.length),
         slots: [],
       },
     });
@@ -282,7 +408,15 @@ export const getPublicTableBookingOptions = asyncHandler(async (req, res) => {
   const slots = await Promise.all(
     feature.slots
       .filter((slot) => isSlotInFuture(slot, dateState))
-      .map((slot) => getSlotAvailability(vendor._id, dateKey, slot)),
+      .map(async (slot) => ({
+        ...(await getSlotAvailability(vendor._id, dateKey, slot)),
+        tables: await getAvailableTables(
+          vendor._id,
+          dateKey,
+          slot,
+          feature.tables || [],
+        ),
+      })),
   );
 
   res.json({
@@ -295,6 +429,7 @@ export const getPublicTableBookingOptions = asyncHandler(async (req, res) => {
       maxGuests: feature.maxGuests,
       maxDaysInAdvance: feature.maxDaysInAdvance,
       bookingFeePaise: 0,
+      hasTableInventory: Boolean(feature.tables?.length),
       slots,
     },
   });
@@ -309,6 +444,7 @@ export const updateVendorTableBookingSchedule = asyncHandler(async (req, res) =>
   vendor.tableBooking = {
     ...(vendor.tableBooking?.toObject?.() || vendor.tableBooking || {}),
     ...schedule,
+    tables: schedule.tables || vendor.tableBooking?.tables || [],
     bookingFeePaise: 0,
   };
   await vendor.save();
@@ -317,6 +453,7 @@ export const updateVendorTableBookingSchedule = asyncHandler(async (req, res) =>
     data: {
       days: vendor.tableBooking.days,
       slots: vendor.tableBooking.slots,
+      tables: vendor.tableBooking.tables || [],
       maxGuests: vendor.tableBooking.maxGuests,
       maxDaysInAdvance: vendor.tableBooking.maxDaysInAdvance,
       blockedDates: vendor.tableBooking.blockedDates,
@@ -338,6 +475,7 @@ export const getVendorTableBookingSchedule = asyncHandler(async (req, res) => {
       bookingFeePaise: 0,
       days: feature.days || [],
       slots: feature.slots || [],
+      tables: feature.tables || [],
       maxGuests: feature.maxGuests || 12,
       maxDaysInAdvance: feature.maxDaysInAdvance || 30,
       blockedDates: feature.blockedDates || [],
@@ -380,6 +518,7 @@ export const getVendorTableBookingData = asyncHandler(async (req, res) => {
         expiresAt: vendor.tableBooking?.expiresAt || null,
         days: vendor.tableBooking?.days || [],
         slots: vendor.tableBooking?.slots || [],
+        tables: vendor.tableBooking?.tables || [],
         maxGuests: vendor.tableBooking?.maxGuests || 12,
         maxDaysInAdvance: vendor.tableBooking?.maxDaysInAdvance || 30,
         bookingFeePaise: 0,
@@ -392,9 +531,13 @@ export const getVendorTableBookingData = asyncHandler(async (req, res) => {
 });
 
 export const createRestaurantBooking = asyncHandler(async (req, res) => {
-  const { vendorId, dateKey, slotId, guests, tableType = "", specialRequests = "" } =
+  const { vendorId, dateKey, slotId, guests, tableId = "", tableType = "", specialRequests = "" } =
     req.body;
-  if (!mongoose.isValidObjectId(vendorId) || !mongoose.isValidObjectId(slotId)) {
+  if (
+    !mongoose.isValidObjectId(vendorId) ||
+    !mongoose.isValidObjectId(slotId) ||
+    (tableId && !mongoose.isValidObjectId(tableId))
+  ) {
     throw new ApiError(400, "Choose a valid restaurant and time slot");
   }
   if (!isValidDateKey(dateKey)) {
@@ -441,6 +584,31 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
       ) {
         throw new ApiError(400, "Selected table type is not available for this time");
       }
+      const table = tableId ? feature.tables?.id(tableId) : null;
+      if (feature.tables?.length && !tableId) {
+        throw new ApiError(400, "Select an available table for this reservation");
+      }
+      if (tableId && !table) {
+        throw new ApiError(400, "Selected table is not configured for this restaurant");
+      }
+      if (
+        table &&
+        (!table.isAvailable ||
+          guestCount > table.capacity ||
+          guestCount < (table.minimumGuests || 1) ||
+          (tableType && table.type !== tableType))
+      ) {
+        throw new ApiError(400, "Selected table does not meet this reservation's requirements");
+      }
+      const bookingEndTime = table
+        ? addMinutesToTime(
+            slot.startTime,
+            table.bookingDurationMinutes || 120,
+          )
+        : slot.endTime;
+      if (!bookingEndTime) {
+        throw new ApiError(400, "The selected table duration extends past the reservation day");
+      }
 
       const existing = await RestaurantBooking.exists({
         vendor: vendor._id,
@@ -458,6 +626,25 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
         dateKey,
         slotId: slot._id,
       };
+      if (table) {
+        await touchTableBookingLock({
+          vendorId: vendor._id,
+          dateKey,
+          tableId: table._id,
+          session,
+        });
+        const overlappingTableBooking = await RestaurantBooking.exists({
+          vendor: vendor._id,
+          dateKey,
+          tableId: table._id,
+          status: { $in: ACTIVE_BOOKING_STATUSES },
+          startTime: { $lt: bookingEndTime },
+          endTime: { $gt: slot.startTime },
+        }).session(session);
+        if (overlappingTableBooking) {
+          throw new ApiError(409, "This table has just been reserved for an overlapping time");
+        }
+      }
       await RestaurantBookingSlot.updateOne(
         slotFilter,
         {
@@ -499,7 +686,19 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
         slotId: slot._id,
         slotLabel: slot.label,
         startTime: slot.startTime,
-        endTime: slot.endTime,
+        endTime: bookingEndTime,
+        ...(table
+          ? {
+              tableId: table._id,
+              tableSnapshot: {
+                identifier: table.identifier,
+                type: table.type,
+                section: table.section || "",
+                capacity: table.capacity,
+                minimumSpendPaise: table.minimumSpendPaise || 0,
+              },
+            }
+          : {}),
         guests: guestCount,
         tableType,
         specialRequests: specialRequests.trim(),

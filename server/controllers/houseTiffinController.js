@@ -41,6 +41,7 @@ export const getSettlements = async (req, res) => {
       vendorId: req.user._id,
       vendorType: "tiffinHouse",
     })
+      .select("-attempts.linkedAccountId")
       .populate("orderId", "orderNumber status createdAt")
       .sort({ createdAt: -1 })
       .limit(100)
@@ -49,11 +50,17 @@ export const getSettlements = async (req, res) => {
       success: true,
       data: settlements.map((settlement) => ({
         ...settlement,
-        grossAmountPaise: toPaise(settlement.grossAmount),
-        commissionPaise: toPaise(settlement.commission),
-        refundAmountPaise: toPaise(settlement.refundAmount || 0),
-        vendorRefundAmountPaise: toPaise(settlement.vendorRefundAmount || 0),
-        netPayablePaise: toPaise(settlement.netPayable),
+        grossAmountPaise:
+          settlement.grossAmountPaise ?? toPaise(settlement.grossAmount),
+        commissionPaise:
+          settlement.commissionPaise ?? toPaise(settlement.commission),
+        refundAmountPaise:
+          settlement.refundAmountPaise ?? toPaise(settlement.refundAmount || 0),
+        vendorRefundAmountPaise:
+          settlement.vendorRefundAmountPaise ??
+          toPaise(settlement.vendorRefundAmount || 0),
+        netPayablePaise:
+          settlement.netPayablePaise ?? toPaise(settlement.netPayable),
       })),
     });
   } catch (error) {
@@ -1066,7 +1073,16 @@ export const addBankDetails = async (req, res) => {
           accountNumber,
           ifscCode,
           upiId,
+          isVerified: false,
         },
+        razorpayLinkedAccountId: "",
+        razorpayLinkedAccountVerified: false,
+        razorpayRouteStatus: "not_submitted",
+        razorpayRouteStatusReason:
+          "Bank details changed; associate and verify the updated settlement account.",
+        razorpayRouteCheckedAt: null,
+        razorpayRouteVerifiedAt: null,
+        razorpayRouteCreatedAt: null,
         updatedAt: Date.now(),
       },
       { new: true },
@@ -1105,16 +1121,26 @@ export const updateBankDetails = async (req, res) => {
         message: "Account number and IFSC cannot be empty",
       });
     }
-    const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
-      req.user._id,
-      { $set: { bankDetails: updates }, updatedAt: Date.now() },
-      { new: true },
-    );
+    const tiffinHouse = await TiffinHouse.findById(req.user._id);
     if (!tiffinHouse) {
       return res
         .status(404)
         .json({ success: false, message: "User not found" });
     }
+    tiffinHouse.bankDetails = {
+      ...(tiffinHouse.bankDetails?.toObject?.() || tiffinHouse.bankDetails || {}),
+      ...updates,
+      isVerified: false,
+    };
+    tiffinHouse.razorpayLinkedAccountId = "";
+    tiffinHouse.razorpayLinkedAccountVerified = false;
+    tiffinHouse.razorpayRouteStatus = "not_submitted";
+    tiffinHouse.razorpayRouteStatusReason =
+      "Bank details changed; associate and verify the updated settlement account.";
+    tiffinHouse.razorpayRouteCheckedAt = null;
+    tiffinHouse.razorpayRouteVerifiedAt = null;
+    tiffinHouse.razorpayRouteCreatedAt = null;
+    await tiffinHouse.save();
     res.status(200).json({
       success: true,
       message: "Bank details updated",

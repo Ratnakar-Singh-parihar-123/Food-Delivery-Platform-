@@ -34,12 +34,16 @@ import {
   reserveCashForOrder,
 } from "../services/riderFinancialService.js";
 import { requestRefundForOrder } from "../services/orderFinancialService.js";
+import { resolveMenuAddOnSnapshot } from "../services/menuAddOnService.js";
 import { releaseSettlementForDeliveredOrder } from "../services/paymentService.js";
+import { hydrateMissingOrderItemImages } from "../services/orderImageHydrationService.js";
+import { buildRiderAssignmentPayload } from "../utils/riderAssignmentPayload.js";
 import { createAdminEventNotification } from "../services/notificationService.js";
 import {
   calculateDistance,
   findNearbyRiders,
   generateOrderNumber,
+  isVendorServiceable,
 } from "../utils/geoUtils.js";
 
 // ─── Helper: Emit order update via socket to all parties ──
@@ -65,6 +69,76 @@ const emitOrderUpdate = (req, order) => {
       io.to(`rider:${order.rider}`).emit("order:updated", order);
     }
   }
+};
+
+const emitRiderAssignment = (req, order, rider, reassigned = false) => {
+  if (!rider || !order) return;
+  const io = req.app?.get("io");
+  if (!io) return;
+
+  const payload = buildRiderAssignmentPayload({
+    order,
+    rider,
+    reassigned,
+  });
+  if (!payload) return;
+
+  io.to(`order:${order._id}`).emit("rider:assigned", payload);
+  io.to(`customer:${order.customer}`).emit("rider:assigned", payload);
+};
+
+const autoAssignReadyOrder = async ({ order, rider, pickupLocation }) => {
+  let reservation;
+  try {
+    reservation = await reserveCashForOrder(order, rider._id);
+  } catch (error) {
+    if (order.payment?.method === "cash" && error.statusCode === 409) {
+      return null;
+    }
+    throw error;
+  }
+
+  const assignedOrder = order.parentOrderId
+    ? await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        expectedStatus: "ready_for_pickup",
+        status: "rider_assigned",
+        update: {
+          rider: rider._id,
+          "timeline.riderAssignedAt": new Date(),
+        },
+      })
+    : await Order.findOneAndUpdate(
+        { _id: order._id, status: "ready_for_pickup", rider: null },
+        {
+          $set: {
+            rider: rider._id,
+            status: "rider_assigned",
+            "timeline.riderAssignedAt": new Date(),
+          },
+        },
+        { new: true, runValidators: true },
+      );
+  if (!assignedOrder) {
+    if (reservation) {
+      await releaseReservedCashForOrder(order._id, rider._id);
+    }
+    return null;
+  }
+
+  await Delivery.create({
+    orderId: assignedOrder._id,
+    riderId: rider._id,
+    vendorId: assignedOrder.vendor,
+    customerId: assignedOrder.customer,
+    pickupLocation,
+    dropoffLocation: assignedOrder.deliveryAddress?.location || null,
+    status: "assigned",
+    estimatedDuration: 30,
+    pickupCode: assignedOrder.pickupCode,
+  });
+  return assignedOrder;
 };
 
 const buildOrderFinancials = async ({
@@ -222,20 +296,17 @@ export const placeOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Delivery address location required");
   }
 
-  // Check service area coverage
-  const serviceArea = await ServiceArea.findOne({
-    location: {
-      $near: {
-        $geometry: deliveryAddress.location,
-        $maxDistance: 50000,
-      },
-    },
-    isActive: true,
+  const serviceability = await isVendorServiceable({
+    vendorId: vendor._id,
+    vendorLocation: vendor.address.location,
+    deliveryLocation: deliveryAddress.location,
+    pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+    locality: deliveryAddress.locality || deliveryAddress.landmark,
   });
-  if (!serviceArea) {
+  if (!serviceability.serviceable) {
     throw new ApiError(
       400,
-      "Delivery address is not covered by any service area.",
+      serviceability.reason || "Delivery address is outside this vendor's service area.",
     );
   }
 
@@ -274,16 +345,28 @@ export const placeOrder = asyncHandler(async (req, res) => {
     if (!Number.isSafeInteger(subtotalPaise)) {
       throw new ApiError(400, "Order item amount exceeds safe paise precision");
     }
-    itemTotalPaise += subtotalPaise;
+    const addonSnapshot = resolveMenuAddOnSnapshot({
+      menuItem,
+      selectedAddons: item.addons,
+      itemQuantity: qty,
+      customMessage: item.customMessage,
+    });
+    const lineTotalPaise = subtotalPaise + addonSnapshot.addonTotalPaise;
+    if (!Number.isSafeInteger(lineTotalPaise)) {
+      throw new ApiError(400, "Order item amount exceeds safe paise precision");
+    }
+    itemTotalPaise += lineTotalPaise;
     orderItems.push({
       product: menuItem._id,
       name: menuItem.name,
       image: menuItem.image || "",
       quantity: qty,
       unitPrice: fromPaise(unitPricePaise),
-      totalPrice: fromPaise(subtotalPaise),
+      totalPrice: fromPaise(lineTotalPaise),
+      addonTotalPrice: fromPaise(addonSnapshot.addonTotalPaise),
       variant: item.variant || {},
-      addons: item.addons || [],
+      addons: addonSnapshot.addons,
+      customMessage: addonSnapshot.customMessage,
     });
   }
 
@@ -556,6 +639,7 @@ export const reorderOrder = asyncHandler(async (req, res) => {
     quantity: item.quantity,
     variant: item.variant || {},
     addons: item.addons || [],
+    customMessage: item.customMessage || "",
   }));
   const deliveryAddress = originalOrder.deliveryAddress;
 
@@ -597,16 +681,28 @@ export const reorderOrder = asyncHandler(async (req, res) => {
     if (!Number.isSafeInteger(subtotalPaise)) {
       throw new ApiError(400, "Order item amount exceeds safe paise precision");
     }
-    itemTotalPaise += subtotalPaise;
+    const addonSnapshot = resolveMenuAddOnSnapshot({
+      menuItem,
+      selectedAddons: item.addons,
+      itemQuantity: qty,
+      customMessage: item.customMessage,
+    });
+    const lineTotalPaise = subtotalPaise + addonSnapshot.addonTotalPaise;
+    if (!Number.isSafeInteger(lineTotalPaise)) {
+      throw new ApiError(400, "Order item amount exceeds safe paise precision");
+    }
+    itemTotalPaise += lineTotalPaise;
     orderItems.push({
       product: menuItem._id,
       name: menuItem.name,
       image: menuItem.image || "",
       quantity: qty,
       unitPrice: fromPaise(unitPricePaise),
-      totalPrice: fromPaise(subtotalPaise),
+      totalPrice: fromPaise(lineTotalPaise),
+      addonTotalPrice: fromPaise(addonSnapshot.addonTotalPaise),
       variant: item.variant || {},
-      addons: item.addons || [],
+      addons: addonSnapshot.addons,
+      customMessage: addonSnapshot.customMessage,
     });
   }
 
@@ -1003,32 +1099,32 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
   await order.updateOrderStatus("ready_for_pickup");
 
   const vendor = await Vendor.findById(vendorId);
+  let assignedRider = null;
   if (vendor?.address?.location?.coordinates) {
     const rider = await findNearbyRiders(
       vendor.address.location.coordinates,
       2,
       vendorId,
+      { requireCodClearance: order.payment?.method === "cash" },
     );
     if (rider) {
-      order.rider = rider._id;
-      await order.updateOrderStatus("rider_assigned");
-      const delivery = new Delivery({
-        orderId: order._id,
-        riderId: rider._id,
-        vendorId: vendorId,
-        customerId: order.customer,
+      const assignedOrder = await autoAssignReadyOrder({
+        order,
+        rider,
         pickupLocation: vendor.address.location,
-        dropoffLocation: order.deliveryAddress.location,
-        status: "assigned",
-        estimatedDuration: 30,
-        pickupCode: order.pickupCode,
       });
-      await delivery.save();
+      if (assignedOrder) {
+        order = assignedOrder;
+        assignedRider = rider;
+      }
     }
   }
 
-  await order.save();
+  if (!order.parentOrderId) await order.save();
   emitOrderUpdate(req, order);
+  if (assignedRider) {
+    emitRiderAssignment(req, order, assignedRider);
+  }
 
   res.status(200).json({
     success: true,
@@ -1124,12 +1220,14 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
           ? tiffinHouseById.get(String(subOrder.vendor)) || subOrder.vendor
           : vendorById.get(String(subOrder.vendor)) || subOrder.vendor,
     }));
+    const subOrdersWithImages =
+      await hydrateMissingOrderItemImages(subOrdersWithVendors);
 
     return res.status(200).json({
       success: true,
       data: {
         order: parent,
-        subOrders: subOrdersWithVendors,
+        subOrders: subOrdersWithImages,
       },
     });
   }
@@ -1156,10 +1254,11 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
     .select("businessName address location latitude longitude")
     .lean();
   if (vendor) order.vendor = vendor;
+  const [orderWithImages] = await hydrateMissingOrderItemImages([order]);
 
   return res.status(200).json({
     success: true,
-    data: { order },
+    data: { order: orderWithImages },
   });
 });
 
@@ -1319,6 +1418,7 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
   await delivery.save();
 
   emitOrderUpdate(req, order);
+  emitRiderAssignment(req, order, rider);
 
   res.json({
     success: true,
@@ -1356,6 +1456,16 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
     throw new ApiError(
       400,
       `Invalid transition from ${order.status} to ${status}`,
+    );
+  }
+  if (
+    status === "delivered" &&
+    order.payment?.method === "cash" &&
+    order.otpVerified !== true
+  ) {
+    throw new ApiError(
+      400,
+      "COD orders must be completed with the customer delivery OTP",
     );
   }
 
@@ -1459,9 +1569,10 @@ export const getCustomerOrders = asyncHandler(async (req, res) => {
       Order.countDocuments(legacyFilter),
       ParentOrder.countDocuments(parentFilter),
     ]);
-  const orders = [...legacyOrders, ...parentOrders]
+  const pageOrders = [...legacyOrders, ...parentOrders]
     .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
     .slice(skip, skip + limit);
+  const orders = await hydrateMissingOrderItemImages(pageOrders);
   const total = legacyTotal + parentTotal;
 
   res.json({
@@ -1658,36 +1769,77 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Rider not found");
   }
 
-  if (order.parentOrderId && order.status === "ready_for_pickup") {
-    const assigned = await transitionParentedSubOrder({
-      orderId: order._id,
-      parentOrderId: order.parentOrderId,
-      expectedStatus: "ready_for_pickup",
-      status: "rider_assigned",
-      update: {
-        rider: rider._id,
-        "timeline.riderAssignedAt": new Date(),
-      },
-    });
-    if (!assigned) throw new ApiError(409, "Order changed; refresh and retry");
-    order = assigned;
-  } else if (order.parentOrderId) {
-    const assigned = await Order.findOneAndUpdate(
-      {
-        _id: order._id,
-        parentOrderId: order.parentOrderId,
-        status: "rider_assigned",
-      },
-      { $set: { rider: rider._id } },
-      { new: true, runValidators: true },
+  const previousRiderId = order.rider ? String(order.rider) : null;
+  if (
+    order.payment?.method === "cash" &&
+    previousRiderId &&
+    previousRiderId !== String(rider._id)
+  ) {
+    throw new ApiError(
+      409,
+      "A COD order with an active cash reservation cannot be reassigned to another rider.",
     );
+  }
+
+  let cashReservation = null;
+  if (order.payment?.method === "cash") {
+    cashReservation = await reserveCashForOrder(order, rider._id);
+  }
+
+  let assignmentCommitted = false;
+  try {
+    let assigned;
+    if (order.parentOrderId && order.status === "ready_for_pickup") {
+      assigned = await transitionParentedSubOrder({
+        orderId: order._id,
+        parentOrderId: order.parentOrderId,
+        expectedStatus: "ready_for_pickup",
+        status: "rider_assigned",
+        update: {
+          rider: rider._id,
+          "timeline.riderAssignedAt": new Date(),
+        },
+      });
+    } else if (order.parentOrderId) {
+      assigned = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          parentOrderId: order.parentOrderId,
+          status: "rider_assigned",
+          rider: order.rider || null,
+        },
+        { $set: { rider: rider._id } },
+        { new: true, runValidators: true },
+      );
+    } else {
+      assigned = await Order.findOneAndUpdate(
+        {
+          _id: order._id,
+          status: order.status,
+          rider: order.rider || null,
+        },
+        {
+          $set: {
+            rider: rider._id,
+            ...(order.status === "ready_for_pickup"
+              ? {
+                  status: "rider_assigned",
+                  "timeline.riderAssignedAt": new Date(),
+                }
+              : {}),
+          },
+        },
+        { new: true, runValidators: true },
+      );
+    }
     if (!assigned) throw new ApiError(409, "Order changed; refresh and retry");
     order = assigned;
-  } else {
-    order.rider = rider._id;
-    if (order.status === "ready_for_pickup") {
-      await order.updateOrderStatus("rider_assigned");
+    assignmentCommitted = true;
+  } catch (error) {
+    if (cashReservation && !assignmentCommitted && !previousRiderId) {
+      await releaseReservedCashForOrder(order._id, rider._id);
     }
+    throw error;
   }
 
   const existingDelivery = await Delivery.findOne({ orderId: order._id });
@@ -1712,10 +1864,18 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
       pickupCode: order.pickupCode,
     });
     await delivery.save();
+  } else {
+    existingDelivery.riderId = rider._id;
+    await existingDelivery.save();
   }
 
-  await order.save();
   emitOrderUpdate(req, order);
+  emitRiderAssignment(
+    req,
+    order,
+    rider,
+    Boolean(previousRiderId && previousRiderId !== String(rider._id)),
+  );
 
   res.json({
     success: true,
@@ -2263,26 +2423,19 @@ export const vendorRespondOrder = asyncHandler(async (req, res) => {
         vendor.address.location.coordinates,
         2,
         vendorId,
+        { requireCodClearance: order.payment?.method === "cash" },
       );
       if (rider) {
-        order.rider = rider._id;
-        await order.updateOrderStatus("rider_assigned");
-        const delivery = new Delivery({
-          orderId: order._id,
-          riderId: rider._id,
-          vendorId: vendorId,
-          customerId: order.customer,
+        const assignedOrder = await autoAssignReadyOrder({
+          order,
+          rider,
           pickupLocation: vendor.address.location,
-          dropoffLocation: order.deliveryAddress.location,
-          status: "assigned",
-          estimatedDuration: 30,
-          pickupCode: order.pickupCode,
         });
-        await delivery.save();
+        if (assignedOrder) order = assignedOrder;
       }
     }
 
-    await order.save();
+    if (!order.parentOrderId) await order.save();
     emitOrderUpdate(req, order);
     return res.json({
       success: true,

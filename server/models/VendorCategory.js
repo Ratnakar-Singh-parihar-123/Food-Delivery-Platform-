@@ -25,6 +25,12 @@ const categorySchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    normalizedName: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      select: false,
+    },
     description: {
       type: String,
       default: "",
@@ -54,6 +60,13 @@ const categorySchema = new mongoose.Schema(
 
 // Pre-save hook to ensure globalCategory and globalCategoryId remain identical
 categorySchema.pre("save", function (next) {
+  this.normalizedName = this.name
+    ?.normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
   if (this.globalCategoryId && !this.globalCategory) {
     this.globalCategory = this.globalCategoryId;
   } else if (this.globalCategory && !this.globalCategoryId) {
@@ -72,6 +85,13 @@ categorySchema.index(
   { unique: true, sparse: true },
 );
 categorySchema.index({ vendorId: 1, name: 1 });
+categorySchema.index(
+  { vendorId: 1, normalizedName: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { normalizedName: { $type: "string" } },
+  },
+);
 categorySchema.index({ vendorId: 1, isActive: 1 });
 
 const Category =

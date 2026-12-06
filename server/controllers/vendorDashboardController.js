@@ -1,5 +1,7 @@
 import Order from "../models/order.js";
 import MenuItem from "../models/MenuItem.js";
+import RestaurantBooking from "../models/RestaurantBooking.js";
+import EventBooking from "../models/EventBooking.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 const startOfToday = () => {
@@ -16,6 +18,9 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
   const sevenDaysAgo = new Date();
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
   sevenDaysAgo.setHours(0, 0, 0, 0);
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
 
   const [
     todayOrders,
@@ -32,6 +37,11 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
     activeMenuItems,
     statusBreakdownResult,
     sevenDayTrendsResult,
+    weeklyRevenueTrendsResult,
+    monthRevenueResult,
+    popularItems,
+    tableBookings,
+    eventBookings,
   ] = await Promise.all([
     // Today orders
     Order.countDocuments({
@@ -191,6 +201,86 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
       },
       { $sort: { _id: 1 } },
     ]),
+
+    Order.aggregate([
+      {
+        $match: {
+          vendor: vendorId,
+          status: "delivered",
+          "timeline.deliveredAt": { $gte: sevenDaysAgo },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format: "%Y-%m-%d",
+              date: "$timeline.deliveredAt",
+            },
+          },
+          revenue: { $sum: "$pricing.grandTotal" },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+
+    Order.aggregate([
+      {
+        $match: {
+          vendor: vendorId,
+          status: "delivered",
+          "timeline.deliveredAt": { $gte: monthStart },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          revenue: { $sum: "$pricing.grandTotal" },
+          vendorEarning: { $sum: "$commission.vendorEarning" },
+          platformCommission: { $sum: "$commission.amount" },
+        },
+      },
+    ]),
+
+    Order.aggregate([
+      {
+        $match: {
+          vendor: vendorId,
+          status: "delivered",
+          "timeline.deliveredAt": { $gte: monthStart },
+        },
+      },
+      { $unwind: "$items" },
+      {
+        $group: {
+          _id: "$items.name",
+          image: { $first: "$items.image" },
+          quantity: { $sum: "$items.quantity" },
+          revenue: { $sum: "$items.totalPrice" },
+        },
+      },
+      { $sort: { quantity: -1, revenue: -1 } },
+      { $limit: 5 },
+      {
+        $project: {
+          _id: 0,
+          name: "$_id",
+          image: 1,
+          quantity: 1,
+          revenue: 1,
+        },
+      },
+    ]),
+
+    RestaurantBooking.countDocuments({
+      vendor: vendorId,
+      status: { $in: ["pending", "confirmed"] },
+    }),
+
+    EventBooking.countDocuments({
+      vendor: vendorId,
+      status: { $in: ["pending", "quoted", "awaiting_payment", "confirmed"] },
+    }),
   ]);
 
   const todayFinance = todayRevenueResult[0] || {};
@@ -199,9 +289,13 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
   // Build continuous 7-day trend array
   const trendMap = new Map();
   sevenDayTrendsResult.forEach((t) => trendMap.set(t._id, t));
+  const revenueTrendMap = new Map(
+    weeklyRevenueTrendsResult.map((item) => [item._id, item.revenue]),
+  );
 
   const daysOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const trends = [];
+  const revenueTrends = [];
   for (let i = 0; i < 7; i++) {
     const d = new Date(sevenDaysAgo);
     d.setDate(d.getDate() + i);
@@ -222,6 +316,11 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
       earnings: Number((item.earnings || 0).toFixed(2)),
       delivered: item.delivered,
       cancelled: item.cancelled,
+    });
+    revenueTrends.push({
+      date: dateStr,
+      day: dayLabel,
+      revenue: Number((revenueTrendMap.get(dateStr) || 0).toFixed(2)),
     });
   }
 
@@ -255,6 +354,14 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
         completedOrders,
         cancelledOrders,
         todayRevenue: todayFinance.revenue || 0,
+        weeklyRevenue: weeklyRevenueTrendsResult.reduce(
+          (sum, item) => sum + Number(item.revenue || 0),
+          0,
+        ),
+        monthlyRevenue: monthRevenueResult[0]?.revenue || 0,
+        monthlyVendorEarning: monthRevenueResult[0]?.vendorEarning || 0,
+        monthlyPlatformCommission:
+          monthRevenueResult[0]?.platformCommission || 0,
         totalRevenue: allTimeFinance.totalRevenue || 0,
         vendorEarning: todayFinance.vendorEarning || 0,
         totalVendorEarnings: allTimeFinance.totalVendorEarnings || 0,
@@ -268,6 +375,12 @@ export const getVendorDashboard = asyncHandler(async (req, res) => {
       },
       statusBreakdown: statusCounts,
       orderTrends: trends,
+      revenueTrends,
+      popularItems,
+      bookingSummary: {
+        tableBookings,
+        eventBookings,
+      },
       recentOrders,
     },
   });

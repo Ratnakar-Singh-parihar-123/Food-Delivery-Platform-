@@ -19,6 +19,7 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    config.headers["X-Client-Platform"] = "web";
     return config;
   },
   (error) => Promise.reject(error),
@@ -30,8 +31,11 @@ api.interceptors.response.use(
   (error) => {
     const requestUrl = error.config?.url || "";
     const isLoginRequest = requestUrl.includes("/vendors/login");
+    const isInvalidCurrentPassword =
+      requestUrl.includes("/vendors/change/password") &&
+      error.response?.data?.message === "Current password incorrect";
 
-    if (error.response?.status === 401 && !isLoginRequest) {
+    if (error.response?.status === 401 && !isLoginRequest && !isInvalidCurrentPassword) {
       localStorage.removeItem("vendorToken");
       localStorage.removeItem("vendor");
 
@@ -117,6 +121,8 @@ export const updateVendorGalleryApi = async (formData, onUploadProgress) => {
 
 export const changeVendorPasswordApi = async (data) => {
   const response = await api.patch("/vendors/change/password", data);
+  const token = response.data?.data?.token;
+  if (token) localStorage.setItem("vendorToken", token);
   return response.data;
 };
 
@@ -156,6 +162,43 @@ export const getVendorTableBookingsApi = async (params = {}) => {
 export const updateVendorTableBookingStatusApi = async (bookingId, status, note = "") => {
   const response = await api.patch(
     `/table-bookings/vendor/bookings/${bookingId}/status`,
+    { status, note },
+  );
+  return response.data;
+};
+
+export const getVendorHotelRoomsApi = async () => {
+  const response = await api.get("/room-reservations/vendor/rooms");
+  return response.data;
+};
+
+export const createVendorHotelRoomApi = async (formData) => {
+  const response = await api.post("/room-reservations/vendor/rooms", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+export const updateVendorHotelRoomApi = async (roomId, formData) => {
+  const response = await api.patch(`/room-reservations/vendor/rooms/${roomId}`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return response.data;
+};
+
+export const getVendorRoomReservationsApi = async (params = {}) => {
+  const response = await api.get("/room-reservations/vendor/reservations", { params });
+  return response.data;
+};
+
+export const getVendorRoomReservationSettlementsApi = async () => {
+  const response = await api.get("/room-reservations/vendor/settlements");
+  return response.data;
+};
+
+export const updateVendorRoomReservationStatusApi = async (reservationId, status, note = "") => {
+  const response = await api.patch(
+    `/room-reservations/vendor/reservations/${reservationId}/status`,
     { status, note },
   );
   return response.data;
@@ -463,6 +506,81 @@ export const getCategoryIcons = async () => {
   const response = await api.get("/icons");
   return response.data;
 };
+
+/* ============================================================
+   SMART MENU IMPORT
+============================================================ */
+export const uploadVendorMenuImportApi = async (formData, onUploadProgress) => {
+  const response = await api.post("/vendors/panel/menu-imports", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+    onUploadProgress,
+  });
+  return response.data;
+};
+
+export const getVendorMenuImportHistoryApi = async () => {
+  const response = await api.get("/vendors/panel/menu-imports");
+  return response.data;
+};
+
+export const getVendorMenuImportApi = async (importId) => {
+  const response = await api.get(`/vendors/panel/menu-imports/${importId}`);
+  return response.data;
+};
+
+export const createVendorMenuImportCategoryApi = async (data) => {
+  const response = await api.post(
+    "/vendors/panel/menu-imports/categories",
+    data,
+  );
+  return response.data;
+};
+
+export const updateVendorMenuImportItemApi = async (
+  importId,
+  itemId,
+  data,
+) => {
+  const response = await api.patch(
+    `/vendors/panel/menu-imports/${importId}/items/${itemId}`,
+    data,
+  );
+  return response.data;
+};
+
+export const bulkUpdateVendorMenuImportItemsApi = async (
+  importId,
+  data,
+) => {
+  const response = await api.patch(
+    `/vendors/panel/menu-imports/${importId}/items`,
+    data,
+  );
+  return response.data;
+};
+
+export const deleteVendorMenuImportItemApi = async (importId, itemId) => {
+  const response = await api.delete(
+    `/vendors/panel/menu-imports/${importId}/items/${itemId}`,
+  );
+  return response.data;
+};
+
+export const commitVendorMenuImportApi = async (importId, itemIds) => {
+  const response = await api.post(
+    `/vendors/panel/menu-imports/${importId}/commit`,
+    { itemIds },
+  );
+  return response.data;
+};
+
+export const retryVendorMenuImportApi = async (importId) => {
+  const response = await api.post(
+    `/vendors/panel/menu-imports/${importId}/retry`,
+  );
+  return response.data;
+};
+
 export const forgotVendorPasswordApi = async ({ identifier }) => {
   const res = await api.post("/vendor/forgot-password", { identifier });
   return res.data;

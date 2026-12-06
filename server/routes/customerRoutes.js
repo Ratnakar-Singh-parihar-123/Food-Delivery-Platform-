@@ -36,6 +36,10 @@ import { getNearbyPopularFoods } from "../controllers/popularFoodController.js";
 import { protectCustomer } from "../middleware/customerAuth.js";
 
 import { uploadCustomerProfile } from "../middleware/customerUpload.js";
+import {
+  CACHE_TTL_SECONDS,
+  cacheResponse,
+} from "../services/redisCache.js";
 
 const router = express.Router();
 
@@ -59,10 +63,38 @@ router.post("/verify-reset-otp", verifyCustomerResetOtp);
 router.patch("/reset/password", resetCustomerPassword);
 router.get("/explore", getExploreCategories);
 router.get("/explore/:id", getExploreCategoryById);
-router.get("/categories", getCategories);
-router.get("/fast/delivery", getFastDeliveryVendors);
-router.get("/vendors", getVendorsWithFilters);
-router.get("/dishes", getDishesByCategory);
+router.get(
+  "/categories",
+  cacheResponse({
+    namespace: "customer-categories",
+    ttlSeconds: CACHE_TTL_SECONDS.customerCategories,
+  }),
+  getCategories,
+);
+router.get(
+  "/fast/delivery",
+  cacheResponse({
+    namespace: "fast-vendors",
+    ttlSeconds: CACHE_TTL_SECONDS.fastVendors,
+  }),
+  getFastDeliveryVendors,
+);
+router.get(
+  "/vendors",
+  cacheResponse({
+    namespace: "filtered-vendors",
+    ttlSeconds: CACHE_TTL_SECONDS.filteredVendors,
+  }),
+  getVendorsWithFilters,
+);
+router.get(
+  "/dishes",
+  cacheResponse({
+    namespace: "customer-dishes",
+    ttlSeconds: CACHE_TTL_SECONDS.customerDishes,
+  }),
+  getDishesByCategory,
+);
 /* =====================================================
    PROTECTED
 ===================================================== */

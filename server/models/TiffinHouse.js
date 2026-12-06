@@ -127,6 +127,16 @@ const tiffinHouseSchema = new mongoose.Schema({
   bankDetails: bankSchema,
   razorpayLinkedAccountId: { type: String, default: "", select: false },
   razorpayLinkedAccountVerified: { type: Boolean, default: false },
+  razorpayRouteStatus: {
+    type: String,
+    enum: ["not_submitted", "pending", "verified", "rejected"],
+    default: "not_submitted",
+    index: true,
+  },
+  razorpayRouteStatusReason: { type: String, trim: true, maxlength: 300, default: "" },
+  razorpayRouteCheckedAt: { type: Date, default: null },
+  razorpayRouteVerifiedAt: { type: Date, default: null },
+  razorpayRouteCreatedAt: { type: Date, default: null },
 
   // Settings
   mealTimings: {

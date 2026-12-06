@@ -33,7 +33,7 @@ import Geolocation from '@react-native-community/geolocation';
 import { PERMISSIONS, request, check, RESULTS } from 'react-native-permissions';
 
 import {
-  ActiveOrderCard,
+  ActiveOrdersSection,
   FastDeliveryCard,
   PopularFoodCard,
   RestaurantCard,
@@ -115,6 +115,7 @@ export default function CustomerHomeScreen({ navigation }) {
     setLocationCoords,
     selectedAddress,
     setSelectedAddress,
+    isAddressReady,
     showFloatingCart,
     favourites,
     isFavourite,
@@ -122,7 +123,7 @@ export default function CustomerHomeScreen({ navigation }) {
   } = useAppUI();
   const { unreadCount, refreshUnreadCount } = useNotificationBadge();
   const {
-    activeOrder,
+    activeOrders,
     appliedFilter,
     applyFilter,
     cancelActiveOrder,
@@ -493,14 +494,51 @@ export default function CustomerHomeScreen({ navigation }) {
       const position = await getCurrentPosition();
       if (lookupId !== addressLookupId.current) return;
       const { latitude, longitude } = position.coords;
-      setLocationCoords({ lat: latitude, lng: longitude });
-      setDeliveryLocation('Current location');
-      savedAddressController.current?.abort();
-      setLocationPickerVisible(false);
-      loadLocationDependentData(latitude, longitude);
       const addressData = await fetchAddressFromCoords(latitude, longitude);
       if (lookupId !== addressLookupId.current) return;
-      if (addressData?.display) setDeliveryLocation(addressData.display);
+      if (!addressData?.display) {
+        setLocationError(
+          'Could not identify this location. Choose a saved address or try again.',
+        );
+        return;
+      }
+
+      Alert.alert(
+        'Location found',
+        `${addressData.display}\n\nYour saved delivery address will not change unless you review and save this address.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Review address',
+            onPress: () => {
+              if (lookupId !== addressLookupId.current) return;
+              setLocationPickerVisible(false);
+              savedAddressController.current?.abort();
+              navigation.navigate('Addresses', {
+                locationDraft: {
+                  house: addressData.house || addressData.street || '',
+                  area: addressData.area || '',
+                  landmark: addressData.landmark || '',
+                  city: addressData.city || '',
+                  state: addressData.state || '',
+                  pincode: addressData.pincode || '',
+                  coordinates: { latitude, longitude },
+                },
+              });
+            },
+          },
+          {
+            text: 'Browse here',
+            onPress: () => {
+              if (lookupId !== addressLookupId.current) return;
+              setLocationCoords({ lat: latitude, lng: longitude });
+              setDeliveryLocation(addressData.display);
+              savedAddressController.current?.abort();
+              setLocationPickerVisible(false);
+            },
+          },
+        ],
+      );
     } catch (error) {
       if (lookupId !== addressLookupId.current) return;
       console.warn('Location fetch failed:', error);
@@ -512,7 +550,7 @@ export default function CustomerHomeScreen({ navigation }) {
     } finally {
       if (lookupId === addressLookupId.current) setIsFetchingLocation(false);
     }
-  }, [loadLocationDependentData, setLocationCoords]);
+  }, [navigation, setLocationCoords]);
 
   const loadSavedAddresses = useCallback(async () => {
     savedAddressController.current?.abort();
@@ -554,22 +592,23 @@ export default function CustomerHomeScreen({ navigation }) {
 
   const selectSavedAddress = useCallback(
     address => {
-      const coordinates = address?.location?.coordinates;
-      if (!Array.isArray(coordinates) || coordinates.length !== 2) {
-        setLocationError(
-          'This saved address has no map location. Edit the address to add one.',
-        );
-        return;
-      }
-      const [lng, lat] = coordinates.map(Number);
-      if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng) ||
-        lat < -90 ||
-        lat > 90 ||
-        lng < -180 ||
-        lng > 180
-      ) {
+      const rawCoordinates = address?.location?.coordinates;
+      const coordinates =
+        Array.isArray(rawCoordinates) && rawCoordinates.length === 2
+          ? rawCoordinates
+          : null;
+      const lat = coordinates ? Number(coordinates[1]) : Number(address?.latitude);
+      const lng = coordinates ? Number(coordinates[0]) : Number(address?.longitude);
+      const hasCoordinates =
+        Number.isFinite(lat) &&
+        Number.isFinite(lng) &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180 &&
+        !(lat === 0 && lng === 0);
+
+      if ((coordinates || address?.latitude || address?.longitude) && !hasCoordinates) {
         setLocationError(
           'This saved address has an invalid map location. Edit it and try again.',
         );
@@ -588,13 +627,17 @@ export default function CustomerHomeScreen({ navigation }) {
       setDeliveryLocation(label || 'Saved delivery address');
       setSelectedAddress(address);
       addressLookupId.current += 1;
-      setLocationCoords({ lat, lng });
+      setLocationCoords(hasCoordinates ? { lat, lng } : null);
       closeLocationPicker();
-      loadLocationDependentData(lat, lng);
+      if (!hasCoordinates) {
+        Alert.alert(
+          'Address selected',
+          'This address has no map pin, so nearby discovery is unavailable. Edit the address to add its location before placing an order.',
+        );
+      }
     },
     [
       closeLocationPicker,
-      loadLocationDependentData,
       setLocationCoords,
       setSelectedAddress,
     ],
@@ -611,9 +654,6 @@ export default function CustomerHomeScreen({ navigation }) {
       Number.isFinite(Number(selectedAddress.latitude))
         ? [Number(selectedAddress.longitude), Number(selectedAddress.latitude)]
         : null);
-    if (!Array.isArray(coordinates) || coordinates.length !== 2) return;
-    const [lng, lat] = coordinates.map(Number);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const label = [
       selectedAddress.label,
       selectedAddress.addressLine || selectedAddress.address,
@@ -624,6 +664,23 @@ export default function CustomerHomeScreen({ navigation }) {
       .filter(Boolean)
       .join(', ');
     setDeliveryLocation(label || 'Saved delivery address');
+    if (!Array.isArray(coordinates) || coordinates.length !== 2) {
+      setLocationCoords(null);
+      return;
+    }
+    const [lng, lat] = coordinates.map(Number);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180 ||
+      (lat === 0 && lng === 0)
+    ) {
+      setLocationCoords(null);
+      return;
+    }
     setLocationCoords({ lat, lng });
   }, [selectedAddress, setLocationCoords]);
 
@@ -635,19 +692,17 @@ export default function CustomerHomeScreen({ navigation }) {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    const locationRefresh = locationCoords
-      ? loadLocationDependentData(locationCoords.lat, locationCoords.lng)
-      : handleUpdateLocation();
     try {
       await Promise.allSettled([
         loadInitialData({ showLoading: false }),
-        locationRefresh,
+        locationCoords
+          ? loadLocationDependentData(locationCoords.lat, locationCoords.lng)
+          : Promise.resolve(),
       ]);
     } finally {
       setRefreshing(false);
     }
   }, [
-    handleUpdateLocation,
     loadInitialData,
     loadLocationDependentData,
     locationCoords,
@@ -706,16 +761,16 @@ export default function CustomerHomeScreen({ navigation }) {
     </Pressable>
   );
 
-  const renderActiveOrderCard = () => (
-    <ActiveOrderCard
-      order={activeOrder}
+  const renderActiveOrders = () => (
+    <ActiveOrdersSection
+      orders={activeOrders}
       colors={colors}
-      isDark={isDark}
       styles={styles}
-      onPress={() =>
+      onPressOrder={order =>
         navigation.navigate('TrackOrder', {
-          order: activeOrder,
-          orderId: activeOrder?._id || activeOrder?.id,
+          order,
+          orderId: order?._id || order?.id,
+          subOrders: order?.subOrders || [],
         })
       }
     />
@@ -860,7 +915,7 @@ export default function CustomerHomeScreen({ navigation }) {
             <View style={styles.topHeaderRow}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Change delivery location"
+                accessibilityLabel="Change browsing location"
                 disabled={isFetchingLocation}
                 onPress={openLocationPicker}
                 style={({ pressed }) => [
@@ -883,6 +938,8 @@ export default function CustomerHomeScreen({ navigation }) {
                 <AppText numberOfLines={1} style={styles.locationAddressText}>
                   {isFetchingLocation
                     ? 'Locating your address...'
+                    : !isAddressReady
+                    ? 'Restoring saved address...'
                     : deliveryLocation}
                 </AppText>
               </Pressable>
@@ -1163,7 +1220,7 @@ export default function CustomerHomeScreen({ navigation }) {
                 </>
               )}
 
-              {renderActiveOrderCard()}
+              {renderActiveOrders()}
 
               {nearbyPopularFoods.length > 0 && (
                 <>

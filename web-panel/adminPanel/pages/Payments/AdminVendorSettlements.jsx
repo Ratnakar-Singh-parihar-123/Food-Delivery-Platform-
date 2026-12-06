@@ -4,11 +4,13 @@ import {
   Store,
   Filter,
   CheckCircle,
+  RotateCw,
   XCircle,
 } from "lucide-react";
 import {
   getVendorSettlements,
   processVendorSettlement,
+  reconcileVendorSettlement,
 } from "../../../src/api/adminApi";
 import {
   AdminPageHeader,
@@ -66,6 +68,20 @@ const AdminVendorSettlements = () => {
     }
   };
 
+  const handleReconcile = async (settlementId) => {
+    try {
+      const response = await reconcileVendorSettlement(settlementId);
+      setSuccess(response?.message || "Settlement reconciliation completed.");
+      await loadSettlements();
+      setTimeout(() => setSuccess(""), 4000);
+    } catch (err) {
+      setError(
+        err?.response?.data?.message || "Failed to reconcile settlement",
+      );
+      setTimeout(() => setError(""), 4000);
+    }
+  };
+
   const formatCurrency = (value) => {
     const amount = Number(value || 0);
     return `₹${amount.toLocaleString("en-IN", {
@@ -82,6 +98,7 @@ const AdminVendorSettlements = () => {
     failed: "bg-red-100 text-red-700",
     held: "bg-gray-100 text-gray-700",
     reversed: "bg-purple-100 text-purple-700",
+    partially_reversed: "bg-fuchsia-100 text-fuchsia-700",
   };
 
   return (
@@ -133,6 +150,7 @@ const AdminVendorSettlements = () => {
           <option value="failed">Failed</option>
           <option value="held">Held</option>
           <option value="reversed">Reversed</option>
+          <option value="partially_reversed">Partially reversed</option>
         </select>
         <span className="ml-auto text-sm text-gray-400">
           {settlements.length} settlement{settlements.length !== 1 ? "s" : ""}
@@ -178,7 +196,13 @@ const AdminVendorSettlements = () => {
                     Commission
                   </th>
                   <th className="px-5 py-4 text-xs font-bold tracking-wider text-right text-gray-500 uppercase">
+                    Gateway fees
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold tracking-wider text-right text-gray-500 uppercase">
                     Net Payable
+                  </th>
+                  <th className="px-5 py-4 text-xs font-bold tracking-wider text-left text-gray-500 uppercase">
+                    Transfer reference
                   </th>
                   <th className="px-5 py-4 text-xs font-bold tracking-wider text-center text-gray-500 uppercase">
                     Status
@@ -213,27 +237,76 @@ const AdminVendorSettlements = () => {
                     <td className="px-5 py-4 text-right text-gray-800">
                       {formatCurrency(item.commission)}
                     </td>
+                    <td className="px-5 py-4 text-right text-gray-800">
+                      {formatCurrency(
+                        Number(item.gatewayFeePaise || 0) / 100 +
+                          (item.attempts || []).reduce(
+                            (sum, attempt) =>
+                              sum + Number(attempt.routeFeePaise || 0) / 100,
+                            0,
+                          ),
+                      )}
+                    </td>
                     <td className="px-5 py-4 font-bold text-right text-gray-900">
-                      {formatCurrency(item.netPayable)}
+                      {formatCurrency(
+                        item.netPayablePaise == null
+                          ? item.netPayable
+                          : item.netPayablePaise / 100,
+                      )}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-xs text-gray-600">
+                      {item.transferId ||
+                        item.attempts?.at(-1)?.transferId ||
+                        "Not assigned"}
                     </td>
                     <td className="px-5 py-4 text-center">
                       <span
                         className={`inline-block px-3 py-1 rounded-full text-[10px] font-bold ${statusColors[item.status] || "bg-gray-100"}`}
                       >
                         {item.status?.toUpperCase()}
+                        {(item.failureReason || item.holdCode) && (
+                          <span className="mt-1 block max-w-48 text-[10px] font-normal normal-case text-gray-500">
+                            {item.failureReason || item.holdCode}
+                          </span>
+                        )}
                       </span>
                     </td>
                     <td className="px-5 py-4 text-right">
-                      {["eligible", "failed"].includes(item.status) ? (
-                        <button
-                          onClick={() => handleProcess(item._id)}
-                          className="px-4 py-1.5 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition"
-                        >
-                          {item.status === "failed" ? "Retry" : "Process"}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-gray-400">—</span>
-                      )}
+                      <div className="flex justify-end gap-2">
+                        {["eligible", "failed", "held"].includes(item.status) && (
+                          <button
+                            onClick={() => handleProcess(item._id)}
+                            className="px-3 py-1.5 text-xs font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition"
+                          >
+                            {item.status === "failed" ? "Retry" : "Process"}
+                          </button>
+                        )}
+                        {[
+                          "processing",
+                          "paid",
+                          "reversed",
+                          "partially_reversed",
+                        ].includes(item.status) && (
+                          <button
+                            onClick={() => handleReconcile(item._id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition"
+                          >
+                            <RotateCw className="h-3 w-3" />
+                            Reconcile
+                          </button>
+                        )}
+                        {![
+                          "eligible",
+                          "failed",
+                          "held",
+                          "processing",
+                          "paid",
+                          "reversed",
+                          "partially_reversed",
+                        ].includes(item.status) && (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

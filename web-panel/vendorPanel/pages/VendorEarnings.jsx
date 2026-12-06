@@ -339,14 +339,15 @@ export default function VendorEarnings() {
             Settlement ledger
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Commission and refund totals are based on this vendor’s recorded transactions.
+            Gateway fees are recorded separately and are absorbed by FoodMitra, not deducted from vendor payable.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           {[
             ["Gross sales", settlementMetrics.grossSales],
             ["Platform commission", settlementMetrics.platformCommission],
             ["Refund deductions", settlementMetrics.refundDeductions],
+            ["Gateway / Route fees paid by FoodMitra", settlementMetrics.gatewayFees],
             ["Pending settlement", settlementMetrics.pending],
             ["Paid settlements", settlementMetrics.paid],
           ].map(([label, amount]) => (
@@ -371,13 +372,15 @@ export default function VendorEarnings() {
           </div>
           {settlementData?.recent?.length ? (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] text-left text-xs">
+              <table className="w-full min-w-[780px] text-left text-xs">
                 <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-400">
                   <tr>
                     <th className="px-4 py-3">Order</th>
                     <th className="px-4 py-3 text-right">Gross</th>
                     <th className="px-4 py-3 text-right">Commission</th>
                     <th className="px-4 py-3 text-right">Refund deduction</th>
+                    <th className="px-4 py-3 text-right">Payment gateway fee</th>
+                    <th className="px-4 py-3 text-right">Route transfer fee</th>
                     <th className="px-4 py-3 text-right">Net payable</th>
                     <th className="px-4 py-3">Status</th>
                   </tr>
@@ -398,6 +401,18 @@ export default function VendorEarnings() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         {formatSettlementCurrency(settlement.vendorRefundAmount)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {settlement.gatewayFeePaise == null
+                          ? "Not recorded"
+                          : formatSettlementCurrency(
+                              settlement.gatewayFeePaise / 100,
+                            )}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {formatSettlementCurrency(
+                          Number(settlement.routeFeePaise || 0) / 100,
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right font-bold text-slate-900">
                         {formatSettlementCurrency(settlement.netPayable)}

@@ -26,6 +26,12 @@ export const DEFAULT_FINANCIAL_SETTINGS = Object.freeze({
     rateBps: 0,
     fixedPaise: 0,
   },
+  roomReservationCommission: {
+    enabled: false,
+    type: "percentage",
+    rateBps: 0,
+    fixedPaise: 0,
+  },
   packagingFeePaise: 1000,
   riderBaseDeliveryPaise: 0,
   riderPerKmPaise: 0,
@@ -55,7 +61,11 @@ export const validateFinancialSettings = (settings) => {
   if (!settings?.foodOrderCommission) {
     normalized.foodOrderCommission.rateBps = normalized.vendorCommissionBps;
   }
-  for (const key of ["tableReservationCommission", "eventBookingCommission"]) {
+  for (const key of [
+    "tableReservationCommission",
+    "eventBookingCommission",
+    "roomReservationCommission",
+  ]) {
     normalized[key] = {
       ...DEFAULT_FINANCIAL_SETTINGS[key],
       ...(settings?.[key] || {}),
@@ -96,6 +106,7 @@ export const validateFinancialSettings = (settings) => {
     ["foodOrderCommission", normalized.foodOrderCommission],
     ["tableReservationCommission", normalized.tableReservationCommission],
     ["eventBookingCommission", normalized.eventBookingCommission],
+    ["roomReservationCommission", normalized.roomReservationCommission],
   ]) {
     const unknownRuleFields = Object.keys(settings?.[field] || {}).filter(
       (key) => !["enabled", "type", "rateBps", "fixedPaise"].includes(key),

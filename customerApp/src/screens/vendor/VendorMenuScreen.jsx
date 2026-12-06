@@ -1,7 +1,18 @@
 import AppText from '../../components/common/AppText';
 import AppTextInput from '../../components/common/AppTextInput';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
-import { View, FlatList, Image, StyleSheet, StatusBar, ActivityIndicator, Pressable, TouchableOpacity, RefreshControl, Alert } from "react-native";
+import {
+  View,
+  FlatList,
+  Image,
+  StyleSheet,
+  StatusBar,
+  ActivityIndicator,
+  Pressable,
+  TouchableOpacity,
+  RefreshControl,
+  Alert,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
@@ -175,12 +186,21 @@ export default function VendorMenuScreen({ navigation, route }) {
       vendorRequestController.current = controller;
       const requestId = ++vendorRequestId.current;
       if (!vendorId) {
+        setCategories([]);
+        setSelectedCategoryId(null);
+        setItems([]);
         setLoading(false);
         return;
       }
       try {
-        if (showLoading) setLoading(true);
-        else setRefreshing(true);
+        if (showLoading) {
+          setLoading(true);
+          setCategories([]);
+          setSelectedCategoryId(null);
+          setItems([]);
+        } else {
+          setRefreshing(true);
+        }
 
         let vendorData;
         if (vendorType === 'tiffinHouse') {
@@ -367,6 +387,7 @@ export default function VendorMenuScreen({ navigation, route }) {
   const activeCategory = useMemo(() => {
     return categories.find(c => (c.id || c._id) === selectedCategoryId);
   }, [categories, selectedCategoryId]);
+
 
   const renderCategory = ({ item }) => {
     const catId = item.id || item._id;
@@ -727,7 +748,6 @@ export default function VendorMenuScreen({ navigation, route }) {
         onEndReached={loadMoreItems}
         onEndReachedThreshold={0.4}
       />
-
       <FloatingCartBar />
     </SafeAreaView>
   );

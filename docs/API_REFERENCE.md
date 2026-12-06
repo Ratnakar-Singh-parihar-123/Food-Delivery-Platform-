@@ -55,11 +55,16 @@ Admin + `Perm(payments:read)` and `Perm(payments:manage)` for mutations:
 
 - `POST /event-settlements/:settlementId/approve`, `/process`, `/cancel`
 - `POST /vendor-settlements/:settlementId/process`
+- `POST /vendor-settlements/:settlementId/reconcile`
 - `POST /rider-payouts/:payoutId/approve`, `/process`
 - `POST /rider-cash-remittances/:remittanceId/confirm`, `/reject`
 - `POST /refunds/:refundId/approve`, `/reject`
 
 Sources: `server/routes/adminPaymentRoutes.js` → `server/controllers/adminPaymentController.js`, `server/controllers/eventSettlementController.js`.
+
+Food settlement processing uses Razorpay Route payment-bound transfers and requires explicit Route activation. Reconciliation fetches the transfer list for the captured payment; it never retries an ambiguous transfer.
+
+Under `/admin/vendors`, `PATCH /:vendorId/linked-account` (or `?entityType=tiffinHouse`) associates and fetches the Razorpay account to verify the provider reference, Route activation, settlement account, and bank verification. A frontend-supplied verification boolean is not accepted.
 
 ### Financial configuration — `/admin/financial-config`
 

@@ -136,7 +136,7 @@ export default function AddressesScreen({ navigation, route }) {
   }, [hideToast, toastOpacity, toastTranslateY]);
 
   // ─── Modal animations ────────────────────────────────────
-  const openModalAnimation = () => {
+  const openModalAnimation = useCallback(() => {
     modalTranslateY.setValue(-700);
     backdropOpacity.setValue(0);
     setModalVisible(true);
@@ -157,7 +157,7 @@ export default function AddressesScreen({ navigation, route }) {
         }),
       ]).start();
     });
-  };
+  }, [backdropOpacity, modalTranslateY]);
 
   const closeModal = callback => {
     Animated.parallel([
@@ -293,7 +293,7 @@ export default function AddressesScreen({ navigation, route }) {
   };
 
   // ─── Modal open/close ────────────────────────────────────
-  const openAddModal = () => {
+  const openAddModal = useCallback(locationDraft => {
     setEditingId(null);
     setForm({
       ...EMPTY_FORM,
@@ -301,10 +301,18 @@ export default function AddressesScreen({ navigation, route }) {
         customerProfile?.lastName || ''
       }`.trim(),
       phone: customerProfile?.phone || '',
+      ...locationDraft,
     });
     setErrors({});
     openModalAnimation();
-  };
+  }, [customerProfile, openModalAnimation]);
+
+  useEffect(() => {
+    const locationDraft = route.params?.locationDraft;
+    if (!locationDraft) return;
+    openAddModal(locationDraft);
+    navigation.setParams({ locationDraft: null });
+  }, [navigation, openAddModal, route.params?.locationDraft]);
 
   const openEditModal = address => {
     setEditingId(address.id);

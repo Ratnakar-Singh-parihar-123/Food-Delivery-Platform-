@@ -78,8 +78,8 @@ export const getCustomerOrders = async (params = {}, config = {}) => {
 };
 
 // ─── Order Details ────────────────────────────────────────
-export const getOrderDetails = async orderId => {
-  const response = await api.get(`/orders/${orderId}`);
+export const getOrderDetails = async (orderId, config = {}) => {
+  const response = await api.get(`/orders/${orderId}`, config);
   return response.data;
 };
 
@@ -142,6 +142,48 @@ export const getMyTableBookings = async (params = {}, config = {}) => {
 export const cancelTableBooking = async bookingId => {
   const response = await api.patch(
     `/table-bookings/${bookingId}/cancel`,
+  );
+  return response.data;
+};
+
+export const getRoomAvailability = async (vendorId, params = {}) => {
+  const response = await api.get(
+    `/room-reservations/vendors/${vendorId}/availability`,
+    { params },
+  );
+  return response.data;
+};
+
+export const createRoomReservation = async (payload, idempotencyKey) => {
+  const response = await api.post('/room-reservations', payload, {
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {},
+  });
+  return response.data;
+};
+
+export const createRoomReservationPaymentOrder = async reservationId => {
+  const response = await api.post(
+    `/room-reservations/${reservationId}/payment-order`,
+  );
+  return response.data;
+};
+
+export const verifyRoomReservationPayment = async (reservationId, payload) => {
+  const response = await api.post(
+    `/room-reservations/${reservationId}/verify-payment`,
+    payload,
+  );
+  return response.data;
+};
+
+export const getMyRoomReservations = async params => {
+  const response = await api.get('/room-reservations/mine', { params });
+  return response.data;
+};
+
+export const cancelRoomReservation = async reservationId => {
+  const response = await api.patch(
+    `/room-reservations/${reservationId}/cancel`,
   );
   return response.data;
 };

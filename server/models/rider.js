@@ -251,6 +251,7 @@ const riderSchema = new mongoose.Schema(
       paidOut: { type: Number, default: 0, min: 0 },
     },
     cashOutstandingPaise: { type: Number, min: 0, default: 0 },
+    cashReservedPaise: { type: Number, min: 0, default: 0 },
     cashCollectedPaise: { type: Number, min: 0, default: 0 },
     cashRemittancePendingPaise: { type: Number, min: 0, default: 0 },
 

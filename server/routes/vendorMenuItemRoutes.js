@@ -13,8 +13,15 @@ import {
 } from "../middleware/vendorAuth.js";
 
 import { uploadVendorMenu } from "../middleware/vendorUpload.js";
+import {
+  invalidateAfterSuccessfulResponse,
+  invalidateVendorMenuCache,
+} from "../services/redisCache.js";
 
 const router = express.Router({ mergeParams: true });
+const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
+  invalidateVendorMenuCache(req.vendor?._id || req.params.vendorId),
+);
 
 // ==============================
 // Public Routes
@@ -34,12 +41,17 @@ router.use(protectVendor);
 router.use(requireApprovedVendor);
 
 // Add menu item
-router.post("/", uploadVendorMenu, addMenuItem);
+router.post("/", uploadVendorMenu, invalidateVendorDataOnSuccess, addMenuItem);
 
 // Update menu item
-router.put("/:itemId", uploadVendorMenu, updateMenuItem);
+router.put(
+  "/:itemId",
+  uploadVendorMenu,
+  invalidateVendorDataOnSuccess,
+  updateMenuItem,
+);
 
 // Delete menu item
-router.delete("/:itemId", deleteMenuItem);
+router.delete("/:itemId", invalidateVendorDataOnSuccess, deleteMenuItem);
 
 export default router;

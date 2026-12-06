@@ -11,12 +11,7 @@ import {
   getVendorLinkedAccountApi,
   updateVendorLinkedAccountApi,
 } from "../../../src/api/adminApi";
-import {
-  AdminPageHeader,
-  fmBtnPrimary,
-  fmBtnSecondary,
-  fmInputClass,
-} from "../../components/ui/AdminUI";
+import { AdminPageHeader } from "../../components/ui/AdminUI";
 
 export default function AdminVendorAccounts() {
   const [entityType, setEntityType] = useState("vendor");
@@ -25,7 +20,6 @@ export default function AdminVendorAccounts() {
   const [clearAccount, setClearAccount] = useState(false);
   const [reason, setReason] = useState("");
   const [status, setStatus] = useState(null);
-  const [providerVerified, setProviderVerified] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -41,7 +35,6 @@ export default function AdminVendorAccounts() {
       );
       const data = response?.data;
       setStatus(data);
-      setProviderVerified(Boolean(data?.providerVerified));
     } catch (requestError) {
       setError(
         requestError?.response?.data?.message ||
@@ -65,14 +58,17 @@ export default function AdminVendorAccounts() {
     event.preventDefault();
     setError("");
     setSuccess("");
+    if (!clearAccount && !accountId.trim()) {
+      setError("Enter the Razorpay Route linked-account ID to verify.");
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
-        providerVerified,
+        accountId: clearAccount ? "" : accountId.trim(),
+        clearAccount,
         reason: reason.trim(),
       };
-      if (clearAccount) payload.accountId = "";
-      else if (accountId.trim()) payload.accountId = accountId.trim();
       const response = await updateVendorLinkedAccountApi(
         vendorId.trim(),
         payload,
@@ -170,9 +166,15 @@ export default function AdminVendorAccounts() {
             <p className="mt-1 text-sm text-slate-500">
               Account: {status.accountConfigured ? "Configured" : "Not configured"}{" "}
               · Provider verification:{" "}
-              {status.providerVerified ? "Verified" : "Not verified"} · Bank
-              details: {status.bankVerified ? "Verified" : "Not verified"}
+              {status.providerVerified ? "Verified" : "Not verified"} · Route:{" "}
+              {status.routeStatus || "not submitted"} · Bank details:{" "}
+              {status.bankVerified ? "Verified" : "Not verified"}
             </p>
+            {status.routeStatusReason && (
+              <p className="mt-2 text-sm text-slate-600">
+                {status.routeStatusReason}
+              </p>
+            )}
           </div>
           <form onSubmit={saveAccount} className="space-y-5">
             <label className="block space-y-1.5 text-sm font-medium text-slate-700">
@@ -192,25 +194,19 @@ export default function AdminVendorAccounts() {
                   setClearAccount(event.target.checked);
                   if (event.target.checked) {
                     setAccountId("");
-                    setProviderVerified(false);
                   }
                 }}
                 className="mt-0.5 h-4 w-4 accent-red-600"
               />
-              Remove the configured linked account
+              Remove the configured linked account and block future settlements
             </label>
-            <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              <input
-                type="checkbox"
-                checked={providerVerified}
-                onChange={(event) => setProviderVerified(event.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-orange-600"
-              />
-              <span>
-                Provider onboarding and account ownership were verified outside
-                this system. This flag gates settlement transfers.
-              </span>
-            </label>
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              Saving an account ID fetches it from Razorpay and checks its
+              vendor reference, Route activation, settlement-account
+              verification, and creation time. Provider KYC onboarding must be
+              completed through Razorpay; this panel cannot mark it verified
+              manually.
+            </p>
             <label className="block space-y-1.5 text-sm font-medium text-slate-700">
               <span>Audit reason</span>
               <input
@@ -236,7 +232,11 @@ export default function AdminVendorAccounts() {
               className="inline-flex items-center gap-2 rounded-xl bg-orange-600 px-5 py-3 font-semibold text-white hover:bg-orange-700 disabled:opacity-60"
             >
               {saving && <LoaderCircle className="h-4 w-4 animate-spin" />}
-              {saving ? "Saving…" : "Save payout account"}
+              {saving
+                ? "Verifying…"
+                : clearAccount
+                  ? "Remove payout account"
+                  : "Verify & save payout account"}
             </button>
           </form>
         </section>

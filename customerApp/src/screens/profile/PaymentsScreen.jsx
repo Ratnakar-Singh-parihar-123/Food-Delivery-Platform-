@@ -36,7 +36,6 @@ const EMPTY_CARD_FORM = {
   cardNumber: '',
   holderName: '',
   expiry: '',
-  cvv: '',
 };
 
 export default function PaymentsScreen({ navigation }) {
@@ -252,10 +251,6 @@ export default function PaymentsScreen({ navigation }) {
       nextErrors.expiry = 'Please enter a valid expiry date in MM/YY format.';
     }
 
-    if (!editingId && cardForm.cvv.length !== 3) {
-      nextErrors.cvv = 'Please enter a valid 3-digit CVV.';
-    }
-
     setErrors(nextErrors);
 
     return Object.keys(nextErrors).length === 0;
@@ -365,7 +360,7 @@ export default function PaymentsScreen({ navigation }) {
       <ScreenHeader
         navigation={navigation}
         title="Payments"
-        subtitle={`${payments.length} payment methods available`}
+        subtitle={`${savedPayments.length} local shortcuts`}
       />
 
       <ScrollView
@@ -388,7 +383,7 @@ export default function PaymentsScreen({ navigation }) {
             <View style={styles.walletContent}>
               <AppText style={styles.walletLabel}>Payment methods</AppText>
               <AppText style={styles.walletBalance}>
-                Manage your saved payment methods
+                Payment options are selected during checkout
               </AppText>
             </View>
           </View>
@@ -397,30 +392,34 @@ export default function PaymentsScreen({ navigation }) {
 
           <View style={styles.walletInfo}>
             <Ionicons
-              name="shield-checkmark-outline"
+              name="information-circle-outline"
               size={15}
               color={COLORS.onImage}
             />
 
             <AppText style={styles.walletInfoText}>
-              Add or update payment methods for future checkouts
+              Shortcuts here are stored locally and are not used to process checkout payments.
             </AppText>
           </View>
         </View>
 
         <View style={styles.sectionHeader}>
           <View>
-            <AppText style={styles.sectionTitle}>Saved methods</AppText>
+            <AppText style={styles.sectionTitle}>Saved shortcuts</AppText>
 
             <AppText style={styles.sectionSubtitle}>
-              Choose how you prefer to pay at checkout
+              Local display preferences only; checkout uses its own payment flow.
             </AppText>
           </View>
 
           <View style={styles.secureBadge}>
-            <Ionicons name="lock-closed" size={13} color={COLORS.success} />
+            <Ionicons
+              name="phone-portrait-outline"
+              size={13}
+              color={COLORS.primary}
+            />
 
-            <AppText style={styles.secureBadgeText}>SECURE</AppText>
+            <AppText style={styles.secureBadgeText}>LOCAL ONLY</AppText>
           </View>
         </View>
 
@@ -455,7 +454,7 @@ export default function PaymentsScreen({ navigation }) {
                           color={COLORS.success}
                         />
 
-                        <AppText style={styles.primaryBadgeText}>Primary</AppText>
+                        <AppText style={styles.primaryBadgeText}>Preferred here</AppText>
                       </View>
                     ) : null}
                   </View>
@@ -487,7 +486,7 @@ export default function PaymentsScreen({ navigation }) {
                       color={COLORS.primary}
                     />
 
-                    <AppText style={styles.primaryButtonText}>Set primary</AppText>
+                    <AppText style={styles.primaryButtonText}>Set preference</AppText>
                   </Pressable>
                 ) : (
                   <View style={styles.paymentStatus}>
@@ -495,7 +494,7 @@ export default function PaymentsScreen({ navigation }) {
                       name={
                         payment.type === 'cod'
                           ? 'cash-outline'
-                          : 'shield-checkmark-outline'
+                          : 'star-outline'
                       }
                       size={15}
                       color={
@@ -506,7 +505,7 @@ export default function PaymentsScreen({ navigation }) {
                     <AppText style={styles.paymentStatusText}>
                       {payment.type === 'cod'
                         ? 'Available on eligible orders'
-                        : 'Preferred method'}
+                        : 'Preferred on this device'}
                     </AppText>
                   </View>
                 )}
@@ -560,10 +559,10 @@ export default function PaymentsScreen({ navigation }) {
           </View>
 
           <View style={styles.addPaymentContent}>
-            <AppText style={styles.addPaymentTitle}>Add payment method</AppText>
+            <AppText style={styles.addPaymentTitle}>Add local shortcut</AppText>
 
             <AppText style={styles.addPaymentSubtitle}>
-              Securely save your cards or UPI for faster checkout
+              This shortcut will not prefill or charge at checkout
             </AppText>
           </View>
 
@@ -576,13 +575,14 @@ export default function PaymentsScreen({ navigation }) {
 
         <View style={styles.securityNote}>
           <Ionicons
-            name="shield-checkmark-outline"
+            name="information-circle-outline"
             size={20}
-            color={COLORS.success}
+            color={COLORS.primary}
           />
 
           <AppText style={styles.securityNoteText}>
-            FoodMitra never stores your complete CVV or shares your payment credentials.
+            Only a UPI ID or masked card details are saved on this device. They
+            are not tokenized or sent to a payment provider.
           </AppText>
         </View>
       </ScrollView>
@@ -624,7 +624,7 @@ export default function PaymentsScreen({ navigation }) {
             <SafeAreaView style={styles.modalSafeArea} edges={['top']}>
               <View style={styles.modalHeader}>
                 <View>
-                  <AppText style={styles.modalEyebrow}>SECURE PAYMENT</AppText>
+                  <AppText style={styles.modalEyebrow}>LOCAL DISPLAY ONLY</AppText>
 
                   <AppText style={styles.modalTitle}>{modalTitle}</AppText>
                 </View>
@@ -751,7 +751,7 @@ export default function PaymentsScreen({ navigation }) {
                       />
 
                       <AppText style={styles.infoBoxText}>
-                        UPI ID verify karne ke baad payment method save hoga.
+                        This UPI ID is stored locally and is not verified or used at checkout.
                       </AppText>
                     </View>
                   </>
@@ -798,33 +798,12 @@ export default function PaymentsScreen({ navigation }) {
                         />
                       </View>
 
-                      <View style={styles.halfField}>
-                        <FormInput
-                          icon="lock-closed-outline"
-                          label="CVV"
-                          placeholder="•••"
-                          value={cardForm.cvv}
-                          error={errors.cvv}
-                          keyboardType="number-pad"
-                          maxLength={3}
-                          secureTextEntry
-                          onChangeText={value =>
-                            updateCardForm('cvv', value.replace(/[^0-9]/g, ''))
-                          }
-                        />
-                      </View>
                     </View>
 
                     <View style={styles.infoBox}>
-                      <Ionicons
-                        name="lock-closed-outline"
-                        size={17}
-                        color={COLORS.success}
-                      />
-
                       <AppText style={styles.infoBoxText}>
-                        CVV sirf verification ke liye use hoga aur save nahi
-                        kiya jayega.
+                        Only the final four card digits and expiry are stored
+                        locally. Do not enter a CVV here.
                       </AppText>
                     </View>
                   </>

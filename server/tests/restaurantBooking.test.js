@@ -109,6 +109,43 @@ const testVendorScheduleValidation = () => {
   );
 };
 
+const testConfiguredTablesValidateCapacityAndUniqueness = () => {
+  const schedule = validateVendorSchedule({
+    days: ["friday"],
+    maxGuests: 12,
+    maxDaysInAdvance: 30,
+    blockedDates: [],
+    slots: [{ label: "Dinner", startTime: "18:00", endTime: "20:00", capacity: 10 }],
+    tables: [
+      {
+        identifier: "T1",
+        type: "Patio",
+        capacity: 4,
+        bookingDurationMinutes: 90,
+        minimumGuests: 2,
+        minimumSpendPaise: 10000,
+      },
+    ],
+  });
+  assert.equal(schedule.tables[0].capacity, 4);
+  assert.equal(schedule.tables[0].minimumSpendPaise, 10000);
+  assert.throws(
+    () =>
+      validateVendorSchedule({
+        days: ["friday"],
+        maxGuests: 12,
+        maxDaysInAdvance: 30,
+        blockedDates: [],
+        slots: [{ label: "Dinner", startTime: "18:00", endTime: "20:00", capacity: 10 }],
+        tables: [
+          { identifier: "T1", type: "Patio", capacity: 4 },
+          { identifier: "t1", type: "Indoor", capacity: 2 },
+        ],
+      }),
+    /identifiers must be unique/,
+  );
+};
+
 const testFeaturePermissionsAndReservationIndexes = () => {
   assert.equal(adminHasPermission({ role: "super_admin" }, "features:manage"), true);
   assert.equal(adminHasPermission({ role: "operations_admin" }, "features:manage"), false);
@@ -134,5 +171,6 @@ const testFeaturePermissionsAndReservationIndexes = () => {
 testFeatureIsDisabledUnlessAdminActivationIsCurrent();
 testDateValidationUsesIndiaLocalCalendarDays();
 testVendorScheduleValidation();
+testConfiguredTablesValidateCapacityAndUniqueness();
 testFeaturePermissionsAndReservationIndexes();
 console.log("Restaurant booking validation tests passed");

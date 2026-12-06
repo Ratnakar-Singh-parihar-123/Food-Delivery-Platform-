@@ -9,7 +9,7 @@ export const socket = io(SOCKET_BASE, {
   autoConnect: false,
   reconnection: true,
   reconnectionDelay: 1000,
-  reconnectionAttempts: 5,
+  reconnectionAttempts: Infinity,
 });
 
 export const connectCustomerSocket = async token => {

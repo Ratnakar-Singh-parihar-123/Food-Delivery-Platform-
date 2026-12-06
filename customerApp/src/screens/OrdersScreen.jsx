@@ -22,7 +22,7 @@ import { useOrderBadge } from '../context/OrderBadgeContext.jsx';
 import { useAppTheme } from '../theme/ThemeContext';
 import EmptyState from '../components/EmptyState';
 import ImageWithFallback from '../components/common/ImageWithFallback';
-import { getFoodItemImageUri, resolveFoodItemImage } from '../utils/foodImageHelper';
+import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
 import { getOrderCardSummary } from '../utils/orderSummary';
 
 const ORDER_PAGE_SIZE = 20;
@@ -50,7 +50,7 @@ const formatOrderDate = raw => {
 /**
  * Resolves a food image from an order item, which may have different structure
  * than menu items. Tries multiple paths including menuItemId (populated) and
- * various image field names before falling back to resolveFoodItemImage.
+ * various image field names before showing the neutral image placeholder.
  */
 const getOrderItemImage = item => {
   if (!item) return null;
@@ -78,16 +78,11 @@ const getOrderItemImage = item => {
   ];
   for (const path of extraPaths) {
     if (typeof path === 'string' && path.trim()) {
-      const { buildImageUrl } = require('../utils/foodImageHelper');
       return buildImageUrl(path.trim());
     }
   }
 
-  // Final fallback: use item name to get a category-appropriate image
-  return resolveFoodItemImage({
-    name: item.name || item.menuItemId?.name || '',
-    ...item,
-  });
+  return null;
 };
 
 // ─── Animated Order Card ────────────────────────────────────────────────────

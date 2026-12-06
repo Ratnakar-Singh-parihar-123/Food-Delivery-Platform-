@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import Vendor from "../models/vendor.js";
 import TiffinHouse from "../models/TiffinHouse.js";
 import Tiffin from "../models/Tiffin.js";
@@ -12,6 +14,8 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import { getCustomerCoverImage } from "../services/vendorGalleryService.js";
+import { fetchRouteLinkedAccount } from "../services/razorpayRouteService.js";
+import { resolveVendorRegistrationDocumentPath } from "../utils/vendorRegistrationDocuments.js";
 import axios from "axios";
 // ... (existing imports and code remain unchanged)
 
@@ -63,6 +67,53 @@ const notifyVendorApprovalChange = async (vendor, admin, status, message) => {
 };
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const privateRegistrationDocumentFields = new Set([
+  "fssaiCertificate",
+  "ownerIdProof",
+  "panCard",
+]);
+
+export const getVendorRegistrationDocument = asyncHandler(async (req, res) => {
+  const { vendorId, field } = req.params;
+  if (!privateRegistrationDocumentFields.has(field)) {
+    throw new ApiError(404, "Registration document not found");
+  }
+
+  const vendor = await Vendor.findById(vendorId).select(field).lean();
+  if (!vendor) {
+    throw new ApiError(404, "Vendor not found");
+  }
+
+  const filePath = resolveVendorRegistrationDocumentPath(vendor[field]);
+  if (!filePath) {
+    throw new ApiError(404, "Registration document not found");
+  }
+
+  let contents;
+  try {
+    contents = await readFile(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new ApiError(404, "Registration document not found");
+    }
+    throw error;
+  }
+
+  const contentType = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+  }[path.extname(filePath).toLowerCase()];
+
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `inline; filename="${path.basename(filePath)}"`,
+    "Content-Type": contentType || "application/octet-stream",
+  });
+  res.send(contents);
+});
 
 export const getVendorGalleryReviews = asyncHandler(async (req, res) => {
   const status = req.query.status || "pending";
@@ -1238,7 +1289,12 @@ export const updateVendorCommission = asyncHandler(async (req, res) => {
 });
 
 export const validateVendorCommissionOverrides = (value) => {
-  const allowedRules = ["foodOrders", "tableReservations", "eventBookings"];
+  const allowedRules = [
+    "foodOrders",
+    "tableReservations",
+    "eventBookings",
+    "roomReservations",
+  ];
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new ApiError(400, "Commission overrides must be an object");
   }
@@ -1250,6 +1306,7 @@ export const validateVendorCommissionOverrides = (value) => {
   }
   for (const key of allowedRules) {
     if (!Object.hasOwn(value, key)) {
+      if (key === "roomReservations") continue;
       throw new ApiError(400, `Commission override ${key} is required`);
     }
     const rule = value[key];
@@ -1401,47 +1458,84 @@ export const updateVendorLinkedAccount = asyncHandler(async (req, res) => {
   const entityType =
     req.query.entityType === "tiffinHouse" ? "tiffinHouse" : "vendor";
   const Entity = entityType === "tiffinHouse" ? TiffinHouse : Vendor;
-  const hasAccountId = Object.hasOwn(req.body || {}, "accountId");
   const accountId =
-    typeof req.body?.accountId === "string"
-      ? req.body.accountId.trim()
-      : hasAccountId
-        ? ""
-        : undefined;
-  const providerVerified = req.body?.providerVerified;
+    typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
+  const clearAccount = req.body?.clearAccount === true;
   const reason =
     typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
-  if (accountId && !/^acc_[A-Za-z0-9]+$/.test(accountId)) {
-    throw new ApiError(400, "A valid Razorpay linked-account ID is required");
+  if (Object.hasOwn(req.body || {}, "providerVerified")) {
+    throw new ApiError(
+      400,
+      "Provider verification is fetched from Razorpay and cannot be supplied by the client",
+    );
   }
-  if (typeof providerVerified !== "boolean") {
-    throw new ApiError(400, "providerVerified must be boolean");
+  if (
+    (clearAccount && accountId) ||
+    (!clearAccount && !/^acc_[A-Za-z0-9]+$/.test(accountId))
+  ) {
+    throw new ApiError(400, "A valid Razorpay linked-account ID is required");
   }
   const vendor = await Entity.findById(
     req.params.vendorId || req.params.tiffinHouseId,
-  ).select("+razorpayLinkedAccountId razorpayLinkedAccountVerified");
+  ).select(
+    "+razorpayLinkedAccountId razorpayLinkedAccountVerified bankDetails.isVerified",
+  );
   if (!vendor)
     throw new ApiError(
       404,
       `${entityType === "tiffinHouse" ? "Tiffin House" : "Vendor"} not found`,
     );
-  const nextAccountId = hasAccountId
-    ? accountId
-    : vendor.razorpayLinkedAccountId;
-  if (providerVerified && (!nextAccountId || reason.length < 5)) {
-    throw new ApiError(
-      400,
-      "A linked-account ID and verification reason are required",
-    );
+  if (reason.length < 5) {
+    throw new ApiError(400, "A verification note of at least five characters is required");
   }
 
+  let providerAccount = {
+    status: "not_submitted",
+    reason: "Linked account was removed by an administrator.",
+    createdAt: null,
+  };
+  if (!clearAccount) {
+    try {
+      providerAccount = await fetchRouteLinkedAccount(
+        accountId,
+        String(vendor._id),
+      );
+    } catch (error) {
+      if (/not associated with this vendor/i.test(error.message)) {
+        throw new ApiError(400, "Razorpay account reference does not match this vendor");
+      }
+      console.error("Razorpay linked-account verification failed:", {
+        entityType,
+        entityId: String(vendor._id),
+        errorName: error.name,
+        errorCode: error.code,
+      });
+      throw new ApiError(502, "Could not verify the linked account with Razorpay");
+    }
+  }
+  const bankVerified = vendor.bankDetails?.isVerified === true;
+  const routeStatus =
+    providerAccount.status === "verified" && !bankVerified
+      ? "pending"
+      : providerAccount.status;
+  const routeReason =
+    providerAccount.status === "verified" && !bankVerified
+      ? "Vendor bank details must be verified before settlements can be enabled."
+      : providerAccount.reason;
   const before = {
     accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
-    providerVerified: vendor.razorpayLinkedAccountVerified,
+    routeStatus: vendor.razorpayRouteStatus,
+    bankVerified,
   };
-  vendor.razorpayLinkedAccountId = nextAccountId;
+  vendor.razorpayLinkedAccountId = clearAccount ? "" : accountId;
   vendor.razorpayLinkedAccountVerified =
-    providerVerified && Boolean(nextAccountId);
+    routeStatus === "verified" && bankVerified;
+  vendor.razorpayRouteStatus = routeStatus;
+  vendor.razorpayRouteStatusReason = routeReason;
+  vendor.razorpayRouteCheckedAt = new Date();
+  vendor.razorpayRouteVerifiedAt =
+    vendor.razorpayLinkedAccountVerified ? new Date() : null;
+  vendor.razorpayRouteCreatedAt = providerAccount.createdAt;
   await vendor.save();
 
   await createAuditLog({
@@ -1460,17 +1554,28 @@ export const updateVendorLinkedAccount = asyncHandler(async (req, res) => {
     after: {
       accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
       providerVerified: vendor.razorpayLinkedAccountVerified,
+      routeStatus,
+      bankVerified,
     },
     req,
   });
   res.json({
     success: true,
-    message: `${entityType === "tiffinHouse" ? "Tiffin House" : "Vendor"} linked-account configuration updated`,
+    message: clearAccount
+      ? "Linked account removed; settlement transfers are disabled"
+      : vendor.razorpayLinkedAccountVerified
+        ? "Razorpay Route linked account verified"
+        : "Linked account saved; settlement eligibility remains pending",
     data: {
       entityId: vendor._id,
       entityType,
       accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
       providerVerified: vendor.razorpayLinkedAccountVerified,
+      routeStatus,
+      routeStatusReason: routeReason,
+      bankVerified,
+      checkedAt: vendor.razorpayRouteCheckedAt,
+      verifiedAt: vendor.razorpayRouteVerifiedAt,
     },
   });
 });
@@ -1489,7 +1594,7 @@ export const getVendorLinkedAccount = asyncHandler(async (req, res) => {
     req.params.vendorId || req.params.tiffinHouseId,
   )
     .select(
-      "+razorpayLinkedAccountId razorpayLinkedAccountVerified bankDetails.isVerified",
+      "+razorpayLinkedAccountId razorpayLinkedAccountVerified bankDetails.isVerified razorpayRouteStatus razorpayRouteStatusReason razorpayRouteCheckedAt razorpayRouteVerifiedAt",
     )
     .lean();
   if (!vendor)
@@ -1505,6 +1610,10 @@ export const getVendorLinkedAccount = asyncHandler(async (req, res) => {
       vendorName: vendor.businessName,
       accountConfigured: Boolean(vendor.razorpayLinkedAccountId),
       providerVerified: Boolean(vendor.razorpayLinkedAccountVerified),
+      routeStatus: vendor.razorpayRouteStatus,
+      routeStatusReason: vendor.razorpayRouteStatusReason,
+      checkedAt: vendor.razorpayRouteCheckedAt,
+      verifiedAt: vendor.razorpayRouteVerifiedAt,
       bankVerified: Boolean(vendor.bankDetails?.isVerified),
     },
   });

@@ -13,6 +13,7 @@ import {
   getServiceAreas,
 } from "../controllers/adminDashboardController.js";
 import { protectAdmin } from "../middleware/adminAuth.js";
+import { getRedisCacheStatus } from "../services/redisCache.js";
 
 const router = express.Router();
 
@@ -30,5 +31,8 @@ router.get("/pending/vendors", getPendingVendors);
 router.get("/pending/riders", getPendingRiders);
 router.get("/support/tickets", getSupportTickets);
 router.get("/service/areas", getServiceAreas);
+router.get("/cache/status", (req, res) =>
+  res.json({ success: true, data: getRedisCacheStatus() }),
+);
 
 export default router;

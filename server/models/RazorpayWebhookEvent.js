@@ -10,6 +10,8 @@ const webhookEventSchema = new mongoose.Schema(
       default: "processing",
     },
     failureReason: { type: String, default: "" },
+    attempts: { type: Number, min: 0, default: 1 },
+    leaseExpiresAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false },
 );

@@ -1,9 +1,12 @@
 import AppText from '../../components/common/AppText';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
+  Animated,
+  BackHandler,
   View,
   Image,
   Modal,
+  Pressable,
   TouchableOpacity,
   StyleSheet,
   StatusBar,
@@ -137,6 +140,14 @@ export default function VendorDetailScreen({ navigation, route }) {
   const [activeGalleryIndex, setActiveGalleryIndex] = useState(0);
   const [galleryViewerVisible, setGalleryViewerVisible] = useState(false);
   const [autoSlidePaused, setAutoSlidePaused] = useState(false);
+  const [categoryDrawerVisible, setCategoryDrawerVisible] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState(null);
+  const mainScrollRef = useRef(null);
+  const categoryAnchorRef = useRef(null);
+  const categoryAnchorYRef = useRef(0);
+  const drawerTranslateX = useRef(new Animated.Value(420)).current;
+  const drawerOpacity = useRef(new Animated.Value(0)).current;
+  const categoriesButtonScale = useRef(new Animated.Value(1)).current;
   const requestSequence = useRef(0);
   const requestController = useRef(null);
   const galleryScrollRef = useRef(null);
@@ -169,6 +180,8 @@ export default function VendorDetailScreen({ navigation, route }) {
       requestController.current = controller;
       if (!vendorId) {
         setVendor(null);
+        setSelectedCategoryId(null);
+        setCategoryDrawerVisible(false);
         setLoading(false);
         setRefreshing(false);
         return;
@@ -182,16 +195,19 @@ export default function VendorDetailScreen({ navigation, route }) {
               params: { includeMenuItems: 'false' },
               signal: controller.signal,
             });
+        const meals = Array.isArray(response?.data?.meals)
+          ? response.data.meals
+          : [];
         const vendorData = isTiffinHouse
           ? {
               ...response?.data?.house,
-              availableMeals: response?.data?.meals?.length || 0,
-              categories: response?.data?.meals?.length
+              availableMeals: meals.length,
+              categories: meals.length
                 ? [
                     {
                       _id: 'available-meals',
                       name: 'Available Meals',
-                      items: response.data.meals,
+                      items: meals,
                     },
                   ]
                 : [],
@@ -202,6 +218,15 @@ export default function VendorDetailScreen({ navigation, route }) {
           !controller.signal.aborted
         ) {
           setVendor(vendorData);
+          const nextCategories = Array.isArray(vendorData.categories)
+            ? vendorData.categories
+            : [];
+          setSelectedCategoryId(
+            nextCategories.length
+              ? String(nextCategories[0].id || nextCategories[0]._id || '')
+              : null,
+          );
+          setCategoryDrawerVisible(false);
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -246,6 +271,47 @@ export default function VendorDetailScreen({ navigation, route }) {
       categoryId,
     });
   };
+
+  const closeCategoryDrawer = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(drawerTranslateX, {
+        toValue: Math.max(320, screenWidth * 0.82),
+        duration: 180,
+        useNativeDriver: true,
+      }),
+      Animated.timing(drawerOpacity, {
+        toValue: 0,
+        duration: 160,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setCategoryDrawerVisible(false));
+  }, [drawerOpacity, drawerTranslateX, screenWidth]);
+
+  const selectCategory = useCallback(
+    categoryId => {
+      setSelectedCategoryId(String(categoryId));
+      closeCategoryDrawer();
+      setTimeout(() => {
+        mainScrollRef.current?.scrollTo({
+          y: Math.max(categoryAnchorYRef.current - 12, 0),
+          animated: true,
+        });
+      }, 190);
+    },
+    [closeCategoryDrawer],
+  );
+
+  useEffect(() => {
+    if (!categoryDrawerVisible) return undefined;
+    const subscription = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        closeCategoryDrawer();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [categoryDrawerVisible, closeCategoryDrawer]);
 
   const onRefresh = useCallback(() => {
     fetchVendor(false);
@@ -488,7 +554,53 @@ export default function VendorDetailScreen({ navigation, route }) {
     : null;
   const phone = getPhoneNumber(vendor?.phone || vendor?.contactNumber);
 
-  const categories = vendor?.categories || [];
+  const categories = useMemo(
+    () =>
+      Array.isArray(vendor?.categories)
+        ? vendor.categories.filter(
+            category => category && typeof category === 'object',
+          )
+        : [],
+    [vendor?.categories],
+  );
+  const visibleCategories = useMemo(
+    () =>
+      categories
+        .map(category => ({
+          ...category,
+          id: category.id || category._id,
+          itemCount:
+            Number(category.itemCount) ||
+            (Array.isArray(category.items) ? category.items.length : 0),
+        }))
+        .filter(
+          category =>
+            category.id &&
+            category.name &&
+            (category.itemCount > 0 ||
+              (Array.isArray(category.items) && category.items.length > 0)),
+        ),
+    [categories],
+  );
+  const openCategoryDrawer = useCallback(() => {
+    if (!visibleCategories.length) return;
+    setCategoryDrawerVisible(true);
+    drawerTranslateX.setValue(Math.max(320, screenWidth * 0.82));
+    drawerOpacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(drawerTranslateX, {
+        toValue: 0,
+        tension: 70,
+        friction: 10,
+        useNativeDriver: true,
+      }),
+      Animated.timing(drawerOpacity, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [drawerOpacity, drawerTranslateX, screenWidth, visibleCategories.length]);
   const displayCategories =
     categories.map(category => category.name).filter(Boolean).join(' • ') ||
     (isTiffinHouse ? 'Home-style meals' : 'Menu details unavailable');
@@ -613,6 +725,7 @@ export default function VendorDetailScreen({ navigation, route }) {
       />
 
       <ScrollView
+        ref={mainScrollRef}
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={
@@ -1011,33 +1124,89 @@ export default function VendorDetailScreen({ navigation, route }) {
             </View>
           </View>
 
-          {/* Categories Pill Preview */}
-          {categories.length > 0 && (
-            <View style={styles.categorySection}>
-              <AppText style={styles.sectionHeading}>Menu Categories</AppText>
-              <View style={styles.categoriesPillContainer}>
-                {categories.map((cat, idx) => (
-                  <TouchableOpacity
-                    key={cat.id || cat._id || idx}
-                    style={styles.catPill}
-                    onPress={() => handleVisitMenu(cat.id || cat._id)}
-                    activeOpacity={0.7}
-                  >
-                    <AppText style={styles.catPillText}>{cat.name}</AppText>
-                    {(cat.itemCount ?? cat.items?.length ?? 0) > 0 ? (
-                      <View style={styles.catPillCount}>
-                        <AppText style={styles.catPillCountText}>
-                          {cat.itemCount ?? cat.items.length}
-                        </AppText>
-                      </View>
-                    ) : null}
-                  </TouchableOpacity>
-                ))}
+          {visibleCategories.length > 0 ? (
+            <View
+              ref={categoryAnchorRef}
+              onLayout={event => {
+                categoryAnchorYRef.current = event.nativeEvent.layout.y;
+              }}
+              style={styles.categoryNavigationAnchor}
+            >
+              <View style={styles.categoryNavigationCopy}>
+                <AppText style={styles.sectionHeading}>Explore the menu</AppText>
+                <AppText style={styles.categoryNavigationSubtitle}>
+                  Browse {visibleCategories.length}{' '}
+                  {visibleCategories.length === 1
+                    ? 'category'
+                    : 'categories'}
+                </AppText>
               </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open menu categories"
+                onPressIn={() => {
+                  Animated.spring(categoriesButtonScale, {
+                    toValue: 0.94,
+                    tension: 180,
+                    friction: 12,
+                    useNativeDriver: true,
+                  }).start();
+                }}
+                onPressOut={() => {
+                  Animated.spring(categoriesButtonScale, {
+                    toValue: 1,
+                    tension: 180,
+                    friction: 12,
+                    useNativeDriver: true,
+                  }).start();
+                }}
+                onPress={openCategoryDrawer}
+                style={({ pressed }) => [
+                  styles.categoryNavigationButton,
+                  pressed && styles.categoryNavigationButtonPressed,
+                ]}
+              >
+                <Animated.View
+                  style={{
+                    transform: [{ scale: categoriesButtonScale }],
+                  }}
+                >
+                  <Ionicons name="grid-outline" size={19} color="#FFFFFF" />
+                </Animated.View>
+                <AppText style={styles.categoryNavigationButtonText}>
+                  Categories
+                </AppText>
+                <View style={styles.categoryNavigationCount}>
+                  <AppText style={styles.categoryNavigationCountText}>
+                    {visibleCategories.length}
+                  </AppText>
+                </View>
+              </Pressable>
             </View>
-          )}
+          ) : null}
         </View>
       </ScrollView>
+
+      {visibleCategories.length ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open menu categories"
+          onPress={openCategoryDrawer}
+          style={({ pressed }) => [
+            styles.fixedCategoriesButton,
+            { bottom: Math.max(insets.bottom + 96, 112) },
+            pressed && styles.fixedCategoriesButtonPressed,
+          ]}
+        >
+          <Ionicons name="grid-outline" size={18} color="#FFFFFF" />
+          <AppText style={styles.fixedCategoriesButtonText}>Categories</AppText>
+          <View style={styles.fixedCategoriesCount}>
+            <AppText style={styles.fixedCategoriesCountText}>
+              {visibleCategories.length}
+            </AppText>
+          </View>
+        </Pressable>
+      ) : null}
 
       {/* Floating Bottom Menu Bar */}
       <View
@@ -1078,6 +1247,22 @@ export default function VendorDetailScreen({ navigation, route }) {
             <AppText style={styles.reservationButtonText}>Plan an event</AppText>
           </TouchableOpacity>
         ) : null}
+        {vendor.businessType === 'hotel' ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            onPress={() =>
+              navigation.navigate('RoomReservation', {
+                vendorId,
+                vendorName: businessName,
+              })
+            }
+            style={styles.reservationButton}
+            activeOpacity={0.82}
+          >
+            <Ionicons name="bed-outline" size={17} color={COLORS.primary} />
+            <AppText style={styles.reservationButtonText}>Book a room</AppText>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           style={styles.fullMenuButton}
           onPress={handleVisitMenu}
@@ -1099,6 +1284,150 @@ export default function VendorDetailScreen({ navigation, route }) {
           </LinearGradient>
         </TouchableOpacity>
       </View>
+
+      <Modal
+        visible={categoryDrawerVisible}
+        transparent
+        statusBarTranslucent
+        animationType="none"
+        onRequestClose={closeCategoryDrawer}
+      >
+        <View style={styles.categoryDrawerBackdrop}>
+          <Animated.View
+            style={[
+              StyleSheet.absoluteFillObject,
+              {
+                backgroundColor: 'rgba(15,23,42,0.42)',
+                opacity: drawerOpacity,
+              },
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close menu categories"
+              style={StyleSheet.absoluteFillObject}
+              onPress={closeCategoryDrawer}
+            />
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.categoryDrawer,
+              {
+                width: Math.min(360, Math.max(280, screenWidth * 0.82)),
+                paddingTop: insets.top + 12,
+                paddingBottom: Math.max(insets.bottom, 12),
+                transform: [{ translateX: drawerTranslateX }],
+              },
+            ]}
+          >
+            <View style={styles.categoryDrawerHeader}>
+              <View style={styles.categoryDrawerHeading}>
+                <AppText style={styles.categoryDrawerTitle}>
+                  Menu Categories
+                </AppText>
+                <AppText style={styles.categoryDrawerCount}>
+                  {visibleCategories.length}{' '}
+                  {visibleCategories.length === 1
+                    ? 'category'
+                    : 'categories'}
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close menu categories"
+                onPress={closeCategoryDrawer}
+                style={styles.categoryDrawerClose}
+              >
+                <Ionicons name="close" size={21} color={COLORS.title} />
+              </Pressable>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.categoryDrawerList}
+            >
+              {visibleCategories.map(category => {
+                const categoryId = String(category.id);
+                const isActive =
+                  String(selectedCategoryId) === categoryId;
+                const iconPath =
+                  category.icon?.image ||
+                  category.image ||
+                  (typeof category.icon === 'string' &&
+                  /^(https?:\/\/|\/|uploads\/|images\/)/i.test(
+                    category.icon,
+                  )
+                    ? category.icon
+                    : null);
+                const categoryImage = buildImageUrl(iconPath);
+
+                return (
+                  <Pressable
+                    key={categoryId}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${category.name}`}
+                    onPress={() => selectCategory(categoryId)}
+                    style={({ pressed }) => [
+                      styles.categoryDrawerItem,
+                      isActive && styles.categoryDrawerItemActive,
+                      pressed && styles.categoryDrawerItemPressed,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.categoryDrawerIcon,
+                        isActive && styles.categoryDrawerIconActive,
+                      ]}
+                    >
+                      {categoryImage ? (
+                        <Image
+                          source={{ uri: categoryImage }}
+                          style={styles.categoryDrawerIconImage}
+                        />
+                      ) : (
+                        <Ionicons
+                          name="restaurant-outline"
+                          size={20}
+                          color={isActive ? '#FFFFFF' : COLORS.primary}
+                        />
+                      )}
+                    </View>
+                    <View style={styles.categoryDrawerCopy}>
+                      <AppText
+                        numberOfLines={2}
+                        style={[
+                          styles.categoryDrawerItemName,
+                          isActive && styles.categoryDrawerItemNameActive,
+                        ]}
+                      >
+                        {category.name}
+                      </AppText>
+                      <AppText style={styles.categoryDrawerItemCount}>
+                        {category.itemCount}{' '}
+                        {category.itemCount === 1 ? 'item' : 'items'}
+                      </AppText>
+                    </View>
+                    {isActive ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={22}
+                        color={COLORS.primary}
+                      />
+                    ) : (
+                      <Ionicons
+                        name="chevron-forward"
+                        size={18}
+                        color={COLORS.subtle}
+                      />
+                    )}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Animated.View>
+        </View>
+      </Modal>
 
       <FloatingCartBar />
 
@@ -1795,44 +2124,185 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.muted,
       fontWeight: '500',
     },
-    // Categories
-    categorySection: {
-      gap: 12,
-      padding: 16,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: COLORS.border,
-      backgroundColor: COLORS.surface,
-    },
-    categoriesPillContainer: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-    },
-    catPill: {
+    categoryNavigationAnchor: {
+      minHeight: 78,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
-      backgroundColor: COLORS.surfaceSubtle,
-      paddingHorizontal: 15,
-      paddingVertical: 11,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
       borderRadius: 20,
+      backgroundColor: COLORS.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: COLORS.border,
     },
-    catPillText: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: COLORS.text,
-    },
-    catPillCount: {
-      backgroundColor: COLORS.surfaceSubtle,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 10,
-    },
-    catPillCountText: {
-      fontSize: 11,
-      fontWeight: '700',
+    categoryNavigationCopy: { flex: 1, marginRight: 10 },
+    categoryNavigationSubtitle: {
+      marginTop: 4,
       color: COLORS.muted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    categoryNavigationButton: {
+      minHeight: 48,
+      paddingHorizontal: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      borderRadius: 24,
+      backgroundColor: COLORS.primary,
+    },
+    categoryNavigationButtonPressed: { opacity: 0.78 },
+    categoryNavigationButtonText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    categoryNavigationCount: {
+      minWidth: 22,
+      height: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 11,
+      backgroundColor: 'rgba(255,255,255,0.22)',
+    },
+    categoryNavigationCountText: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    fixedCategoriesButton: {
+      position: 'absolute',
+      right: 16,
+      minHeight: 48,
+      paddingHorizontal: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      borderRadius: 24,
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.28)',
+      backgroundColor: COLORS.primary,
+      zIndex: 30,
+      elevation: 12,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.24,
+      shadowRadius: 12,
+    },
+    fixedCategoriesButtonPressed: { opacity: 0.78, transform: [{ scale: 0.96 }] },
+    fixedCategoriesButtonText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    fixedCategoriesCount: {
+      minWidth: 22,
+      height: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 11,
+      backgroundColor: 'rgba(255,255,255,0.22)',
+    },
+    fixedCategoriesCountText: {
+      color: '#FFFFFF',
+      fontSize: 11,
+      fontWeight: '900',
+    },
+    categoryDrawerBackdrop: {
+      flex: 1,
+      alignItems: 'flex-end',
+    },
+    categoryDrawer: {
+      height: '100%',
+      alignSelf: 'flex-end',
+      borderTopLeftRadius: 28,
+      borderBottomLeftRadius: 28,
+      backgroundColor: COLORS.surface,
+      shadowColor: '#000',
+      shadowOffset: { width: -8, height: 0 },
+      shadowOpacity: 0.24,
+      shadowRadius: 22,
+      elevation: 20,
+    },
+    categoryDrawerHeader: {
+      minHeight: 64,
+      paddingHorizontal: 16,
+      paddingBottom: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: COLORS.border,
+    },
+    categoryDrawerHeading: { flex: 1 },
+    categoryDrawerTitle: {
+      color: COLORS.title,
+      fontSize: 18,
+      fontWeight: '900',
+      letterSpacing: -0.2,
+    },
+    categoryDrawerCount: {
+      marginTop: 3,
+      color: COLORS.muted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    categoryDrawerClose: {
+      width: 42,
+      height: 42,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 21,
+      backgroundColor: COLORS.surfaceSubtle,
+    },
+    categoryDrawerList: {
+      paddingHorizontal: 12,
+      paddingTop: 14,
+      paddingBottom: 24,
+      gap: 8,
+    },
+    categoryDrawerItem: {
+      minHeight: 68,
+      paddingHorizontal: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: 'transparent',
+      backgroundColor: COLORS.background,
+    },
+    categoryDrawerItemActive: {
+      borderColor: COLORS.primaryBorder,
+      backgroundColor: isDark ? 'rgba(255,107,0,0.14)' : COLORS.primaryLight,
+    },
+    categoryDrawerItemPressed: { opacity: 0.72 },
+    categoryDrawerIcon: {
+      width: 46,
+      height: 46,
+      overflow: 'hidden',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      backgroundColor: COLORS.surface,
+    },
+    categoryDrawerIconActive: { backgroundColor: COLORS.primary },
+    categoryDrawerIconImage: {
+      width: '100%',
+      height: '100%',
+      resizeMode: 'cover',
+    },
+    categoryDrawerCopy: { flex: 1, marginHorizontal: 10 },
+    categoryDrawerItemName: {
+      color: COLORS.title,
+      fontSize: 13,
+      fontWeight: '800',
+      lineHeight: 18,
+    },
+    categoryDrawerItemNameActive: { color: COLORS.primary },
+    categoryDrawerItemCount: {
+      marginTop: 3,
+      color: COLORS.muted,
+      fontSize: 11,
+      fontWeight: '600',
     },
     // Sticky bottom bar
     stickyBottomBar: {

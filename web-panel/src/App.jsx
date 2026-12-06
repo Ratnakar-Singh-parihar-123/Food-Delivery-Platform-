@@ -38,6 +38,7 @@ import AdminApprovals from "../adminPanel/pages/AdminApprovals";
 import AdminVendors from "../adminPanel/pages/AdminVendors";
 import AdminTableBookings from "../adminPanel/pages/AdminTableBookings";
 import AdminEventBookings from "../adminPanel/pages/AdminEventBookings";
+import AdminRoomReservations from "../adminPanel/pages/AdminRoomReservations";
 import AdminFeatureSubscriptions from "../adminPanel/pages/AdminFeatureSubscriptions";
 import AdminRiders from "../adminPanel/pages/AdminRiders";
 import AdminCustomers from "../adminPanel/pages/AdminCustomers";
@@ -46,6 +47,7 @@ import AdminCategories from "../adminPanel/pages/AdminCategories";
 import VendorLayout from "./layouts/VendorLayout";
 import VendorDashboard from "../vendorPanel/pages/VendorDashboard";
 import VendorTableBookings from "../vendorPanel/pages/VendorTableBookings";
+import VendorRooms from "../vendorPanel/pages/VendorRooms";
 import VendorEventBookings from "../vendorPanel/pages/VendorEventBookings";
 import VendorFeatureSubscriptions from "../vendorPanel/pages/VendorFeatureSubscriptions";
 import VendorNewOrders from "../vendorPanel/pages/VendorNewOrders";
@@ -55,6 +57,7 @@ import CompletedPickupOrders from "../vendorPanel/pages/CompletedPickupOrders";
 import AllOrders from "../vendorPanel/pages/AllOrders";
 import VendorOrderDetails from "../vendorPanel/pages/VendorOrderDetails";
 import VendorMenu from "../vendorPanel/pages/VendorMenu";
+import VendorMenuImport from "../vendorPanel/pages/VendorMenuImport";
 import VendorNotifications from "../vendorPanel/pages/VendorNotifications";
 import VendorProfile from "../vendorPanel/pages/VendorProfile";
 import VendorSettings from "../vendorPanel/pages/VendorSettings";
@@ -85,7 +88,9 @@ import AdminAnalytics from "../adminPanel/pages/AdminAnalytics";
 import AdminSalesAnalytics from "../adminPanel/pages/AdminSalesAnalytics";
 import AdminOrderAnalytics from "../adminPanel/pages/AdminOrderAnalytics";
 import AdminPayments from "../adminPanel/pages/Payments/AdminPayments";
+import AdminFinanceCentre from "../adminPanel/pages/Payments/AdminFinanceCentre";
 import AdminEventSettlements from "../adminPanel/pages/Payments/AdminEventSettlements";
+import AdminRoomReservationSettlements from "../adminPanel/pages/Payments/AdminRoomReservationSettlements";
 import AdminVendorSettlements from "../adminPanel/pages/Payments/AdminVendorSettlements";
 import AdminRiderPayouts from "../adminPanel/pages/Payments/AdminRiderPayouts";
 import AdminFinancialSettings from "../adminPanel/pages/Payments/AdminFinancialSettings";
@@ -199,6 +204,7 @@ function App() {
           <Route path="vendors" element={<AdminVendors />} />
           <Route path="table-bookings" element={<AdminTableBookings />} />
           <Route path="event-bookings" element={<AdminEventBookings />} />
+          <Route path="room-reservations" element={<AdminRoomReservations />} />
           <Route path="feature-subscriptions" element={<AdminFeatureSubscriptions />} />
           <Route path="approvals" element={<AdminApprovals />} />
           <Route path="customers" element={<AdminCustomers />} />
@@ -248,6 +254,7 @@ function App() {
           <Route path="sales/analytics" element={<AdminSalesAnalytics />} />
           <Route path="order/analytics" element={<AdminOrderAnalytics />} />
           <Route path="payments" element={<AdminPayments />} />
+          <Route path="finance" element={<AdminFinanceCentre />} />
           <Route
             path="vendor/settlements"
             element={<AdminVendorSettlements />}
@@ -255,6 +262,10 @@ function App() {
           <Route
             path="event-settlements"
             element={<AdminEventSettlements />}
+          />
+          <Route
+            path="room-reservation-settlements"
+            element={<AdminRoomReservationSettlements />}
           />
           <Route path="rider/payouts" element={<AdminRiderPayouts />} />
           <Route
@@ -338,6 +349,7 @@ function App() {
         <Route path="/vendor" element={<VendorLayout />}>
           <Route path="dashboard" element={<VendorDashboard />} />
           <Route path="table-bookings" element={<VendorTableBookings />} />
+          <Route path="rooms" element={<VendorRooms />} />
           <Route path="event-bookings" element={<VendorEventBookings />} />
           <Route path="feature-subscriptions" element={<VendorFeatureSubscriptions />} />
           <Route path="new/orders" element={<VendorNewOrders />} />
@@ -350,6 +362,7 @@ function App() {
           <Route path="bank/details" element={<VendorBankDetails />} />
           <Route path="customers" element={<VendorCustomers />} />
           <Route path="menu" element={<VendorMenu />} />
+          <Route path="menu-import" element={<VendorMenuImport />} />
           <Route path="notifications" element={<VendorNotifications />} />
           <Route path="reviews" element={<ReviewsPage />} />
           <Route path="profile" element={<VendorProfile />} />

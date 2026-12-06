@@ -63,6 +63,7 @@ import { OrderBadgeProvider } from './src/context/OrderBadgeContext';
 import { NotificationBadgeProvider } from './src/context/NotificationBadgeContext';
 import { ThemeProvider, useAppTheme } from './src/theme/ThemeContext';
 import { VegFilterProvider } from './src/context/VegFilterContext';
+import { RiderAssignmentProvider } from './src/context/RiderAssignmentContext';
 
 function AppContent() {
   const { colors, isDark, ready } = useAppTheme();
@@ -93,7 +94,9 @@ function AppContent() {
           <AppUIProvider>
             <NotificationBadgeProvider>
               <NavigationContainer theme={navigationTheme}>
-                <AppNavigator />
+                <RiderAssignmentProvider>
+                  <AppNavigator />
+                </RiderAssignmentProvider>
               </NavigationContainer>
             </NotificationBadgeProvider>
           </AppUIProvider>

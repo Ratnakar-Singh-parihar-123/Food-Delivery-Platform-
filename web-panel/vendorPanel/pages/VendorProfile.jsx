@@ -378,6 +378,7 @@ export default function VendorProfile() {
                 <option value="dhaba">Dhaba</option>
                 <option value="bakery">Bakery</option>
                 <option value="cafe">Cafe</option>
+                <option value="hotel">Hotel</option>
                 <option value="cloud_kitchen">Cloud Kitchen</option>
               </select>
             </div>

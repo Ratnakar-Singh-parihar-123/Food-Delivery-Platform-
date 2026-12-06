@@ -26,11 +26,23 @@ const createEmptySlot = () => ({
   tableTypes: [],
 });
 
+const createEmptyTable = () => ({
+  identifier: "",
+  type: "Standard",
+  capacity: 2,
+  bookingDurationMinutes: 120,
+  minimumGuests: 1,
+  minimumSpendRupees: "",
+  section: "",
+  isAvailable: true,
+});
+
 export default function VendorTableBookings() {
   const [schedule, setSchedule] = useState({
     enabled: false,
     days: [],
     slots: [],
+    tables: [],
     blockedDates: [],
     maxGuests: 12,
     maxDaysInAdvance: 30,
@@ -53,6 +65,7 @@ export default function VendorTableBookings() {
         ...config,
         days: config.days || [],
         slots: config.slots || [],
+        tables: config.tables || [],
         blockedDates: config.blockedDates || [],
       });
       setBlockedDatesText((config.blockedDates || []).join("\n"));
@@ -84,6 +97,7 @@ export default function VendorTableBookings() {
           ...config,
           days: config.days || [],
           slots: config.slots || [],
+          tables: config.tables || [],
           blockedDates: config.blockedDates || [],
         });
         setBlockedDatesText((config.blockedDates || []).join("\n"));
@@ -122,6 +136,15 @@ export default function VendorTableBookings() {
     }));
   };
 
+  const updateTable = (index, key, value) => {
+    updateSchedule(
+      "tables",
+      (schedule.tables || []).map((table, tableIndex) =>
+        tableIndex === index ? { ...table, [key]: value } : table,
+      ),
+    );
+  };
+
   const saveSchedule = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -148,6 +171,17 @@ export default function VendorTableBookings() {
         maxGuests: Number(schedule.maxGuests),
         maxDaysInAdvance: Number(schedule.maxDaysInAdvance),
         blockedDates,
+        tables: (schedule.tables || []).map((table) => ({
+          ...(table._id ? { _id: table._id } : {}),
+          identifier: table.identifier,
+          type: table.type,
+          capacity: Number(table.capacity),
+          bookingDurationMinutes: Number(table.bookingDurationMinutes),
+          minimumGuests: Number(table.minimumGuests),
+          minimumSpendPaise: Math.round(Number(table.minimumSpendRupees || 0) * 100),
+          section: table.section || "",
+          isAvailable: table.isAvailable !== false,
+        })),
       });
       toast.success("Reservation schedule saved.");
       await loadData();
@@ -415,6 +449,64 @@ export default function VendorTableBookings() {
               Add at least one time slot before requesting activation.
             </p>
           ) : null}
+        </div>
+
+        <div className="mt-7 border-t border-slate-100 pt-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="font-extrabold text-slate-900">Table inventory</h3>
+              <p className="text-xs text-slate-500">Specific tables are locked against overlapping reservations.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => updateSchedule("tables", [...(schedule.tables || []), createEmptyTable()])}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-orange-200 px-3 text-xs font-bold text-orange-700 hover:bg-orange-50"
+            >
+              <Plus className="h-4 w-4" /> Add table
+            </button>
+          </div>
+          <div className="mt-3 space-y-3">
+            {(schedule.tables || []).map((table, index) => (
+              <div key={table._id || `new-table-${index}`} className="grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="text-[11px] font-bold text-slate-500">
+                  Table identifier
+                  <input required maxLength={30} value={table.identifier} onChange={(event) => updateTable(index, "identifier", event.target.value)} placeholder="T1" className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Type
+                  <input required maxLength={40} value={table.type} onChange={(event) => updateTable(index, "type", event.target.value)} placeholder="Patio" className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Seats
+                  <input required type="number" min="1" max="100" value={table.capacity} onChange={(event) => updateTable(index, "capacity", event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Booking duration (minutes)
+                  <input required type="number" min="15" max="1440" value={table.bookingDurationMinutes || 120} onChange={(event) => updateTable(index, "bookingDurationMinutes", event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Minimum guests
+                  <input required type="number" min="1" max={Number(table.capacity) || 100} value={table.minimumGuests || 1} onChange={(event) => updateTable(index, "minimumGuests", event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Minimum spend (₹)
+                  <input type="number" min="0" step="0.01" value={table.minimumSpendRupees ?? ((table.minimumSpendPaise || 0) / 100)} onChange={(event) => updateTable(index, "minimumSpendRupees", event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <label className="text-[11px] font-bold text-slate-500">
+                  Section
+                  <input maxLength={60} value={table.section || ""} onChange={(event) => updateTable(index, "section", event.target.value)} placeholder="Indoor" className="mt-1 block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-900" />
+                </label>
+                <div className="flex items-end justify-between gap-3">
+                  <label className="flex items-center gap-2 pb-2 text-xs font-bold text-slate-600">
+                    <input type="checkbox" checked={table.isAvailable !== false} onChange={(event) => updateTable(index, "isAvailable", event.target.checked)} />
+                    Available
+                  </label>
+                  <button type="button" onClick={() => updateSchedule("tables", schedule.tables.filter((_, tableIndex) => tableIndex !== index))} className="pb-2 text-xs font-bold text-rose-600">Remove</button>
+                </div>
+              </div>
+            ))}
+            {!schedule.tables?.length && <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No individual tables configured. Existing slot-capacity reservations remain available.</p>}
+          </div>
         </div>
 
         <label className="mt-5 block text-xs font-bold text-slate-600">
