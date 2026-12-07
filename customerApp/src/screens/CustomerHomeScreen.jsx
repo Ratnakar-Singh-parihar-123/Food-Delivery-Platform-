@@ -34,8 +34,9 @@ import { PERMISSIONS, request, check, RESULTS } from 'react-native-permissions';
 
 import {
   ActiveOrdersSection,
-  FastDeliveryCard,
+  FeaturedRestaurantCard,
   PopularFoodCard,
+  FastDeliveryCard,
   RestaurantCard,
   TiffinHouseCard,
 } from '../components/home/HomeCards';
@@ -60,6 +61,7 @@ import DietaryBadge from '../components/DietaryBadge';
 import SectionHeader from '../components/SectionHeader';
 import voiceSearchService from '../services/voiceSearchService';
 import { buildImageUrl } from '../utils/foodImageHelper';
+import { performBannerDestination } from '../utils/bannerDestination';
 import { createCustomerHomeStyles } from './CustomerHomeScreen.styles';
 
 // ─── Location permission helper ──────────────────────────────
@@ -127,32 +129,37 @@ export default function CustomerHomeScreen({ navigation }) {
     appliedFilter,
     applyFilter,
     cancelActiveOrder,
+    fastDeliveryError,
+    fastDeliveryLoading,
     fastDeliveryVendors,
     fetchActiveOrder,
     filteredVendors,
     foodCategories,
+    foodCategoriesError,
     loadInitialData,
     loadLocationDependentData,
     loading,
     nearbyPopularFoods,
+    popularFoodsError,
+    popularFoodsLoading,
     nearbyVendors,
     nearbyVendorsError,
     nearbyVendorsLoading,
     profile,
+    topFoodSpots,
+    topFoodSpotsError,
+    topFoodSpotsLoading,
+    retryFoodCategories,
     tiffinError,
     tiffinHouses,
     tiffinLoading,
   } = useCustomerHomeData(locationCoords, selectedAddress);
 
-  const { width: liveWidth } = useWindowDimensions();
+  const { width: liveWidth, fontScale } = useWindowDimensions();
+  const stackVendorHeader = liveWidth < 370 && fontScale > 1.1;
   const styles = useMemo(
     () => createCustomerHomeStyles(colors, isDark, liveWidth),
     [colors, isDark, liveWidth],
-  );
-
-  const bannerHeight = Math.max(
-    158,
-    Math.min(174, Math.round((liveWidth - 32) * 0.43)),
   );
 
   // ── States ──
@@ -754,6 +761,8 @@ export default function CustomerHomeScreen({ navigation }) {
       </View>
       <AppText
         numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
         style={[
           styles.categoryLabel,
           selectedCategoryId === item._id && styles.categoryLabelSelected,
@@ -814,6 +823,18 @@ export default function CustomerHomeScreen({ navigation }) {
     />
   );
 
+  const renderFeaturedRestaurant = item => (
+    <FeaturedRestaurantCard
+      key={item.id}
+      item={item}
+      colors={colors}
+      styles={styles}
+      isFavourite={isFavourite}
+      onToggleFavourite={toggleFavourite}
+      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
+    />
+  );
+
   const renderTiffinHouse = item => (
     <TiffinHouseCard
       key={item.id}
@@ -846,23 +867,216 @@ export default function CustomerHomeScreen({ navigation }) {
   const vendorsToShow =
     appliedFilter || vendorFoodType !== 'all' ? filteredVendors : nearbyVendors;
 
+  const renderNearbyRestaurantsSection = () => (
+    <>
+      <SectionHeader
+        title="Popular Near You"
+        style={[
+          styles.homeSectionHeader,
+          stackVendorHeader && styles.vendorSectionHeaderStacked,
+        ]}
+        rightComponent={
+          <View
+            style={[
+              styles.vendorHeaderActions,
+              stackVendorHeader && styles.vendorHeaderActionsStacked,
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open restaurant filters"
+              onPress={() => setFilterVisible(true)}
+              style={({ pressed }) => [
+                styles.moreFiltersButton,
+                pressed && styles.cardPressed,
+              ]}
+            >
+              <Ionicons name="options-outline" size={15} color="#FF6B00" />
+              <AppText style={styles.moreFiltersText}>Filters</AppText>
+            </Pressable>
+            {locationCoords && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See all nearby kitchens"
+                onPress={() =>
+                  navigation.navigate('NearbyVendors', {
+                    lat: locationCoords.lat,
+                    lng: locationCoords.lng,
+                  })
+                }
+                style={styles.homeSeeAllButton}
+              >
+                <AppText style={styles.homeSeeAllText}>See all</AppText>
+                <Ionicons
+                  name="chevron-forward"
+                  size={13}
+                  color="#FF6B00"
+                />
+              </Pressable>
+            )}
+          </View>
+        }
+      />
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickFiltersList}
+      >
+        {quickFilters.map(filter => {
+          const active = selectedFilter === filter.id;
+          return (
+            <Pressable
+              key={filter.id}
+              onPress={() => handleDataFilter(active ? null : filter.id)}
+              style={[
+                styles.filterChip,
+                active && styles.filterChipActive,
+              ]}
+            >
+              <Ionicons
+                name={filter.icon || 'star'}
+                size={13}
+                color={active ? '#FFFFFF' : colors.text}
+              />
+              <AppText
+                style={[
+                  styles.filterChipText,
+                  active && styles.filterChipTextActive,
+                ]}
+              >
+                {filter.name}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <View style={styles.restaurantsContainer}>
+        {!appliedFilter &&
+        vendorFoodType === 'all' &&
+        nearbyVendorsLoading ? (
+          <View style={styles.tiffinSkeletonRow}>
+            {[0, 1].map(item => (
+              <View key={item} style={styles.tiffinSkeletonCard}>
+                <View style={styles.tiffinSkeletonImage} />
+                <View style={styles.tiffinSkeletonLine} />
+                <View style={styles.tiffinSkeletonShortLine} />
+              </View>
+            ))}
+          </View>
+        ) : !appliedFilter &&
+          vendorFoodType === 'all' &&
+          nearbyVendorsError ? (
+          <View style={styles.emptyVendors}>
+            <View style={styles.emptyVendorsIcon}>
+              <Ionicons
+                name="cloud-offline-outline"
+                size={26}
+                color="#FF6B00"
+              />
+            </View>
+            <AppText style={styles.emptyVendorsTitle}>
+              Could not load kitchens
+            </AppText>
+            <AppText
+              style={[styles.emptyVendorsText, { color: colors.muted }]}
+            >
+              {nearbyVendorsError}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                locationCoords
+                  ? loadLocationDependentData(
+                      locationCoords.lat,
+                      locationCoords.lng,
+                    )
+                  : openLocationPicker()
+              }
+              style={({ pressed }) => [
+                styles.emptyVendorsAction,
+                pressed && styles.cardPressed,
+              ]}
+            >
+              <AppText style={styles.emptyVendorsActionText}>
+                {locationCoords ? 'Retry' : 'Choose location'}
+              </AppText>
+            </Pressable>
+          </View>
+        ) : vendorsToShow.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.vendorScrollList}
+          >
+            {vendorsToShow.map(renderRestaurant)}
+          </ScrollView>
+        ) : (
+          <View style={styles.emptyVendors}>
+            <View style={styles.emptyVendorsIcon}>
+              <Ionicons
+                name={
+                  locationCoords
+                    ? 'restaurant-outline'
+                    : 'location-outline'
+                }
+                size={26}
+                color="#FF6B00"
+              />
+            </View>
+            <AppText style={styles.emptyVendorsTitle}>
+              {locationCoords
+                ? 'No kitchens found'
+                : 'Choose your delivery area'}
+            </AppText>
+            <AppText
+              style={[styles.emptyVendorsText, { color: colors.muted }]}
+            >
+              {locationCoords
+                ? 'Try another filter or refresh to discover more local kitchens.'
+                : 'Set a location to see restaurants serving nearby.'}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (!locationCoords) {
+                  openLocationPicker();
+                  return;
+                }
+                if (appliedFilter || vendorFoodType !== 'all') {
+                  setVendorFoodType('all');
+                  handleDataFilter(null, 'all');
+                  return;
+                }
+                loadLocationDependentData(
+                  locationCoords.lat,
+                  locationCoords.lng,
+                );
+              }}
+              style={({ pressed }) => [
+                styles.emptyVendorsAction,
+                pressed && styles.cardPressed,
+              ]}
+            >
+              <AppText style={styles.emptyVendorsActionText}>
+                {!locationCoords
+                  ? 'Choose location'
+                  : appliedFilter || vendorFoodType !== 'all'
+                  ? 'Clear filters'
+                  : 'Refresh kitchens'}
+              </AppText>
+            </Pressable>
+          </View>
+        )}
+      </View>
+    </>
+  );
+
   // ── Veg-filter applied food lists ──
   const displayedPopularFoods = useMemo(
     () => applyVegFilter(nearbyPopularFoods),
     [applyVegFilter, nearbyPopularFoods],
-  );
-
-  // ── Greeting based on time of day ──
-  const greeting = useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  }, []);
-
-  const firstName = useMemo(
-    () => profile?.name?.split(' ')?.[0] || '',
-    [profile?.name],
   );
 
   return (
@@ -901,7 +1115,7 @@ export default function CustomerHomeScreen({ navigation }) {
         >
           {/* ─── HEADER ─── */}
           <LinearGradient
-            colors={isDark ? ['#9A3D00', '#612600'] : ['#FF6B00', '#E65300']}
+            colors={isDark ? ['#492518', '#27170F'] : ['#8F390D', '#E65C10']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={[
@@ -909,15 +1123,6 @@ export default function CustomerHomeScreen({ navigation }) {
               { paddingTop: Math.max(insets.top, 14) },
             ]}
           >
-            {/* Greeting row */}
-            {greeting || firstName ? (
-              <View style={styles.greetingRow}>
-                <AppText style={styles.greetingText}>
-                  {greeting}
-                  {firstName ? `, ${firstName}!` : '!'}
-                </AppText>
-              </View>
-            ) : null}
             <View style={styles.topHeaderRow}>
               <Pressable
                 accessibilityRole="button"
@@ -1015,15 +1220,6 @@ export default function CustomerHomeScreen({ navigation }) {
                   )}
                 </Pressable>
               </View>
-            </View>
-
-            <View style={styles.discoveryIntro}>
-              <AppText style={styles.discoveryTitle}>
-                Something delicious is close.
-              </AppText>
-              <AppText style={styles.discoverySubtitle}>
-                Explore local kitchens and homely meals around you.
-              </AppText>
             </View>
 
             <View style={styles.searchBarWrapper}>
@@ -1164,7 +1360,7 @@ export default function CustomerHomeScreen({ navigation }) {
 
           {/* ─── MAIN CONTENT ─── */}
           {loading && showInitialSkeleton ? (
-            <HomeSkeleton bannerHeight={bannerHeight} />
+            <HomeSkeleton />
           ) : isSearchActive ? (
             <HomeSearchResults
               addToCart={addToCart}
@@ -1193,22 +1389,30 @@ export default function CustomerHomeScreen({ navigation }) {
             <>
               <CustomerPromoCarousel
                 onPromoPress={slide => {
-                  const vendorId = slide.vendor?._id || slide.vendor;
-                  if (vendorId) {
-                    navigation.navigate('VendorDetail', { vendorId });
-                    return;
-                  }
-                  if (/^https?:\/\//i.test(slide.actionUrl || '')) {
-                    Linking.openURL(slide.actionUrl).catch(error =>
-                      console.warn('Unable to open promotional link:', error),
-                    );
-                    return;
-                  }
-                  navigation.navigate('SeeAll');
+                  performBannerDestination(slide, {
+                    navigate: (route, params) =>
+                      navigation.navigate(route, params),
+                    openExternal: url =>
+                      Linking.openURL(url).catch(error => {
+                        console.warn(
+                          'Unable to open promotional link:',
+                          error,
+                        );
+                        Alert.alert(
+                          'Unable to open promotion',
+                          'Please try again later.',
+                        );
+                      }),
+                    onUnsupported: () =>
+                      Alert.alert(
+                        'Promotion unavailable',
+                        'This banner destination is not supported.',
+                      ),
+                  });
                 }}
               />
 
-              {foodCategories.length > 0 && (
+              {foodCategories.length > 0 ? (
                 <>
                   <SectionHeader
                     title="What's on your mind?"
@@ -1224,26 +1428,90 @@ export default function CustomerHomeScreen({ navigation }) {
                     contentContainerStyle={styles.categoriesList}
                   />
                 </>
-              )}
+              ) : foodCategoriesError ? (
+                <View style={styles.categoryErrorCard}>
+                  <View style={styles.categoryErrorCopy}>
+                    <AppText style={styles.categoryErrorTitle}>
+                      Categories are unavailable
+                    </AppText>
+                    <AppText style={styles.categoryErrorMessage}>
+                      {foodCategoriesError}
+                    </AppText>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={retryFoodCategories}
+                    style={styles.categoryRetryButton}
+                  >
+                    <AppText style={styles.categoryRetryText}>Retry</AppText>
+                  </Pressable>
+                </View>
+              ) : null}
 
               {renderActiveOrders()}
 
-              {nearbyPopularFoods.length > 0 && (
+              {(nearbyPopularFoods.length > 0 ||
+                popularFoodsLoading ||
+                popularFoodsError) && (
                 <>
                   <SectionHeader
-                    title="Popular Near You"
+                    title="Popular Dishes"
                     style={styles.homeSectionHeader}
-                    badgeText="TRENDING"
                     onSeeAll={() =>
                       navigation.navigate('PopularFoodsNear', {
                         coords: locationCoords,
                       })
                     }
                   />
-                  {displayedPopularFoods.length > 0 ? (
+                  {popularFoodsLoading && nearbyPopularFoods.length === 0 ? (
+                    <View style={styles.popularDishSkeletonRow}>
+                      {[0, 1, 2].map(item => (
+                        <View
+                          key={item}
+                          style={styles.popularDishSkeletonCard}
+                        >
+                          <View style={styles.popularDishSkeletonImage} />
+                          <View style={styles.popularDishSkeletonLine} />
+                          <View style={styles.popularDishSkeletonShortLine} />
+                        </View>
+                      ))}
+                    </View>
+                  ) : popularFoodsError ? (
+                    <View style={styles.sectionMessageCard}>
+                      <Ionicons
+                        name="cloud-offline-outline"
+                        size={20}
+                        color={colors.primary}
+                      />
+                      <AppText style={styles.sectionMessageText}>
+                        {popularFoodsError}
+                      </AppText>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          locationCoords
+                            ? loadLocationDependentData(
+                                locationCoords.lat,
+                                locationCoords.lng,
+                              )
+                            : openLocationPicker()
+                        }
+                        style={styles.sectionRetryButton}
+                      >
+                        <AppText style={styles.sectionRetryText}>Retry</AppText>
+                      </Pressable>
+                    </View>
+                  ) : displayedPopularFoods.length > 0 ? (
                     <FlatList
                       data={displayedPopularFoods}
-                      keyExtractor={item => item._id || item.id}
+                      keyExtractor={item =>
+                        String(
+                          item.menuItem?._id ||
+                            item.menuItem?.id ||
+                            item.product?._id ||
+                            item.product?.id,
+                        )
+                      }
                       renderItem={renderPopularFood}
                       horizontal
                       showsHorizontalScrollIndicator={false}
@@ -1252,12 +1520,110 @@ export default function CustomerHomeScreen({ navigation }) {
                   ) : (
                     <View style={styles.vegEmptyState}>
                       <AppText style={styles.vegEmptyStateText}>
-                        No veg options in popular foods right now.
+                        No dishes match this dietary filter right now.
                       </AppText>
                     </View>
                   )}
                 </>
               )}
+
+              {renderNearbyRestaurantsSection()}
+
+              <SectionHeader
+                title="Top Food Spots"
+                style={styles.homeSectionHeader}
+                onSeeAll={() =>
+                  locationCoords
+                    ? navigation.navigate('NearbyVendors', {
+                        lat: locationCoords.lat,
+                        lng: locationCoords.lng,
+                        onlyTop: true,
+                      })
+                    : openLocationPicker()
+                }
+              />
+              <View style={styles.featuredRestaurantsContainer}>
+                {topFoodSpotsLoading ? (
+                  <View style={styles.featuredSkeleton}>
+                    <View style={styles.featuredSkeletonImage} />
+                    <View style={styles.featuredSkeletonTitle} />
+                    <View style={styles.featuredSkeletonSubtitle} />
+                  </View>
+                ) : topFoodSpotsError ? (
+                  <View style={styles.featuredEmptyState}>
+                    <Ionicons
+                      name="cloud-offline-outline"
+                      size={22}
+                      color={colors.primary}
+                    />
+                    <View style={styles.featuredEmptyCopy}>
+                      <AppText style={styles.featuredEmptyTitle}>
+                        Featured kitchens are unavailable
+                      </AppText>
+                      <AppText style={styles.featuredEmptyMessage}>
+                        {topFoodSpotsError}
+                      </AppText>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        locationCoords
+                          ? loadLocationDependentData(
+                              locationCoords.lat,
+                              locationCoords.lng,
+                            )
+                          : openLocationPicker()
+                      }
+                      style={styles.featuredRetryButton}
+                    >
+                      <AppText style={styles.featuredRetryText}>Retry</AppText>
+                    </Pressable>
+                  </View>
+                ) : topFoodSpots.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.featuredRestaurantsList}
+                  >
+                    {topFoodSpots.map(renderFeaturedRestaurant)}
+                  </ScrollView>
+                ) : (
+                  <View style={styles.featuredEmptyState}>
+                    <Ionicons
+                      name={
+                        locationCoords
+                          ? 'sparkles-outline'
+                          : 'location-outline'
+                      }
+                      size={22}
+                      color={colors.primary}
+                    />
+                    <View style={styles.featuredEmptyCopy}>
+                      <AppText style={styles.featuredEmptyTitle}>
+                        {locationCoords
+                          ? 'No featured kitchens nearby'
+                          : 'Choose your delivery area'}
+                      </AppText>
+                      <AppText style={styles.featuredEmptyMessage}>
+                        {locationCoords
+                          ? 'No featured kitchens are serving this location right now.'
+                          : 'Set a location to see featured kitchens serving nearby.'}
+                      </AppText>
+                    </View>
+                    {!locationCoords ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={openLocationPicker}
+                        style={styles.featuredRetryButton}
+                      >
+                        <AppText style={styles.featuredRetryText}>
+                          Choose
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                )}
+              </View>
 
               <>
                 <SectionHeader
@@ -1341,266 +1707,62 @@ export default function CustomerHomeScreen({ navigation }) {
                 )}
               </>
 
-              {fastDeliveryVendors.length > 0 && (
+              {(fastDeliveryVendors.length > 0 ||
+                fastDeliveryLoading ||
+                fastDeliveryError) && (
                 <>
                   <SectionHeader
-                    title="Fast Delivery"
+                    title="Quick Prep"
                     style={styles.homeSectionHeader}
-                    badgeText="EXPRESS"
+                    subtitle="Kitchens with preparation times up to 30 minutes"
                     onSeeAll={() => navigation.navigate('FastDeliveryList')}
                   />
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.fastDeliveryList}
-                  >
-                    {fastDeliveryVendors.map(renderFastDeliveryCard)}
-                  </ScrollView>
+                  {fastDeliveryLoading && fastDeliveryVendors.length === 0 ? (
+                    <View style={styles.quickPrepSkeletonRow}>
+                      {[0, 1, 2].map(item => (
+                        <View key={item} style={styles.quickPrepSkeletonCard}>
+                          <View style={styles.quickPrepSkeletonImage} />
+                          <View style={styles.quickPrepSkeletonLine} />
+                        </View>
+                      ))}
+                    </View>
+                  ) : fastDeliveryError ? (
+                    <View style={styles.sectionMessageCard}>
+                      <Ionicons
+                        name="cloud-offline-outline"
+                        size={20}
+                        color={colors.primary}
+                      />
+                      <AppText style={styles.sectionMessageText}>
+                        {fastDeliveryError}
+                      </AppText>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          locationCoords
+                            ? loadLocationDependentData(
+                                locationCoords.lat,
+                                locationCoords.lng,
+                              )
+                            : openLocationPicker()
+                        }
+                        style={styles.sectionRetryButton}
+                      >
+                        <AppText style={styles.sectionRetryText}>Retry</AppText>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.fastDeliveryList}
+                    >
+                      {fastDeliveryVendors.map(renderFastDeliveryCard)}
+                    </ScrollView>
+                  )}
                 </>
               )}
 
-              <SectionHeader
-                title="Top Food Spots"
-                // subtitle="Local kitchens serving your area"
-                style={styles.homeSectionHeader}
-                rightComponent={
-                  <View style={styles.vendorHeaderActions}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Open restaurant filters"
-                      onPress={() => setFilterVisible(true)}
-                      style={({ pressed }) => [
-                        styles.moreFiltersButton,
-                        pressed && styles.cardPressed,
-                      ]}
-                    >
-                      <Ionicons
-                        name="options-outline"
-                        size={15}
-                        color="#FF6B00"
-                      />
-                      <AppText style={styles.moreFiltersText}>Filters</AppText>
-                    </Pressable>
-                    {locationCoords && (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="See all nearby kitchens"
-                        onPress={() =>
-                          navigation.navigate('NearbyVendors', {
-                            lat: locationCoords.lat,
-                            lng: locationCoords.lng,
-                          })
-                        }
-                        style={styles.homeSeeAllButton}
-                      >
-                        <AppText style={styles.homeSeeAllText}>See all</AppText>
-                        <Ionicons
-                          name="chevron-forward"
-                          size={13}
-                          color="#FF6B00"
-                        />
-                      </Pressable>
-                    )}
-                  </View>
-                }
-              />
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickFiltersList}
-              >
-                {quickFilters.map(filter => {
-                  const active = selectedFilter === filter.id;
-                  return (
-                    <Pressable
-                      key={filter.id}
-                      onPress={() => {
-                        handleDataFilter(active ? null : filter.id);
-                      }}
-                      style={[
-                        styles.filterChip,
-                        active && styles.filterChipActive,
-                      ]}
-                    >
-                      <Ionicons
-                        name={filter.icon || 'star'}
-                        size={13}
-                        color={active ? '#FFFFFF' : colors.text}
-                      />
-                      <AppText
-                        style={[
-                          styles.filterChipText,
-                          active && styles.filterChipTextActive,
-                        ]}
-                      >
-                        {filter.name}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-
-              <View style={styles.restaurantsContainer}>
-                {!appliedFilter &&
-                vendorFoodType === 'all' &&
-                nearbyVendorsLoading ? (
-                  <View style={styles.tiffinSkeletonRow}>
-                    {[0, 1].map(item => (
-                      <View key={item} style={styles.tiffinSkeletonCard}>
-                        <View style={styles.tiffinSkeletonImage} />
-                        <View style={styles.tiffinSkeletonLine} />
-                        <View style={styles.tiffinSkeletonShortLine} />
-                      </View>
-                    ))}
-                  </View>
-                ) : !appliedFilter &&
-                  vendorFoodType === 'all' &&
-                  nearbyVendorsError ? (
-                  <View style={styles.emptyVendors}>
-                    <View style={styles.emptyVendorsIcon}>
-                      <Ionicons
-                        name="cloud-offline-outline"
-                        size={26}
-                        color="#FF6B00"
-                      />
-                    </View>
-                    <AppText style={styles.emptyVendorsTitle}>
-                      Could not load kitchens
-                    </AppText>
-                    <AppText
-                      style={[styles.emptyVendorsText, { color: colors.muted }]}
-                    >
-                      {nearbyVendorsError}
-                    </AppText>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() =>
-                        loadLocationDependentData(
-                          locationCoords.lat,
-                          locationCoords.lng,
-                        )
-                      }
-                      style={({ pressed }) => [
-                        styles.emptyVendorsAction,
-                        pressed && styles.cardPressed,
-                      ]}
-                    >
-                      <AppText style={styles.emptyVendorsActionText}>
-                        Retry
-                      </AppText>
-                    </Pressable>
-                  </View>
-                ) : vendorsToShow.length > 0 ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.vendorScrollList}
-                  >
-                    {vendorsToShow.map(renderRestaurant)}
-                  </ScrollView>
-                ) : (
-                  <View style={styles.emptyVendors}>
-                    <View style={styles.emptyVendorsIcon}>
-                      <Ionicons
-                        name={
-                          locationCoords
-                            ? 'restaurant-outline'
-                            : 'location-outline'
-                        }
-                        size={26}
-                        color="#FF6B00"
-                      />
-                    </View>
-                    <AppText style={styles.emptyVendorsTitle}>
-                      {locationCoords
-                        ? 'No kitchens found'
-                        : 'Choose your delivery area'}
-                    </AppText>
-                    <AppText
-                      style={[styles.emptyVendorsText, { color: colors.muted }]}
-                    >
-                      {locationCoords
-                        ? 'Try another filter or refresh to discover more local kitchens.'
-                        : 'Set a location to see restaurants serving nearby.'}
-                    </AppText>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        if (!locationCoords) {
-                          openLocationPicker();
-                          return;
-                        }
-                        if (appliedFilter || vendorFoodType !== 'all') {
-                          setVendorFoodType('all');
-                          handleDataFilter(null, 'all');
-                          return;
-                        }
-                        loadLocationDependentData(
-                          locationCoords.lat,
-                          locationCoords.lng,
-                        );
-                      }}
-                      style={({ pressed }) => [
-                        styles.emptyVendorsAction,
-                        pressed && styles.cardPressed,
-                      ]}
-                    >
-                      <AppText style={styles.emptyVendorsActionText}>
-                        {!locationCoords
-                          ? 'Choose location'
-                          : appliedFilter || vendorFoodType !== 'all'
-                          ? 'Clear filters'
-                          : 'Refresh kitchens'}
-                      </AppText>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => navigation.navigate('AllCategories')}
-                style={styles.inspirationCard}
-              >
-                <LinearGradient
-                  colors={[colors.background, colors.background]}
-                  style={styles.inspirationGradient}
-                >
-                  <View style={styles.inspirationContent}>
-                    <AppText
-                      style={[
-                        styles.inspirationEyebrow,
-                        { color: colors.primary },
-                      ]}
-                    >
-                      HUNGRY FOR SOMETHING SPECIAL?
-                    </AppText>
-                    <AppText
-                      style={[styles.inspirationTitle, { color: colors.title }]}
-                    >
-                      Explore Every Category
-                    </AppText>
-                    <AppText
-                      style={[
-                        styles.inspirationSubtitle,
-                        { color: colors.muted },
-                      ]}
-                    >
-                      Browse North Indian, South Indian, Biryani, Healthy,
-                      Desserts & more.
-                    </AppText>
-                  </View>
-                  <View
-                    style={[
-                      styles.inspirationArrow,
-                      { backgroundColor: colors.primary },
-                    ]}
-                  >
-                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-                  </View>
-                </LinearGradient>
-              </Pressable>
             </>
           )}
 

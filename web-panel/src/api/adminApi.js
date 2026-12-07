@@ -827,8 +827,9 @@ export const deleteReview = (reviewId) => {
 
 // Get only top vendors (admin) – uses the same endpoint with `onlyTop=true`
 export const getTopVendors = async (params = {}) => {
-  const query = new URLSearchParams({ ...params, onlyTop: true }).toString();
-  const response = await api.get(`/admin/vendors?${query}`);
+  const response = await api.get("/admin/vendors", {
+    params: { ...params, onlyTop: true },
+  });
   return response.data;
 };
 // Toggle vendor active status

@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   Search,
   Plus,
@@ -29,7 +29,8 @@ import {
 } from "lucide-react";
 
 import {
-  getAllVendorsApi as getTopVendors,
+  getAllVendorsApi,
+  getTopVendors,
   toggleVendorActive,
   toggleVendorTop,
 } from "../../src/api/adminApi";
@@ -42,6 +43,15 @@ const TopVendors = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [candidateSearch, setCandidateSearch] = useState("");
+  const [candidatePage, setCandidatePage] = useState(1);
+  const [candidateTotalPages, setCandidateTotalPages] = useState(1);
+  const [candidates, setCandidates] = useState([]);
+  const [candidateLoading, setCandidateLoading] = useState(false);
+  const [candidateError, setCandidateError] = useState("");
+  const [addingVendorId, setAddingVendorId] = useState("");
+  const candidateRequestId = useRef(0);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -82,6 +92,41 @@ const TopVendors = () => {
     loadVendors();
   }, [loadVendors]);
 
+  const loadCandidates = useCallback(async () => {
+    const requestId = ++candidateRequestId.current;
+    try {
+      setCandidateLoading(true);
+      setCandidateError("");
+      const response = await getAllVendorsApi({
+        page: candidatePage,
+        limit: 8,
+        search: candidateSearch.trim() || undefined,
+        eligibleForTop: true,
+      });
+      if (requestId !== candidateRequestId.current) return;
+      const data = response?.data || {};
+      setCandidates(data.vendors || []);
+      setCandidateTotalPages(data.pagination?.pages || 1);
+    } catch (err) {
+      if (requestId === candidateRequestId.current) {
+        setCandidateError(getApiError(err, "Failed to load eligible vendors"));
+      }
+    } finally {
+      if (requestId === candidateRequestId.current) {
+        setCandidateLoading(false);
+      }
+    }
+  }, [candidatePage, candidateSearch]);
+
+  useEffect(() => {
+    if (!addModalOpen) return undefined;
+    const timer = setTimeout(loadCandidates, 250);
+    return () => {
+      clearTimeout(timer);
+      candidateRequestId.current += 1;
+    };
+  }, [addModalOpen, loadCandidates]);
+
   // Toggle active status
   const handleToggleActive = async (vendor) => {
     try {
@@ -105,14 +150,36 @@ const TopVendors = () => {
     try {
       const newTop = !vendor.isTop;
       await toggleVendorTop(vendor._id, newTop);
-      setVendors((prev) =>
-        prev.map((v) => (v._id === vendor._id ? { ...v, isTop: newTop } : v)),
-      );
+      if (newTop) {
+        setVendors((prev) =>
+          prev.map((v) =>
+            v._id === vendor._id ? { ...v, isTop: newTop } : v,
+          ),
+        );
+      } else {
+        setVendors((prev) => prev.filter((v) => v._id !== vendor._id));
+      }
       setSuccess(`Vendor ${newTop ? "marked as top" : "removed from top"}`);
       setTimeout(() => setSuccess(""), 3000);
+      if (!newTop) await loadVendors();
     } catch (err) {
       setError(getApiError(err, "Failed to toggle top status"));
       setTimeout(() => setError(""), 3000);
+    }
+  };
+
+  const handleAddVendor = async (vendor) => {
+    try {
+      setAddingVendorId(vendor._id);
+      setCandidateError("");
+      await toggleVendorTop(vendor._id, true);
+      setSuccess(`${vendor.businessName} added to Top Food Spots`);
+      setTimeout(() => setSuccess(""), 3000);
+      await Promise.all([loadVendors(), loadCandidates()]);
+    } catch (err) {
+      setCandidateError(getApiError(err, "Failed to feature this vendor"));
+    } finally {
+      setAddingVendorId("");
     }
   };
 
@@ -154,6 +221,12 @@ const TopVendors = () => {
           </div>
           <button
             type="button"
+            onClick={() => {
+              setCandidatePage(1);
+              setCandidateSearch("");
+              setCandidateLoading(true);
+              setAddModalOpen(true);
+            }}
             className="inline-flex items-center justify-center gap-2 px-5 text-sm font-bold text-orange-700 transition bg-white shadow-lg h-11 rounded-xl shadow-orange-100 hover:shadow-xl"
           >
             <Plus className="w-4 h-4" />
@@ -241,7 +314,7 @@ const TopVendors = () => {
             No top vendors found
           </h3>
           <p className="mt-2 text-sm text-gray-400">
-            Mark a vendor as "Top" from the main vendor list.
+            Add an eligible vendor to curate location-aware Top Food Spots.
           </p>
         </div>
       ) : (
@@ -429,6 +502,165 @@ const TopVendors = () => {
             >
               <ChevronRight className="w-5 h-5" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {addModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-featured-vendor-title"
+        >
+          <div className="flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 p-5 border-b border-gray-100">
+              <div>
+                <h2
+                  id="add-featured-vendor-title"
+                  className="text-xl font-black text-gray-900"
+                >
+                  Add a Featured Vendor
+                </h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  Search approved, active vendors with a map location. Customers
+                  only see them when they are nearby and serviceable.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="p-2 text-gray-400 rounded-lg hover:bg-gray-100"
+                aria-label="Close add vendor dialog"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="relative p-5 border-b border-gray-100">
+              <Search className="absolute w-4 h-4 text-gray-400 -translate-y-1/2 left-9 top-1/2" />
+              <input
+                autoFocus
+                value={candidateSearch}
+                onChange={(event) => {
+                  setCandidateSearch(event.target.value);
+                  setCandidatePage(1);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") event.preventDefault();
+                }}
+                placeholder="Search eligible vendors by name, email, or phone"
+                className="w-full h-11 pr-4 text-sm border border-gray-200 rounded-xl pl-11 outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-100"
+              />
+            </div>
+
+            {candidateError && (
+              <div className="mx-5 mt-4 px-4 py-3 text-sm font-semibold text-red-600 border border-red-200 rounded-xl bg-red-50">
+                {candidateError}
+              </div>
+            )}
+
+            <div className="flex-1 min-h-0 p-5 overflow-y-auto">
+              {candidateLoading ? (
+                <div className="flex min-h-40 items-center justify-center">
+                  <LoaderCircle className="w-7 h-7 text-orange-500 animate-spin" />
+                </div>
+              ) : candidates.length > 0 ? (
+                <div className="space-y-3">
+                  {candidates.map((vendor) => (
+                    <div
+                      key={vendor._id}
+                      className="flex items-center justify-between gap-4 p-3 border border-gray-100 rounded-xl"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        {vendor.profileImage ? (
+                          <img
+                            src={`${API_ORIGIN}${vendor.profileImage}`}
+                            alt=""
+                            className="object-cover w-11 h-11 rounded-xl"
+                          />
+                        ) : (
+                          <div className="flex items-center justify-center w-11 h-11 font-bold text-orange-600 bg-orange-100 rounded-xl">
+                            {vendor.businessName?.charAt(0) || "V"}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-bold text-gray-900 truncate">
+                            {vendor.businessName}
+                          </p>
+                          <p className="text-xs text-gray-500 capitalize">
+                            {vendor.businessType || "Vendor"}
+                            {vendor.address?.city
+                              ? ` · ${vendor.address.city}`
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAddVendor(vendor)}
+                        disabled={Boolean(addingVendorId)}
+                        className="inline-flex shrink-0 items-center gap-2 px-3 py-2 text-sm font-bold text-white bg-orange-500 rounded-lg hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {addingVendorId === vendor._id ? (
+                          <LoaderCircle className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Plus className="w-4 h-4" />
+                        )}
+                        Add
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-12 text-center">
+                  <Store className="w-9 h-9 mx-auto text-gray-300" />
+                  <p className="mt-3 font-bold text-gray-700">
+                    No eligible vendors found
+                  </p>
+                  <p className="mt-1 text-sm text-gray-500">
+                    Only approved, active vendors with a valid map location can
+                    be featured.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {candidateTotalPages > 1 && (
+              <div className="flex items-center justify-between px-5 py-3 border-t border-gray-100">
+                <span className="text-sm text-gray-500">
+                  Page {candidatePage} of {candidateTotalPages}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCandidatePage((current) => Math.max(current - 1, 1))
+                    }
+                    disabled={candidatePage === 1 || candidateLoading}
+                    className="p-2 border border-gray-200 rounded-lg disabled:opacity-50"
+                    aria-label="Previous vendor page"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCandidatePage((current) =>
+                        Math.min(current + 1, candidateTotalPages),
+                      )
+                    }
+                    disabled={
+                      candidatePage === candidateTotalPages || candidateLoading
+                    }
+                    className="p-2 border border-gray-200 rounded-lg disabled:opacity-50"
+                    aria-label="Next vendor page"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

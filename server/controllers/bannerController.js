@@ -420,12 +420,16 @@
 // });
 
 import fs from "fs";
-import path from "path";
 
 import Banner from "../models/banner.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { resolveUploadPath } from "../utils/uploadPaths.js";
+import {
+  buildActiveBannerQuery,
+  parseBannerDateTime,
+} from "../utils/bannerSchedule.js";
 
 /* =====================================================
    DELETE FILE HELPER
@@ -434,9 +438,11 @@ import { ApiError } from "../utils/ApiError.js";
 const deleteBannerFile = (imagePath) => {
   if (!imagePath) return;
 
-  const cleanPath = imagePath.replace(/^\/+/, "");
-
-  const absolutePath = path.resolve(cleanPath);
+  const absolutePath = resolveUploadPath(imagePath);
+  if (!absolutePath) {
+    console.warn("Skipping banner image deletion outside the uploads directory.");
+    return;
+  }
 
   if (fs.existsSync(absolutePath)) {
     fs.unlinkSync(absolutePath);
@@ -476,7 +482,17 @@ export const createBanner = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Banner image is required");
   }
 
-  if (startAt && endAt && new Date(endAt) <= new Date(startAt)) {
+  const parsedStartAt = parseBannerDateTime(startAt);
+  const parsedEndAt = parseBannerDateTime(endAt);
+  if (parsedStartAt === undefined || parsedEndAt === undefined) {
+    deleteBannerFile(`/uploads/banners/${req.file.filename}`);
+    throw new ApiError(
+      400,
+      "Start and end dates must be valid date/time values",
+    );
+  }
+
+  if (parsedStartAt && parsedEndAt && parsedEndAt <= parsedStartAt) {
     deleteBannerFile(`/uploads/banners/${req.file.filename}`);
 
     throw new ApiError(400, "End date must be after start date");
@@ -506,9 +522,9 @@ export const createBanner = asyncHandler(async (req, res) => {
 
     isActive: isActive === undefined ? true : String(isActive) === "true",
 
-    startAt: startAt || null,
+    startAt: parsedStartAt,
 
-    endAt: endAt || null,
+    endAt: parsedEndAt,
 
     createdBy: req.admin._id,
   });
@@ -656,11 +672,22 @@ export const updateBanner = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid banner target");
   }
 
-  const newStart = startAt !== undefined ? startAt : banner.startAt;
+  const newStart =
+    startAt !== undefined ? parseBannerDateTime(startAt) : banner.startAt;
 
-  const newEnd = endAt !== undefined ? endAt : banner.endAt;
+  const newEnd = endAt !== undefined ? parseBannerDateTime(endAt) : banner.endAt;
 
-  if (newStart && newEnd && new Date(newEnd) <= new Date(newStart)) {
+  if (newStart === undefined || newEnd === undefined) {
+    if (req.file) {
+      deleteBannerFile(`/uploads/banners/${req.file.filename}`);
+    }
+    throw new ApiError(
+      400,
+      "Start and end dates must be valid date/time values",
+    );
+  }
+
+  if (newStart && newEnd && newEnd <= newStart) {
     if (req.file) {
       deleteBannerFile(`/uploads/banners/${req.file.filename}`);
     }
@@ -709,11 +736,11 @@ export const updateBanner = asyncHandler(async (req, res) => {
   }
 
   if (startAt !== undefined) {
-    banner.startAt = startAt || null;
+    banner.startAt = newStart;
   }
 
   if (endAt !== undefined) {
-    banner.endAt = endAt || null;
+    banner.endAt = newEnd;
   }
 
   if (req.file) {
@@ -799,39 +826,7 @@ export const getActiveBanners = asyncHandler(async (req, res) => {
 
   const now = new Date();
 
-  const banners = await Banner.find({
-    target,
-
-    isActive: true,
-
-    $and: [
-      {
-        $or: [
-          {
-            startAt: null,
-          },
-          {
-            startAt: {
-              $lte: now,
-            },
-          },
-        ],
-      },
-
-      {
-        $or: [
-          {
-            endAt: null,
-          },
-          {
-            endAt: {
-              $gte: now,
-            },
-          },
-        ],
-      },
-    ],
-  })
+  const banners = await Banner.find(buildActiveBannerQuery(target, now))
     .populate("vendor", "businessName profileImage")
     .sort({
       sortOrder: 1,

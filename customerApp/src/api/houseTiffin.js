@@ -6,6 +6,7 @@ import { getFormattedDistance } from '../utils/distanceUtils';
 import { buildImageUrl } from '../utils/foodImageHelper';
 
 const DEFAULT_TIFFIN_SEARCH_RADIUS_KM = 10;
+const MAX_TIFFIN_SEARCH_RADIUS_KM = 10;
 const configuredSearchRadius = Config.TIFFIN_DISCOVERY_MAX_RADIUS_KM;
 const parsedSearchRadius =
   configuredSearchRadius == null || String(configuredSearchRadius).trim() === ''
@@ -16,7 +17,10 @@ if (!Number.isFinite(parsedSearchRadius) || parsedSearchRadius <= 0) {
   throw new Error('TIFFIN_DISCOVERY_MAX_RADIUS_KM must be a positive number');
 }
 
-export const TIFFIN_SEARCH_RADIUS_KM = parsedSearchRadius;
+export const TIFFIN_SEARCH_RADIUS_KM = Math.min(
+  parsedSearchRadius,
+  MAX_TIFFIN_SEARCH_RADIUS_KM,
+);
 export const DEFAULT_TIFFIN_PAGE_SIZE = 20;
 
 /**
@@ -27,12 +31,20 @@ export const DEFAULT_TIFFIN_PAGE_SIZE = 20;
  * @returns {Promise<object>} API response { success, data: { vendors, pagination } }
  */
 export const getNearbyTiffinHouses = async (params = {}, config = {}) => {
+  const requestedRadius =
+    params.radius === undefined
+      ? TIFFIN_SEARCH_RADIUS_KM
+      : Number(params.radius);
+  if (!Number.isFinite(requestedRadius) || requestedRadius <= 0) {
+    throw new Error('Tiffin search radius must be a positive number');
+  }
+
   const queryParams = {
-    radius: TIFFIN_SEARCH_RADIUS_KM,
     sortBy: 'distance',
     page: 1,
     limit: DEFAULT_TIFFIN_PAGE_SIZE,
     ...params,
+    radius: Math.min(requestedRadius, TIFFIN_SEARCH_RADIUS_KM),
   };
 
   const response = await api.get('/house/tiffin/nearby', {

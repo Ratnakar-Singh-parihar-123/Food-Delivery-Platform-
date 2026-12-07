@@ -23,6 +23,11 @@ import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { fetchAddressFromCoords } from '../../services/locationService';
 import { useAppUI } from '../../context/AppUIContext';
+import {
+  getIndianNationalPhone,
+  normalizeIndianPhone,
+  normalizeIndianPhoneInput,
+} from '../../utils/indianPhone';
 
 const EMPTY_FORM = {
   label: 'Home',
@@ -195,7 +200,7 @@ export default function AddressesScreen({ navigation, route }) {
         fullName: `${customer.firstName || ''} ${
           customer.lastName || ''
         }`.trim(),
-        phone: customer.phone || '',
+        phone: getIndianNationalPhone(customer.phone) || '',
       }));
     } catch (error) {
       if (error?.code !== 'ERR_CANCELED') {
@@ -228,7 +233,7 @@ export default function AddressesScreen({ navigation, route }) {
               ? 'business-outline'
               : 'location-outline',
           fullName: addr.name,
-          phone: addr.phone,
+          phone: getIndianNationalPhone(addr.phone) || '',
           house: addr.addressLine,
           area: addr.landmark || '',
           landmark: '',
@@ -279,7 +284,7 @@ export default function AddressesScreen({ navigation, route }) {
   const validateForm = () => {
     const nextErrors = {};
     if (!form.fullName.trim()) nextErrors.fullName = 'Full name required hai.';
-    if (form.phone.length !== 10)
+    if (!/^[6-9]\d{9}$/.test(form.phone))
       nextErrors.phone = 'Valid 10-digit mobile number enter karein.';
     if (!form.house.trim())
       nextErrors.house = 'House, flat ya building required hai.';
@@ -300,7 +305,7 @@ export default function AddressesScreen({ navigation, route }) {
       fullName: `${customerProfile?.firstName || ''} ${
         customerProfile?.lastName || ''
       }`.trim(),
-      phone: customerProfile?.phone || '',
+      phone: getIndianNationalPhone(customerProfile?.phone) || '',
       ...locationDraft,
     });
     setErrors({});
@@ -319,7 +324,7 @@ export default function AddressesScreen({ navigation, route }) {
     setForm({
       label: address.label,
       fullName: address.fullName,
-      phone: address.phone,
+      phone: getIndianNationalPhone(address.phone) || '',
       house: address.house,
       area: address.area,
       landmark: address.landmark,
@@ -485,7 +490,7 @@ export default function AddressesScreen({ navigation, route }) {
     const payload = {
       label: backendLabel,
       name: form.fullName.trim(),
-      phone: form.phone.trim(),
+      phone: normalizeIndianPhone(form.phone),
       addressLine: form.house.trim(),
       landmark: form.area.trim(),
       city: form.city.trim(),
@@ -1067,11 +1072,11 @@ export default function AddressesScreen({ navigation, route }) {
                   value={form.phone}
                   error={errors.phone}
                   keyboardType="number-pad"
-                  maxLength={10}
+                  maxLength={20}
                   onChangeText={value =>
-                    updateForm('phone', value.replace(/[^0-9]/g, ''))
+                    updateForm('phone', normalizeIndianPhoneInput(value))
                   }
-                  editable={false}
+                  editable={!getIndianNationalPhone(form.phone)}
                 />
 
                 <FormInput

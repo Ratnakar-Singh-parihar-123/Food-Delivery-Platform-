@@ -187,7 +187,7 @@ export default function FastDeliveryListScreen({ navigation }) {
           <Ionicons name="arrow-back" size={20} color={COLORS.title} />
         </TouchableOpacity>
         <View style={styles.headerTitleWrap}>
-          <AppText style={styles.headerTitle}>⚡ Fast Delivery</AppText>
+          <AppText style={styles.headerTitle}>⚡ Quick Prep</AppText>
           <AppText style={styles.headerSubtitle}>
             Nearby kitchens with preparation under 30 minutes
           </AppText>
@@ -200,7 +200,7 @@ export default function FastDeliveryListScreen({ navigation }) {
         <Ionicons name="search" size={18} color={COLORS.muted} />
         <AppTextInput
           style={styles.searchInput}
-          placeholder="Search quick delivery restaurants..."
+          placeholder="Search quick prep restaurants..."
           placeholderTextColor={COLORS.muted}
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -224,7 +224,7 @@ export default function FastDeliveryListScreen({ navigation }) {
             <View style={styles.loaderWrap}>
               <ActivityIndicator size="large" color={COLORS.primary} />
               <AppText style={styles.loaderText}>
-                Locating fast delivery restaurants...
+                Locating quick prep kitchens...
               </AppText>
             </View>
           ) : (
@@ -236,8 +236,8 @@ export default function FastDeliveryListScreen({ navigation }) {
                     ? 'Could not load nearby kitchens'
                     : 'Location required'
                   : searchQuery
-                  ? 'No matching fast restaurants'
-                  : 'No fast restaurants nearby'
+                  ? 'No matching quick prep kitchens'
+                  : 'No quick prep kitchens nearby'
               }
               subtitle={
                 loadError ||

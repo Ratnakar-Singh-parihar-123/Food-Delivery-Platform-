@@ -2,7 +2,6 @@ import AppText from '../common/AppText';
 import React, { useEffect, useState } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import LinearGradient from 'react-native-linear-gradient';
 import DietaryBadge from '../DietaryBadge';
 import QuantityStepper from '../QuantityStepper';
 import RatingBadge from '../RatingBadge';
@@ -242,26 +241,16 @@ export function PopularFoodCard({
   onRemove,
 }) {
   const [imageFailed, setImageFailed] = useState(false);
-  const food = item.menuItem || item;
+  const food = item.menuItem || item.product || {};
   const vendor = item.vendor || {};
   const vendorId =
     vendor._id || food?.vendorId || food?.vendor?._id || item?.vendorId;
-  const foodId = food?._id || food?.id || item?._id || item?.id;
+  const foodId = food?._id || food?.id;
   const imageUrl = getFoodItemImageUri(food);
   useEffect(() => setImageFailed(false), [imageUrl]);
+  const foodName = typeof food.name === 'string' ? food.name : 'Food item';
   const vendorName = vendor?.businessName || food?.vendorName || 'Kitchen';
-  const rawDeliveryTime =
-    food?.deliveryTime ||
-    item?.deliveryTime ||
-    vendor?.deliveryTime ||
-    (Number.isFinite(vendor?.averagePreparationTime) &&
-    vendor.averagePreparationTime > 0
-      ? `${vendor.averagePreparationTime} min prep`
-      : null);
-  const deliveryTime =
-    typeof rawDeliveryTime === 'number'
-      ? `${rawDeliveryTime} min`
-      : rawDeliveryTime;
+  const price = Number(food?.price);
   const rating = food?.rating || item?.rating || vendor?.rating;
   const quantity =
     cartItems.find(
@@ -283,7 +272,6 @@ export function PopularFoodCard({
     name: food?.name || 'Food item',
     image: food?.image || item?.image || null,
     rating,
-    deliveryTime,
   };
   const isFavorite = Boolean(isFavourite?.(favoriteItem));
   const openItem = () => onSelect(food, vendor, vendorId);
@@ -295,7 +283,7 @@ export function PopularFoodCard({
           <View style={styles.foodImageContainer}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`View ${food.name}`}
+              accessibilityLabel={`View ${foodName}`}
               onPress={openItem}
               style={StyleSheet.absoluteFill}
             >
@@ -326,20 +314,12 @@ export function PopularFoodCard({
                 <RatingBadge rating={rating} size="sm" />
               </View>
             ) : null}
-            {deliveryTime ? (
-              <View style={styles.foodDeliveryBadge}>
-                <Ionicons name="time-outline" size={11} color="#FFFFFF" />
-                <AppText style={styles.foodDeliveryText}>
-                  {deliveryTime}
-                </AppText>
-              </View>
-            ) : null}
             <FavoriteButton
               active={isFavorite}
               label={
                 isFavorite
-                  ? `Remove ${food.name} from favorites`
-                  : `Add ${food.name} to favorites`
+                  ? `Remove ${foodName} from favorites`
+                  : `Add ${foodName} to favorites`
               }
               onPress={() => onToggleFavourite?.(favoriteItem)}
               style={styles.foodFavoriteButton}
@@ -351,14 +331,18 @@ export function PopularFoodCard({
             style={styles.foodInfo}
           >
             <AppText numberOfLines={1} style={styles.foodName}>
-              {food.name}
+              {foodName}
             </AppText>
             <AppText numberOfLines={1} style={styles.foodVendor}>
               {vendorName}
             </AppText>
           </Pressable>
           <View style={styles.foodBottomRow}>
-            <AppText style={styles.foodPrice}>₹{food.price}</AppText>
+            <AppText style={styles.foodPrice}>
+              {Number.isFinite(price) && price >= 0
+                ? `₹${price.toLocaleString('en-IN')}`
+                : 'Price unavailable'}
+            </AppText>
             <QuantityStepper
               quantity={quantity}
               onAdd={() => onAdd(cartItem)}
@@ -387,115 +371,191 @@ export function RestaurantCard({
   const [imageFailed, setImageFailed] = useState(false);
   const favoriteItem = getRestaurantFavorite(item);
   const isFavorite = Boolean(isFavourite?.(favoriteItem));
-  const featuredLabel =
-    typeof item.badge === 'string' && item.badge.trim()
-      ? item.badge
-      : item.promoted
-      ? 'FEATURED'
-      : null;
+  useEffect(() => setImageFailed(false), [item.image]);
 
   return (
-    <View style={styles.vendorCardShadow}>
-      <View style={styles.vendorCard}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`View ${item.name}`}
-          style={({ pressed }) => pressed && styles.cardPressed}
-          onPress={onPress}
-        >
-          <View style={styles.vendorImageContainer}>
-            {item.image && !imageFailed ? (
-              <Image
-                source={{ uri: item.image }}
-                style={styles.vendorImage}
-                resizeMode="cover"
-                onError={() => setImageFailed(true)}
-              />
-            ) : (
-              <View style={styles.vendorImagePlaceholder}>
-                <Ionicons
-                  name="restaurant-outline"
-                  size={36}
-                  color={colors.primary}
-                />
-              </View>
-            )}
-            <LinearGradient
-              colors={['transparent', 'rgba(0,0,0,0.68)']}
-              style={styles.vendorGradient}
-              pointerEvents="none"
+    <View style={styles.restaurantDiscoveryCard}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View ${item.name || 'restaurant'}`}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.restaurantDiscoveryMain,
+          pressed && styles.cardPressed,
+        ]}
+      >
+        <View style={styles.restaurantDiscoveryImageWrap}>
+          {item.image && !imageFailed ? (
+            <Image
+              source={{ uri: item.image }}
+              style={styles.restaurantDiscoveryImage}
+              resizeMode="cover"
+              onError={() => setImageFailed(true)}
             />
-            {featuredLabel ? (
-              <View style={styles.promotedBadge}>
-                <AppText style={styles.promotedText}>{featuredLabel}</AppText>
-              </View>
+          ) : (
+            <View style={styles.restaurantDiscoveryImageFallback}>
+              <Ionicons
+                name="restaurant-outline"
+                size={28}
+                color={colors.primary}
+              />
+            </View>
+          )}
+        </View>
+        <View style={styles.restaurantDiscoveryContent}>
+          <AppText numberOfLines={1} style={styles.restaurantDiscoveryName}>
+            {item.name || 'Restaurant'}
+          </AppText>
+          {item.categoryLabel ? (
+            <AppText
+              numberOfLines={1}
+              style={styles.restaurantDiscoveryTypeLabel}
+            >
+              {item.categoryLabel}
+            </AppText>
+          ) : null}
+          <View style={styles.restaurantDiscoveryMeta}>
+            {item.rating ? (
+              <RatingBadge
+                rating={item.rating}
+                count={item.ratingCount}
+                size="sm"
+              />
             ) : null}
-            {item.rating || item.time || item.distance ? (
-              <View style={styles.vendorImagePills}>
-                <RatingBadge
-                  rating={item.rating}
-                  count={item.ratingCount}
-                  size="sm"
+            {item.distance ? (
+              <View style={styles.restaurantDiscoveryMetaItem}>
+                <Ionicons
+                  name="location-outline"
+                  size={12}
+                  color={colors.muted}
                 />
-                {item.time || item.distance ? (
-                  <View style={styles.timeDistancePill}>
-                    {item.time ? (
-                      <>
-                        <Ionicons
-                          name="time-outline"
-                          size={12}
-                          color="#FFFFFF"
-                        />
-                        <AppText style={styles.timeDistanceText}>
-                          {item.time}
-                        </AppText>
-                      </>
-                    ) : null}
-                    {item.time && item.distance ? (
-                      <AppText style={styles.pillDot}>•</AppText>
-                    ) : null}
-                    {item.distance ? (
-                      <>
-                        <Ionicons
-                          name="location-outline"
-                          size={11}
-                          color="#FFFFFF"
-                        />
-                        <AppText style={styles.timeDistanceText}>
-                          {item.distance}
-                        </AppText>
-                      </>
-                    ) : null}
-                  </View>
-                ) : null}
+                <AppText style={styles.restaurantDiscoveryMetaText}>
+                  {item.distance}
+                </AppText>
               </View>
             ) : null}
           </View>
-          <View style={styles.vendorInfo}>
-            <AppText numberOfLines={1} style={styles.vendorName}>
-              {item.name}
-            </AppText>
-            <AppText numberOfLines={1} style={styles.vendorCuisine}>
-              {item.cuisine}
-            </AppText>
-            {item.minimumOrder ? (
-              <AppText style={styles.vendorSub}>
-                Minimum order {item.minimumOrder}
+          {item.time ? (
+            <View style={styles.restaurantDiscoveryPrep}>
+              <Ionicons name="time-outline" size={12} color={colors.primary} />
+              <AppText style={styles.restaurantDiscoveryPrepText}>
+                {item.time}
               </AppText>
+            </View>
+          ) : null}
+        </View>
+      </Pressable>
+      <FavoriteButton
+        active={isFavorite}
+        label={
+          isFavorite
+            ? `Remove ${favoriteItem.name} from favorites`
+            : `Add ${favoriteItem.name} to favorites`
+        }
+        onPress={() => onToggleFavourite?.(favoriteItem)}
+        style={styles.restaurantDiscoveryFavorite}
+      />
+    </View>
+  );
+}
+
+export function FeaturedRestaurantCard({
+  item,
+  colors,
+  styles,
+  isFavourite,
+  onToggleFavourite,
+  onPress,
+}) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const favoriteItem = getRestaurantFavorite(item);
+  const isFavorite = Boolean(isFavourite?.(favoriteItem));
+  useEffect(() => setImageFailed(false), [item.image]);
+
+  return (
+    <View style={styles.featuredRestaurantCard}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`View featured restaurant ${item.name || ''}`.trim()}
+        onPress={onPress}
+        style={({ pressed }) => pressed && styles.cardPressed}
+      >
+        <View style={styles.featuredRestaurantImageWrap}>
+          {item.image && !imageFailed ? (
+            <Image
+              source={{ uri: item.image }}
+              style={styles.featuredRestaurantImage}
+              resizeMode="cover"
+              onError={() => setImageFailed(true)}
+            />
+          ) : (
+            <View style={styles.featuredRestaurantFallback}>
+              <Ionicons
+                name="restaurant-outline"
+                size={30}
+                color="rgba(255,255,255,0.82)"
+              />
+            </View>
+          )}
+          <View style={styles.featuredRestaurantBadge}>
+            <Ionicons name="sparkles" size={10} color="#FFFFFF" />
+            <AppText style={styles.featuredRestaurantBadgeText}>
+              FEATURED
+            </AppText>
+          </View>
+        </View>
+        <View style={styles.featuredRestaurantCopy}>
+          <AppText
+            numberOfLines={1}
+            style={styles.featuredRestaurantName}
+          >
+            {item.name || 'Restaurant'}
+          </AppText>
+          {item.categoryLabel ? (
+            <AppText
+              numberOfLines={1}
+              style={styles.featuredRestaurantTypeLabel}
+            >
+              {item.categoryLabel}
+            </AppText>
+          ) : null}
+          <View style={styles.featuredRestaurantMeta}>
+            {item.rating ? (
+              <RatingBadge
+                rating={item.rating}
+                count={item.ratingCount}
+                size="sm"
+              />
+            ) : null}
+            {item.distance ? (
+              <View style={styles.featuredRestaurantMetaItem}>
+                <Ionicons name="location-outline" size={11} color="#8D7666" />
+                <AppText style={styles.featuredRestaurantMetaText}>
+                  {item.distance}
+                </AppText>
+              </View>
+            ) : null}
+            {item.time ? (
+              <View style={styles.featuredRestaurantMetaItem}>
+                <Ionicons name="time-outline" size={11} color="#8D7666" />
+                <AppText style={styles.featuredRestaurantMetaText}>
+                  {item.time}
+                </AppText>
+              </View>
             ) : null}
           </View>
-        </Pressable>
-        <FavoriteButton
-          active={isFavorite}
-          label={
-            isFavorite
-              ? `Remove ${favoriteItem.name} from favorites`
-              : `Add ${favoriteItem.name} to favorites`
-          }
-          onPress={() => onToggleFavourite?.(favoriteItem)}
-          style={styles.vendorFavoriteButton}
-        />
-      </View>
+        </View>
+      </Pressable>
+      <FavoriteButton
+        active={isFavorite}
+        label={
+          isFavorite
+            ? `Remove ${favoriteItem.name} from favorites`
+            : `Add ${favoriteItem.name} to favorites`
+        }
+        onPress={() => onToggleFavourite?.(favoriteItem)}
+        style={styles.featuredRestaurantFavorite}
+      />
     </View>
   );
 }
@@ -561,7 +621,7 @@ export function TiffinHouseCard({
               {item.time ? (
                 <AppText style={styles.tiffinMetaText}>{item.time}</AppText>
               ) : null}
-              {Number.isFinite(item.availableMeals) ? (
+              {Number.isFinite(item.availableMeals) && item.availableMeals > 0 ? (
                 <AppText style={styles.tiffinMetaText}>
                   {item.availableMeals} meals
                 </AppText>
@@ -600,7 +660,7 @@ export function FastDeliveryCard({
     <View style={styles.fastDeliveryCard}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Fast delivery from ${item.name}`}
+        accessibilityLabel={`Quick prep at ${item.name}`}
         onPress={onPress}
         style={({ pressed }) => pressed && styles.cardPressed}
       >

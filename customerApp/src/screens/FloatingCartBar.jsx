@@ -71,7 +71,7 @@ function CartItemPreview({ item, index, styles }) {
 // MAIN COMPONENT
 // --------------------------------------------
 
-export default function FloatingCartBar() {
+export default function FloatingCartBar({ bottomOffset = 76 }) {
   const theme = useAppTheme() || {};
   const { isDark } = theme;
 
@@ -209,7 +209,7 @@ export default function FloatingCartBar() {
         {
           width: barWidth,
           left: (screenWidth - barWidth) / 2,
-          bottom: 76 + Math.max(insets.bottom, 10),
+          bottom: bottomOffset + Math.max(insets.bottom, 10),
 
           opacity,
 
@@ -236,9 +236,9 @@ export default function FloatingCartBar() {
               colors={
                 isDark
                   ? ['#302B27', '#25211E']
-                  : ['#FF9A48', '#FF7517', '#FF6200', '#E95500']
+                  : ['#FFFDFB', '#FFF7EF', '#FFF1E4']
               }
-              locations={[0, 0.35, 0.72, 1]}
+              locations={[0, 0.55, 1]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.container}
@@ -314,7 +314,7 @@ export default function FloatingCartBar() {
                   <Ionicons
                     name="cart-outline"
                     size={21}
-                    color={isDark ? COLORS.white : COLORS.orangeDark}
+                    color="#FFFFFF"
                   />
                 </View>
 
@@ -356,19 +356,19 @@ const createStyles = isDark =>
     // ----------------------------------------
 
     shadowContainer: {
-      borderRadius: 24,
+      borderRadius: 18,
 
-      shadowColor: isDark ? '#000000' : '#C94700',
+      shadowColor: isDark ? '#000000' : '#6D3B1D',
 
       shadowOffset: {
         width: 0,
-        height: 8,
+        height: 4,
       },
 
-      shadowOpacity: isDark ? 0.32 : 0.26,
-      shadowRadius: isDark ? 18 : 17,
+      shadowOpacity: isDark ? 0.24 : 0.12,
+      shadowRadius: isDark ? 14 : 10,
 
-      elevation: 12,
+      elevation: 6,
     },
 
     // ----------------------------------------
@@ -376,16 +376,16 @@ const createStyles = isDark =>
     // ----------------------------------------
 
     container: {
-      minHeight: 76,
+      minHeight: 66,
 
-      borderRadius: 24,
+      borderRadius: 18,
 
       borderWidth: 1,
 
-      borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.42)',
+      borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#F0D8C4',
 
-      paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
 
       flexDirection: 'row',
       alignItems: 'center',
@@ -402,17 +402,17 @@ const createStyles = isDark =>
       left: 0,
       right: 0,
 
-      height: '65%',
+      height: '45%',
 
-      borderTopLeftRadius: 24,
-      borderTopRightRadius: 24,
+      borderTopLeftRadius: 18,
+      borderTopRightRadius: 18,
     },
 
     bottomHighlight: {
       position: 'absolute',
 
-      left: 22,
-      right: 22,
+      left: 18,
+      right: 18,
       bottom: 0,
 
       height: 1,
@@ -435,10 +435,10 @@ const createStyles = isDark =>
     },
 
     previewCircle: {
-      width: 40,
-      height: 40,
+      width: 36,
+      height: 36,
 
-      borderRadius: 20,
+      borderRadius: 18,
 
       overflow: 'hidden',
 
@@ -522,7 +522,7 @@ const createStyles = isDark =>
     },
 
     countText: {
-      color: isDark ? '#E9DFD6' : '#FFFFFF',
+      color: isDark ? '#E9DFD6' : '#795A45',
 
       fontSize: 9,
       fontWeight: '800',
@@ -535,7 +535,7 @@ const createStyles = isDark =>
 
       borderRadius: 3,
 
-      backgroundColor: isDark ? '#FF8B38' : '#FFE7CB',
+      backgroundColor: isDark ? '#FF8B38' : COLORS.orange,
     },
 
     priceRow: {
@@ -547,15 +547,15 @@ const createStyles = isDark =>
     },
 
     priceText: {
-      color: '#FFFFFF',
+      color: isDark ? '#FFFFFF' : COLORS.orangeDark,
 
-      fontSize: 20,
+      fontSize: 18,
       fontWeight: '900',
       letterSpacing: -0.7,
     },
 
     subtotalText: {
-      color: isDark ? '#B9AAA0' : 'rgba(255,255,255,0.82)',
+      color: isDark ? '#B9AAA0' : COLORS.muted,
 
       fontSize: 8,
       fontWeight: '800',
@@ -570,13 +570,13 @@ const createStyles = isDark =>
 
     separator: {
       width: 1,
-      height: 35,
+      height: 30,
 
       backgroundColor: isDark
         ? 'rgba(255,255,255,0.12)'
-        : 'rgba(255,255,255,0.32)',
+        : '#EBD8C8',
 
-      marginHorizontal: 9,
+      marginHorizontal: 7,
     },
 
     // ----------------------------------------
@@ -590,12 +590,12 @@ const createStyles = isDark =>
     },
 
     actionButton: {
-      width: 43,
-      height: 43,
+      width: 38,
+      height: 38,
 
-      borderRadius: 16,
+      borderRadius: 13,
 
-      backgroundColor: isDark ? COLORS.orange : '#FFF9F1',
+      backgroundColor: COLORS.orange,
 
       alignItems: 'center',
       justifyContent: 'center',
@@ -616,16 +616,16 @@ const createStyles = isDark =>
     // Arrow button
 
     arrowCircle: {
-      width: 23,
-      height: 23,
+      width: 20,
+      height: 20,
 
-      borderRadius: 12,
+      borderRadius: 10,
 
-      backgroundColor: isDark ? '#45372D' : 'rgba(255,255,255,0.22)',
+      backgroundColor: isDark ? '#45372D' : '#FFE4D1',
 
       borderWidth: 1,
 
-      borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.22)',
+      borderColor: isDark ? 'rgba(255,255,255,0.06)' : '#F4D1B8',
 
       alignItems: 'center',
       justifyContent: 'center',

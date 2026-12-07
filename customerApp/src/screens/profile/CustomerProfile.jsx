@@ -34,6 +34,11 @@ import {
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { SOCKET_BASE } from '../../config/api';
+import {
+  getIndianNationalPhone,
+  normalizeIndianPhone,
+  normalizeIndianPhoneInput,
+} from '../../utils/indianPhone';
 
 // ── Server base for static files (images) ──
 const STATIC_BASE = SOCKET_BASE || 'http://192.168.2.137:9000'; // no trailing slash
@@ -116,7 +121,7 @@ const CustomerProfile = ({ navigation }) => {
       setFirstName(customer.firstName || '');
       setLastName(customer.lastName || '');
       setEmail(customer.email || '');
-      setPhone(customer.phone || '');
+      setPhone(getIndianNationalPhone(customer.phone));
       setGender(customer.gender || '');
       setDateOfBirth(
         customer.dateOfBirth ? new Date(customer.dateOfBirth) : null,
@@ -165,10 +170,11 @@ const CustomerProfile = ({ navigation }) => {
     }
 
     // ─── Phone validation ──────────────────────────────────
-    if (phone.trim().length !== 10) {
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone) {
       Alert.alert(
         'Invalid Phone',
-        'Please enter a valid 10-digit phone number.',
+        'Please enter a valid Indian mobile number.',
       );
       return;
     }
@@ -179,7 +185,7 @@ const CustomerProfile = ({ navigation }) => {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim().toLowerCase(),
-        phone: phone.trim(),
+        phone: normalizedPhone,
         gender,
         dateOfBirth: dateOfBirth ? dateOfBirth.toISOString() : null,
       };
@@ -456,7 +462,9 @@ const CustomerProfile = ({ navigation }) => {
                 icon="phone"
                 placeholder="Phone Number"
                 value={phone}
-                onChangeText={setPhone}
+                onChangeText={value =>
+                  setPhone(normalizeIndianPhoneInput(value))
+                }
                 keyboardType="phone-pad"
               />
               <InputCard

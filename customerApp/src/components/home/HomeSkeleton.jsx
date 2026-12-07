@@ -64,14 +64,14 @@ export default function HomeSkeleton() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.restaurantRow}
       >
-        {[1, 2].map(key => (
+        {[0, 1, 2].map(key => (
           <View
             key={key}
             style={[
               styles.restaurantCard,
               {
                 backgroundColor: colors.elevatedSurface,
-                width: Math.min(width * 0.76, 340),
+                width: Math.min((width - 48) / 2, 188),
               },
             ]}
           >
@@ -96,6 +96,46 @@ export default function HomeSkeleton() {
           </View>
         ))}
       </ScrollView>
+      <View style={styles.sectionHeading}>
+        <View
+          style={[
+            styles.headingLine,
+            { backgroundColor: colors.elevatedSurface },
+          ]}
+        />
+      </View>
+      <View style={styles.nearbyRow}>
+        {[1, 2].map(key => (
+          <View
+            key={key}
+            style={[
+              styles.nearbyCard,
+              { backgroundColor: colors.elevatedSurface },
+            ]}
+          >
+            <View
+              style={[
+                styles.nearbyImage,
+                { backgroundColor: colors.background },
+              ]}
+            />
+            <View style={styles.nearbyCopy}>
+              <View
+                style={[
+                  styles.restaurantName,
+                  { backgroundColor: colors.background },
+                ]}
+              />
+              <View
+                style={[
+                  styles.restaurantSubline,
+                  { backgroundColor: colors.background },
+                ]}
+              />
+            </View>
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
@@ -103,14 +143,14 @@ export default function HomeSkeleton() {
 const styles = StyleSheet.create({
   container: {
     paddingHorizontal: 16,
-    marginTop: 12,
+    marginTop: 4,
   },
   sectionHeading: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 18,
-    marginBottom: 10,
+    marginTop: 14,
+    marginBottom: 8,
   },
   headingLine: {
     width: '43%',
@@ -132,9 +172,9 @@ const styles = StyleSheet.create({
     width: 68,
   },
   categoryTile: {
-    width: 58,
-    height: 58,
-    borderRadius: 17,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
   },
   categoryLabel: {
     width: 50,
@@ -144,27 +184,49 @@ const styles = StyleSheet.create({
   },
   restaurantRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   restaurantCard: {
-    height: 218,
-    borderRadius: 18,
-    padding: 9,
+    height: 166,
+    borderRadius: 16,
+    padding: 8,
   },
   restaurantImage: {
-    height: 120,
+    height: 92,
     borderRadius: 12,
-    marginBottom: 12,
+    marginBottom: 8,
   },
   restaurantName: {
     width: '76%',
-    height: 13,
+    height: 12,
     borderRadius: 6,
-    marginBottom: 7,
+    marginBottom: 6,
   },
   restaurantSubline: {
     width: '52%',
-    height: 10,
+    height: 9,
     borderRadius: 5,
+  },
+  nearbyRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  nearbyCard: {
+    flex: 1,
+    minHeight: 92,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 8,
+    borderRadius: 14,
+  },
+  nearbyImage: {
+    width: 62,
+    height: 62,
+    borderRadius: 11,
+  },
+  nearbyCopy: {
+    flex: 1,
+    gap: 8,
+    marginLeft: 9,
   },
 });

@@ -396,12 +396,13 @@ with a second design system.
   updated controller was tested, but the already-running API was not restarted
   and production logs were not observed.
 - **Radius reconciliation:** the Tiffin client and backend default to 10 km;
-  both accept `TIFFIN_DISCOVERY_MAX_RADIUS_KM`, with the backend enforcing the
-  authoritative cap. The separate food-search API's 50 km maximum is a
-  different endpoint policy, not a Tiffin radius. No authoritative product
-  document or per-house radius was found, so 10 km is the configurable
-  technical default, not a confirmed business decision. Product approval is
-  required before changing the intended radius policy.
+  both accept `TIFFIN_DISCOVERY_MAX_RADIUS_KM`, capped at 10 km, with the
+  backend enforcing the authoritative serviceability limit. The separate
+  food-search API's 50 km maximum is a different endpoint policy, not a Tiffin
+  radius. No authoritative product document or per-house radius was found, so
+  10 km is the configurable technical default, not a confirmed business
+  decision. Product approval is required before changing the intended radius
+  policy.
   Nearby-vendor API defaults to 5 km while Home, nearby-list, and fast-delivery
   callers request 10 km. Popular-food discovery defaults to 5 km, caps at
   50 km, and the nearby-popular-food screen requests 15 km; general search
@@ -440,10 +441,11 @@ with a second design system.
   Starting price is the minimum positive price among those meals; empty meal
   lists are excluded and do not produce a fabricated price.
 - **Automated verification:** full backend `npm test` passed; Customer App
-  Jest passed 29 suites / 106 tests; targeted ESLint passed with 0 errors and
-  5 inline-style warnings in existing list-screen code; `git diff --check`
-  passed. Android `assembleDebug` succeeded and the Metro Android bundle was
-  generated successfully.
+  Jest passed 30 suites / 117 tests; targeted ESLint passed with 0 errors and
+  8 inline-style warnings; `git diff --check` passed. Android `assembleDebug`
+  succeeded. Metro Android bundle generation passed with `--dev false
+  --minify false`; the development-mode bundle command hit the repository's
+  Metro source-map serialization error.
 - **Emulator QA:** the updated APK was installed and launched on
   `emulator-5554`. Home displayed
   nearby food/vendor cards and an empty Tiffin section. Top Food Spots and
@@ -483,3 +485,313 @@ with a second design system.
   interaction, and a genuinely eligible development-house response remain
   unverified. The existing emulator exercise covered address switching only;
   it did not substitute for API or device-level location evidence.
+
+## Customer phone and menu-navigation follow-up
+
+- Customer phone input accepts national numbers and complete pasted Indian
+  country-code forms without truncating subscriber digits. Server profile,
+  registration, address, and Firebase-login paths normalize valid Indian
+  mobile numbers to `+91` E.164; invalid values are rejected. Profile and
+  address screens display national digits, while address creation can fall
+  back to the authenticated customer's phone. The login/Firebase flow could
+  not be integration-tested because Firebase Admin credentials are unavailable
+  in this environment.
+- Vendor Details no longer renders the duplicate inline category strip; the
+  existing fixed Categories control remains. Choosing a category passes its
+  actual category ID to the existing full-menu route, which supports
+  `initialCategoryId`. The emulator had no menu data for the inspected vendor,
+  so category-by-category scrolling and active-category synchronization were
+  not visually verified.
+- The login hero now loads the bundled `customerApp/src/assets/bg.png` image,
+  avoiding a dependency on the previously remote image URL.
+- On the available Android emulator (`emulator-5554`), the updated APK
+  installed and launched; Home and Top Food Spots rendered, and the inspected
+  development dataset continued to show no eligible Tiffin House. The
+  floating Categories control was raised above the sticky reservation/menu
+  actions (and higher when the floating cart is visible) after a visual overlap
+  was observed. A vendor with a populated menu is still needed to verify
+  drawer selection and menu-category scrolling end to end.
+
+## Final follow-up — Vendor Details category navigation and device QA
+
+- **Current category behavior:** supersedes the earlier menu-navigation status
+  above. Vendor Details now loads real, bounded item previews for its actual
+  categories and renders the grouped sections in the same screen. Selecting a
+  category closes the drawer and scrolls to that section; manual scrolling
+  updates the active category. The final-section boundary is handled when the
+  scroll view clamps at its end.
+- **Runtime and layout fixes:** category dismissal now ignores React Native
+  press-event objects and invokes only a function completion callback, fixing
+  the device crash after selecting a drawer row. The Vendor Details cart bar
+  is positioned clear of the fixed action panel, and extra scroll clearance
+  keeps the final menu card accessible while the cart is visible.
+- **Final Android device verification:** installed the latest debug APK on
+  `emulator-5554` with app data preserved. Searched for the development
+  restaurant `krishna`, opened Vendor Details, and selected all eight available
+  categories: Burger, Pizza, Rolls, Chinese, Samosa, Pav Bhaji, Tea, and Idli.
+  Each opened its in-page section and synchronized the active label. The
+  Chinese/Pizza sections showed real dish images, names, and prices; adding an
+  Idli to cart updated its quantity and subtotal. The last Idli card remained
+  reachable by scrolling clear of the cart, and the
+  Categories/Reserve/Explore controls remained accessible. Beverages and
+  Desserts were not present in this vendor's actual categories and were not
+  fabricated or testable.
+- **Home and Tiffin evidence:** the final emulator Home showed live nearby food
+  cards and the explicit empty Tiffin state. Existing read-only development
+  data inspection found no eligible Tiffin House: approved/active houses were
+  offline, the meal-bearing house had a submitted location, and three meal
+  rows referenced an orphaned house. No vendor records, statuses, or meals
+  were modified. The configurable 10 km Tiffin limit remains unchanged.
+- **Automated verification:** Customer App Jest passed 31 suites / 120 tests;
+  backend `npm test` passed; Vendor App Jest passed 7 suites / 17 tests.
+  Targeted Customer App ESLint passed with 0 errors and 3 existing inline-style
+  warnings; Vendor App ESLint passed with 0 errors and 10 warnings. Android
+  `assembleDebug` succeeded and `git diff --check` passed.
+- **Viewport simulation:** additionally simulated a 1080×2340 viewport at
+  480 dpi on the same emulator, then restored its original 1280×2856 size.
+  The selected Idli section, cart, and fixed controls remained usable; a
+  manual scroll brought the last dish fully clear of the floating cart. This
+  is not verification on a second physical device.
+- **Still unverified:** login/registration and the bundled login image were
+  not visually/integration-tested because the authenticated session was
+  preserved. GPS/manual map selection, address-specific Home/Work raw
+  responses, a genuinely eligible Tiffin House, and the full checkout,
+  payment, order placement, and tracking flows remain unverified. Production
+  records were not inspected, and no deployment or production-data change was
+  made. The app is not certified production-ready by this audit.
+
+## Phase 10.2 — Location-aware Home discovery and Top Food Spots
+
+- **Root cause fixed:** Home previously labeled the general nearby-vendor list
+  “Top Food Spots”; the backend only sorted `isTop` vendors first, so
+  unfeatured vendors could appear in that section. The Admin page fetched only
+  already-featured vendors, its Add Vendor button had no action, and its
+  approval filter used a query name the server did not read.
+- **Implemented:** Home now makes a separate `/vendors/nearby` request with
+  `onlyTop=true`, the selected coordinates and address serviceability fields,
+  and the existing 10 km vendor radius. The backend remains authoritative for
+  approval, active/block state, distance, serviceability, and pagination.
+  General nearby vendors remain in a separate “Nearby Restaurants” section.
+  Location changes, saved-address serviceability changes, and app foreground
+  refreshes use the existing location refresh path for this section too.
+- **Implemented:** Top Food Spots Admin now opens a searchable, paginated list
+  of existing unfeatured vendors. Candidates must be approved, active,
+  unblocked, and have a valid map location; server-side toggling rejects
+  ineligible additions. Removal updates the featured list. Customer visibility
+  is still determined by each customer’s nearby serviceability result; no
+  vendor data or status was fabricated or changed.
+- **Cache and ordering:** the nearby cache key includes the full query,
+  coordinates, serviceability inputs, radius, and `onlyTop`; the Admin toggle
+  invalidates nearby and top-vendor caches. Featured results use the existing
+  nearest-first discovery ordering; the vendor model has no separate
+  admin-managed Top Food Spots order field.
+- **Honest preparation labeling:** the Home and list-screen “Fast Delivery”
+  label was changed to “Quick Prep.” The underlying rule is online, nearby
+  kitchens with preparation time at or below 30 minutes; the app has no
+  per-vendor delivery ETA here, so no delivery-time claim is made.
+- **Automated verification:** Customer App Jest passed 31 suites / 121 tests.
+  Backend `npm test` passed; the final focused nearby-vendor test passed with
+  top-only serviceability filtering and Admin eligibility/status checks.
+  Redis cache-key isolation tests passed. The web-panel production build
+  passed (Vite reports a large-chunk
+  warning). Updated Customer App ESLint passed with zero errors and one
+  inline-style warning in `FastDeliveryListScreen.jsx`. Targeted Admin-page
+  ESLint still reports existing unused imports/variables and a
+  set-state-in-effect error on its initial list-loading effect; no unrelated
+  cleanup was made. Android `assembleDebug` succeeded and the updated APK was
+  installed on `emulator-5554`.
+- **Emulator evidence:** Home rendered the new Top Food Spots and Nearby
+  Restaurants sections, the renamed Quick Prep section, and existing nearby
+  restaurant cards. Top Food Spots displayed its explicit empty state for the
+  selected location; no currently serviceable admin-featured vendor was
+  available to verify a populated featured card. The Tiffin section displayed
+  “No Tiffin Houses nearby.” This is device UI evidence, not a captured raw API
+  payload or proof of production data.
+- **Still unverified / blockers:** the Admin add/remove flow was not exercised
+  against a signed-in Admin account, and no currently serviceable featured
+  vendor or Tiffin House was available for populated-section device testing.
+  The legacy global `/vendors/top` endpoint is not used by the Customer App
+  Home; any other client using it must not treat it as location-serviceable
+  discovery. No production records were inspected or changed, and nothing was
+  deployed. Production readiness remains unconfirmed.
+
+## Phase 10.3 — Premium Customer Home redesign and viewport QA
+
+- **Visual redesign:** Home now uses a branded location/search hero, dynamic
+  category tiles, editorial full-image Top Food Spots, compact nearby
+  restaurant cards, product-oriented Popular Dishes, warm Tiffin cards, and
+  compact Quick Prep cards. Popular Near You and Top Food Spots have distinct
+  layouts rather than repeating the same restaurant card. Existing active
+  banner data is retained; no offer, bestseller, sales ranking, or
+  newly-added label is fabricated where the API does not provide suitable
+  eligibility/ranking data.
+- **Data and behavior preserved:** selected-address vendor/Tiffin discovery,
+  backend serviceability, the separate admin-selected Top Food Spots request,
+  genuine active-banner filtering, Tiffin available-meal pricing guards,
+  Quick Prep eligibility, vendor navigation, favorites, and dish add-to-cart
+  remain connected to their existing APIs and flows. Missing or invalid
+  PopularFood associations/prices are omitted; an empty Tiffin result displays
+  an explicit empty state rather than a misleading price.
+- **Device verification:** the installed Android debug app showed live
+  categories, featured Top Food Spots, Popular Dishes, Quick Prep, nearby
+  restaurants, and the empty Tiffin state for the selected address. Adding a
+  Popular Dish changed its Add control to quantity controls and showed the
+  ₹129 item/subtotal in the floating cart. At the bottom of the feed, the last
+  restaurant card scrolled clear of the cart and bottom navigation.
+- **Responsive simulations:** Home rendered at 720×1600/320 dpi and
+  1440×3200/480 dpi; the emulator was restored to 1280×2856/480 dpi afterward.
+  A separate 1440×3200/560-dpi attempt displayed Android's “FoodMitra keeps
+  stopping” dialog. No fatal app trace was retained, and the same pixel size
+  rendered at 480 dpi, so the 560-dpi profile remains unresolved rather than
+  counted as a pass. These are emulator simulations, not separate physical
+  devices. Increased system font scaling and every Home section's navigation
+  target were not exhaustively tested. A socket-timeout toast and skeleton
+  placeholders appeared on a later relaunch, so backend/socket reliability was
+  not continuously established by viewport checks.
+- **Automated verification:** Customer App Jest passed 31 suites / 123 tests.
+  ESLint reported 0 errors and 55 warnings. Android `assembleDebug` succeeded,
+  the APK was installed/launched, and `git diff --check` passed.
+- **Data limitations and readiness:** the inspected development location had
+  no eligible Tiffin House, so a populated Tiffin card/price was not
+  device-verified. No supported public bestseller-ranking or eligible-offer
+  listing was available, so those sections were not invented. The UI and
+  available development records do not establish production readiness; no
+  production data was changed and no deployment was performed.
+
+## Phase 10.4 — Final compact-layout and accessibility review
+
+- **Visual adjustments:** tightened the gap between Top Food Spots and Popular
+  Near You. Top Food Spots remains a compact featured carousel with actual
+  admin-selected vendors, while Popular Near You retains its distinct compact
+  restaurant rows. The lower feed was reviewed through Popular Dishes, Tiffin
+  Houses, and Quick Prep.
+- **Honest vendor labels:** the vendor model and nearby-vendor response expose
+  `businessType`, but not a cuisine field. Home now presents readable vendor
+  types (for example, “Tiffin Center” and “Restaurant”) rather than raw enum
+  values or invented cuisine.
+- **Font scaling:** changing Android font scale exposed a native activity
+  recreation crash from React Native Screens attempting to restore fragments.
+  `MainActivity` now passes a null saved state to the superclass; the app was
+  rebuilt and relaunched at 130% system font scale. On narrow screens the
+  Popular Near You title and filter actions stack instead of wrapping into one
+  another.
+- **Emulator viewport checks:** installed APK was visually inspected at
+  320×711 dp (320 dpi), 360×800 dp (480 dpi), and 480×1067 dp (480 dpi), plus
+  130% font scale at 320×711 dp. Scrolling exposed the nearby cards and lower
+  sections; at the large viewport, Popular Dishes, the empty Tiffin state, and
+  Quick Prep were visible, with the final feed content clear of the cart and
+  bottom navigation. These are emulator simulations, not physical-device
+  tests. On the smallest viewport, the persistent cart/navigation surfaces
+  cover some below-the-fold content until the customer scrolls.
+- **Automated verification:** Customer App Jest passed 31 suites / 123 tests.
+  ESLint completed with 0 errors and 55 warnings. Android `assembleDebug`
+  succeeded, the APK was installed/launched, and `git diff --check` passed.
+- **Remaining limitations:** the selected development address still has no
+  eligible Tiffin Houses, so the populated Tiffin card remains unverified.
+  Actual cuisine cannot be displayed until the backend exposes it. Available
+  emulator/API observations do not establish production readiness; production
+  data was not modified and nothing was deployed.
+
+## Phase 10.7 — Popular Dishes / Top Food Spots reorder
+
+- **Section order:** moved Popular Dishes to the former Top Food Spots position
+  and Top Food Spots to the former Popular Dishes position, retaining Popular
+  Near You between them. The rendered sequence is Popular Dishes → Popular
+  Near You → Top Food Spots; neither section is duplicated.
+- **Data and behavior:** Popular Dishes continues to use real nearby menu items,
+  actual prices and vendor names, with existing food images, See All navigation,
+  and quantity controls. Top Food Spots continues to use admin-selected,
+  serviceability-filtered vendors and its separate See All route. No API or
+  backend logic changed.
+- **Device verification:** installed and launched the final debug APK. Visually
+  checked the upper feed and scrolled Top Food Spots, Tiffin Houses, and Quick
+  Prep at small (320×711 dp), medium (360×800 dp), and large (480×1067 dp)
+  emulator sizes. Also checked the small viewport at 130% system font scale.
+  Content and imagery remained legible; persistent cart/navigation controls
+  cover some below-the-fold content on the smallest viewport until scrolling.
+- **Interactions:** on the installed build, Popular Dishes See All opened
+  Trending Foods, Top Food Spots See All opened its featured-only list, and
+  adding Ghee Idli (₹60) updated the cart from 1 item / ₹129 to 2 items / ₹189.
+- **Final verification:** Customer App Jest passed 31 suites / 123 tests;
+  ESLint completed with 0 errors and 55 warnings; Android `assembleDebug`
+  succeeded; APK installation and launch succeeded; `git diff --check` passed.
+- **Evidence:** screenshots of the upper dish section, scrolled featured/Tiffin/
+  Quick Prep sections, and small viewport were saved in the session files.
+- **Limitations:** the inspected development address still returns no eligible
+  Tiffin Houses. These emulator simulations do not substitute for physical
+  device testing; production data was not changed and nothing was deployed.
+
+## Phase 10.9 — Banner restoration and full Home polish
+
+- **Original banner:** Git history confirms the existing `CustomerPromoCarousel`
+  is the original Home banner. It remains directly below the location/search
+  header and above categories. Restored its prior 158–174 dp sizing, image
+  treatment, FoodMitra label, typography, and CTA proportions. It still loads
+  Admin-managed `/banners/customer` data, uses the API image/poster URLs through
+  `buildImageUrl`, shows explicit image-load errors for missing/invalid URLs,
+  omits video-only records without a poster, auto-rotates, supports manual
+  pagination, and retains vendor/link navigation. No static promotional image
+  assets exist in the tracked Customer App; banner imagery is uploaded/managed
+  through the backend.
+- **Active data check (at that verification):** a read-only request to the
+  configured customer banner endpoint returned HTTP 200 with zero active
+  banners. See Phase 10.10 for a later read-only check; no campaign was changed.
+- **Home polish:** preserved Popular Dishes → Popular Near You → Top Food Spots,
+  followed by Homely Tiffin Houses and Quick Prep. Reviewed the header/search,
+  category tiles, food cards and prices, compact nearby/featured restaurant
+  cards, empty Tiffin state, Quick Prep cards, floating cart, and bottom tabs.
+  Category and tab labels now shrink-to-fit at increased font scales rather
+  than truncating.
+- **Visual verification:** installed and launched the final APK, reviewed
+  top/middle/bottom feed screenshots, and checked 320×711 dp, 360×800 dp, and
+  480×1067 dp emulator viewports, including 130% system font scale at 320×711
+  dp. At 130%, category and tab labels remain readable; scrolling is needed
+  where the persistent cart/nav overlay covers below-the-fold content.
+- **Final checks:** Customer App Jest passed 31 suites / 123 tests; ESLint
+  completed with 0 errors and 55 warnings; Android `assembleDebug`
+  succeeded; the APK was installed/launched; `git diff --check` passed.
+- **Limitations at that verification:** no active customer banner was returned,
+  so the restored carousel could not then be visually checked with a real
+  campaign. Phase 10.10 records the later read-only check. No production data
+  was changed and nothing was deployed.
+
+## Phase 10.10 — Banner image diagnosis and infinite carousel
+
+- **Image root cause:** `buildImageUrl` already resolves relative `/uploads/...`
+  paths against the API host origin, not `/api/2026`; a regression assertion
+  now locks this behavior. The configured Customer App host is the hosted
+  Render API and is not confirmed as a development environment. A read-only
+  customer API check returned four active banners; all four image URLs returned
+  HTTP 200 with `image/png` and valid PNG signatures. The Android emulator
+  displayed the hosted banner images successfully.
+- **Environment mismatch:** a sampled Admin image preview returned HTTP 404
+  from the local Admin backend because its corresponding file was absent from
+  local `server/uploads`; the same path was available from the configured
+  hosted API. This is a local/hosted filesystem mismatch, not evidence that
+  relative URL resolution or Android HTTPS image loading is broken. Upload,
+  static serving, and deletion now resolve through one server-relative
+  `uploads` directory, independent of process working directory. This does not
+  recreate the missing local file.
+- **Carousel behavior:** active API order is preserved; 4-second auto-advance
+  uses leading/trailing clones for seamless last-to-first/first-to-last
+  wrapping. Manual swipes pause rotation and resume after settling. Timers stop
+  on navigation blur and unmount. One banner has no pagination or timer; empty
+  and API-error states remain intact.
+- **Image/cache states:** loading, failed, invalid/missing URL, and retry states
+  are visible without replacement artwork. Uploaded image URLs are versioned
+  with campaign `updatedAt` so an Admin update bypasses stale image cache.
+- **CTA behavior:** only allowlisted app routes and validated HTTP(S) URLs get
+  a CTA. Customer Home delegates through the tested destination handler;
+  supported static routes, category/vendor IDs, external URLs, and unsupported
+  paths have focused tests. No hosted external CTA was tapped because the
+  configured API environment is not confirmed as development.
+- **Visual verification:** installed and launched the Android debug build.
+  The hosted campaign carousel displayed loaded images and advanced through
+  three distinct campaign frames; screenshots were cropped to the carousel
+  area. Captured 320, 360, and 480 dp viewport dimensions in component tests.
+  A video recording was not captured.
+- **Development-data limitation:** no campaign was created or edited. The
+  hosted database target is not identified as development, so hosted data was
+  used only for read-only image/rendering diagnosis and not treated as a
+  development campaign. No production campaign was modified and nothing was
+  deployed.

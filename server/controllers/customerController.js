@@ -17,6 +17,7 @@ import { generateCustomerToken } from "../utils/generateToken.js";
 
 import { sendEmailOtp } from "../services/email.js";
 import { validateCoordinates } from "../utils/geoUtils.js";
+import { normalizeIndianPhone } from "../utils/indianPhone.js";
 
 const customerCookieOptions = {
   httpOnly: true,
@@ -113,25 +114,14 @@ export const phoneLogin = asyncHandler(async (req, res) => {
   if (!idToken) throw new ApiError(400, "Firebase Token Required");
 
   const decoded = await admin.auth().verifyIdToken(idToken);
-  let rawPhone = decoded.phone_number;
-
-  // ── Normalize phone: remove spaces, dashes, ensure +91 ──
-  const normalizedPhone = rawPhone.replace(/[\s\-()]/g, "");
-  // If phone doesn't start with '+', add '+91' (India) – adjust as needed
-  const finalPhone = normalizedPhone.startsWith("+")
-    ? normalizedPhone
-    : `+91${normalizedPhone}`;
-
-  // ── Find customer with normalized phone ──
-  let customer = await Customer.findOne({ phone: finalPhone });
-
-  // If not found, try without country code (for old data)
-  if (!customer) {
-    const phoneWithoutCountry = finalPhone.replace(/^\+91/, "");
-    customer = await Customer.findOne({
-      phone: { $regex: `${phoneWithoutCountry}$` },
-    });
+  const finalPhone = normalizeIndianPhone(decoded.phone_number);
+  if (!finalPhone) {
+    throw new ApiError(400, "A valid Indian mobile number is required");
   }
+  const nationalPhone = finalPhone.slice(3);
+  let customer = await Customer.findOne({
+    phone: { $in: [finalPhone, nationalPhone, `91${nationalPhone}`] },
+  });
 
   // ── If still not found, create new customer ──
   if (!customer) {
@@ -143,15 +133,8 @@ export const phoneLogin = asyncHandler(async (req, res) => {
       isEmailVerified: true,
       profileCompleted: false,
     });
-    console.log("🆕 New customer created with phone:", finalPhone);
   } else {
-    // ── Update phone to normalized format if different ──
-    if (customer.phone !== finalPhone) {
-      customer.phone = finalPhone;
-      await customer.save({ validateBeforeSave: false });
-      console.log("📞 Phone number updated to:", finalPhone);
-    }
-    console.log("✅ Existing customer found:", customer._id);
+    customer.phone = finalPhone;
   }
 
   // ── Always update last login ──
@@ -179,9 +162,6 @@ export const phoneLogin = asyncHandler(async (req, res) => {
 
   const token = generateCustomerToken(customer);
   res.cookie("customerToken", token, customerCookieOptions);
-
-  console.log("📡 phoneLogin -> profileCompleted:", customer.profileCompleted);
-  console.log("📡 phoneLogin -> phone used:", finalPhone);
 
   return res.status(200).json({
     success: true,
@@ -211,6 +191,12 @@ export const registerCustomer = asyncHandler(async (req, res) => {
   if (confirmPassword && password !== confirmPassword) {
     throw new ApiError(400, "Passwords do not match");
   }
+  const hasPhone =
+    phone !== undefined && phone !== null && String(phone).trim() !== "";
+  const normalizedPhone = hasPhone ? normalizeIndianPhone(phone) : "";
+  if (hasPhone && !normalizedPhone) {
+    throw new ApiError(400, "Phone must be a valid Indian mobile number");
+  }
 
   const normalizedEmail = email.trim().toLowerCase();
 
@@ -229,7 +215,7 @@ export const registerCustomer = asyncHandler(async (req, res) => {
 
     email: normalizedEmail,
 
-    phone: phone?.trim() || "",
+    phone: normalizedPhone,
 
     password,
   });
@@ -543,7 +529,16 @@ export const updateCustomerProfile = asyncHandler(async (req, res) => {
 
   if (firstName !== undefined) customer.firstName = String(firstName).trim();
   if (lastName !== undefined) customer.lastName = String(lastName).trim();
-  if (phone !== undefined) customer.phone = String(phone).trim();
+  if (phone !== undefined) {
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone) {
+      throw new ApiError(400, "Phone must be a valid Indian mobile number");
+    }
+    customer.phone = normalizedPhone;
+    (customer.addresses || []).forEach((address) => {
+      address.phone = normalizedPhone;
+    });
+  }
   if (gender !== undefined) customer.gender = gender;
   if (dateOfBirth !== undefined) customer.dateOfBirth = dateOfBirth || null;
 
@@ -850,10 +845,14 @@ export const addAddress = asyncHandler(async (req, res) => {
     isDefault,
   } = req.body;
 
-  if (!name || !phone || !addressLine || !city || !state || !pincode) {
+  const customer = await Customer.findById(req.customer._id);
+  if (!customer) throw new ApiError(404, "Customer not found");
+  const normalizedPhone = normalizeIndianPhone(phone || customer.phone);
+
+  if (!name || !normalizedPhone || !addressLine || !city || !state || !pincode) {
     throw new ApiError(
       400,
-      "Please fill all required fields (name, phone, addressLine, city, state, pincode)",
+      "Please provide a valid mobile number and fill all required address fields",
     );
   }
 
@@ -871,15 +870,13 @@ export const addAddress = asyncHandler(async (req, res) => {
     };
   }
 
-  const customer = await Customer.findById(req.customer._id);
-
   // If this is the first address, make it default
   const makeDefault = customer.addresses.length === 0 || isDefault === true;
 
   const newAddress = {
     label: label || "home",
     name: name.trim(),
-    phone: phone.trim(),
+    phone: normalizedPhone,
     addressLine: addressLine.trim(),
     landmark: landmark?.trim() || "",
     city: city.trim(),
@@ -933,7 +930,13 @@ export const updateAddress = asyncHandler(async (req, res) => {
   }
 
   if (name !== undefined) address.name = name.trim();
-  if (phone !== undefined) address.phone = phone.trim();
+  if (phone !== undefined) {
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone) {
+      throw new ApiError(400, "Phone must be a valid Indian mobile number");
+    }
+    address.phone = normalizedPhone;
+  }
   if (addressLine !== undefined) address.addressLine = addressLine.trim();
   if (landmark !== undefined) address.landmark = landmark.trim();
   if (city !== undefined) address.city = city.trim();

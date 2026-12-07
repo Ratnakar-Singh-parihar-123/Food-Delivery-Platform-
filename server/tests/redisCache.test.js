@@ -157,6 +157,12 @@ const testCacheKeysSeparateVendorsAndHideLocation = () => {
     keyData: { ...request, radius: "5" },
     secret: "test-secret",
   });
+  const featuredSpots = createRequestCacheKey({
+    namespace: "nearby-vendors",
+    scope: "serviceability-v2",
+    keyData: { ...request, onlyTop: true },
+    secret: "test-secret",
+  });
   const vendorOne = createRequestCacheKey({
     namespace: "vendor-menu",
     scope: "vendor-one",
@@ -172,6 +178,7 @@ const testCacheKeysSeparateVendorsAndHideLocation = () => {
   assert.notEqual(first, second);
   assert.notEqual(first, differentPostalCode);
   assert.notEqual(first, differentRadius);
+  assert.notEqual(first, featuredSpots);
   assert.notEqual(vendorOne, vendorTwo);
   assert.equal(first.includes(request.lat), false);
   assert.equal(first.includes(request.lng), false);

@@ -107,6 +107,73 @@ describe('useCustomerHomeData', () => {
     await act(async () => renderer.unmount());
   });
 
+  it('does not expose a starting price for houses with no available meals', async () => {
+    getNearbyTiffinHouses.mockResolvedValue({
+      data: {
+        vendors: [
+          {
+            _id: 'empty-house',
+            businessName: 'No Meals Kitchen',
+            availableMeals: 0,
+            startingPrice: 123,
+          },
+        ],
+      },
+    });
+    const onChange = jest.fn();
+    let renderer;
+
+    await act(async () => {
+      renderer = TestRenderer.create(<HomeDataHookProbe onChange={onChange} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onChange.mock.calls.at(-1)[0].tiffinHouses[0]).toEqual(
+      expect.objectContaining({ availableMeals: 0, startingPrice: null }),
+    );
+
+    await act(async () => renderer.unmount());
+  });
+
+  it('loads admin-featured spots through location-aware serviceability discovery', async () => {
+    getNearbyVendors.mockImplementation(async params => ({
+      data: {
+        vendors: params.onlyTop
+          ? [{ _id: 'featured-vendor', businessName: 'Featured Kitchen' }]
+          : [],
+      },
+    }));
+    const onChange = jest.fn();
+    let renderer;
+
+    await act(async () => {
+      renderer = TestRenderer.create(<HomeDataHookProbe onChange={onChange} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getNearbyVendors).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lat: 37.5,
+        lng: -122.2,
+        radius: 10,
+        onlyTop: true,
+        pinCode: '94016',
+        locality: 'Oceanview',
+      }),
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    expect(onChange.mock.calls.at(-1)[0].topFoodSpots).toEqual([
+      expect.objectContaining({
+        id: 'featured-vendor',
+        name: 'Featured Kitchen',
+      }),
+    ]);
+
+    await act(async () => renderer.unmount());
+  });
+
   it('keeps nearby vendors without ratings and maps the backend top flag', async () => {
     getNearbyVendors.mockResolvedValue({
       data: {
@@ -114,6 +181,7 @@ describe('useCustomerHomeData', () => {
           {
             _id: 'top-without-rating',
             businessName: 'Local Kitchen',
+            businessType: 'fast_food',
             isTop: true,
           },
         ],
@@ -130,8 +198,74 @@ describe('useCustomerHomeData', () => {
     expect(onChange.mock.calls.at(-1)[0].nearbyVendors).toEqual([
       expect.objectContaining({
         id: 'top-without-rating',
+        categoryLabel: 'Fast Food',
         rating: null,
         promoted: true,
+      }),
+    ]);
+    expect(getNearbyVendors).toHaveBeenCalledWith(
+      expect.objectContaining({ sortBy: 'rating' }),
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+
+    await act(async () => renderer.unmount());
+  });
+
+  it('only exposes available popular menu items with a real vendor and price', async () => {
+    getNearbyPopularFoods.mockResolvedValue({
+      data: {
+        popularFoods: [
+          {
+            _id: 'popular-valid',
+            menuItem: {
+              _id: 'menu-valid',
+              name: 'Dal Rice',
+              price: 123,
+              isAvailable: true,
+            },
+            vendor: { _id: 'vendor-valid', businessName: 'Local Kitchen' },
+          },
+          {
+            _id: 'popular-unavailable',
+            menuItem: {
+              _id: 'menu-unavailable',
+              name: 'Unavailable meal',
+              price: 100,
+              isAvailable: false,
+            },
+            vendor: { _id: 'vendor-valid', businessName: 'Local Kitchen' },
+          },
+          {
+            _id: 'popular-orphan',
+            menuItem: null,
+            vendor: { _id: 'vendor-valid', businessName: 'Local Kitchen' },
+          },
+          {
+            _id: 'popular-no-price',
+            menuItem: {
+              _id: 'menu-no-price',
+              name: 'Unpriced meal',
+              price: null,
+              isAvailable: true,
+            },
+            vendor: { _id: 'vendor-valid', businessName: 'Local Kitchen' },
+          },
+        ],
+      },
+    });
+    const onChange = jest.fn();
+    let renderer;
+
+    await act(async () => {
+      renderer = TestRenderer.create(<HomeDataHookProbe onChange={onChange} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(onChange.mock.calls.at(-1)[0].nearbyPopularFoods).toEqual([
+      expect.objectContaining({
+        _id: 'popular-valid',
+        menuItem: expect.objectContaining({ _id: 'menu-valid', price: 123 }),
       }),
     ]);
 
@@ -178,7 +312,7 @@ describe('useCustomerHomeData', () => {
     const workVendorRequests = getNearbyVendors.mock.calls
       .map(([params]) => params)
       .filter(params => params.lat === 37.6 && params.lng === -122.3);
-    expect(workVendorRequests).toHaveLength(2);
+    expect(workVendorRequests).toHaveLength(3);
     expect(workVendorRequests).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -325,7 +459,7 @@ describe('useCustomerHomeData', () => {
       await Promise.resolve();
     });
 
-    expect(getNearbyVendors).toHaveBeenCalledTimes(vendorCallsBeforeResume + 2);
+    expect(getNearbyVendors).toHaveBeenCalledTimes(vendorCallsBeforeResume + 3);
     expect(getNearbyTiffinHouses).toHaveBeenCalledTimes(
       tiffinCallsBeforeResume + 1,
     );

@@ -10,6 +10,7 @@ import Notification from "../models/notification.js";
 import NotificationRead from "../models/notificationRead.js";
 import {
   DEFAULT_TIFFIN_DISCOVERY_MAX_RADIUS_KM,
+  MAX_TIFFIN_DISCOVERY_RADIUS_KM,
   parseTiffinDiscoveryMaxRadiusKm,
 } from "../config/discovery.js";
 import {
@@ -522,8 +523,11 @@ const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
 
 const testTiffinDiscoveryRadiusConfigurationAndDiagnostics = async () => {
   assert.equal(DEFAULT_TIFFIN_DISCOVERY_MAX_RADIUS_KM, 10);
+  assert.equal(MAX_TIFFIN_DISCOVERY_RADIUS_KM, 10);
   assert.equal(parseTiffinDiscoveryMaxRadiusKm(undefined), 10);
-  assert.equal(parseTiffinDiscoveryMaxRadiusKm("12.5"), 12.5);
+  assert.equal(parseTiffinDiscoveryMaxRadiusKm("5"), 5);
+  assert.equal(parseTiffinDiscoveryMaxRadiusKm("12.5"), 10);
+  assert.equal(parseTiffinDiscoveryMaxRadiusKm("50"), 10);
   assert.throws(() => parseTiffinDiscoveryMaxRadiusKm("0"), /positive number/);
   assert.throws(
     () => parseTiffinDiscoveryMaxRadiusKm("invalid"),

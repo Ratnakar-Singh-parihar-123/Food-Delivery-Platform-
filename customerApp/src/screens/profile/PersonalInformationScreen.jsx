@@ -20,6 +20,10 @@ import {
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { SOCKET_BASE } from '../../config/api';
+import {
+  getIndianNationalPhone,
+  normalizeIndianPhoneInput,
+} from '../../utils/indianPhone';
 
 const STATIC_BASE = SOCKET_BASE || 'http://192.168.2.137:9000';
 
@@ -84,10 +88,7 @@ const parseDateForPicker = displayDate => {
 
 // ─── PHONE CLEANER ────────────────────────────────────────────
 const cleanPhone = phone => {
-  if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
-  // If more than 10 digits, take the last 10 (handles +91 prefix)
-  return digits.length > 10 ? digits.slice(-10) : digits;
+  return getIndianNationalPhone(phone) || '';
 };
 
 // ─── MAIN COMPONENT ──────────────────────────────────────────
@@ -609,9 +610,11 @@ export default function PersonalInformationScreen({ navigation }) {
               value={form.phone}
               error={errors.phone}
               editable={isEditing}
-              onChangeText={v => updateField('phone', v.replace(/[^0-9]/g, ''))}
+              onChangeText={v =>
+                updateField('phone', normalizeIndianPhoneInput(v))
+              }
               keyboardType="number-pad"
-              maxLength={10}
+              maxLength={20}
             />
 
             <InputField

@@ -33,3 +33,15 @@ test('uses the backend-authoritative 10 km Tiffin search default', async () => {
     },
   });
 });
+
+test('caps explicit Tiffin radius overrides at 10 km but keeps tighter requests', async () => {
+  api.get.mockResolvedValue({
+    data: { success: true, data: { vendors: [] } },
+  });
+
+  await getNearbyTiffinHouses({ lat: 18.5, lng: 73.8, radius: 50 });
+  expect(api.get.mock.calls.at(-1)[1].params.radius).toBe(10);
+
+  await getNearbyTiffinHouses({ lat: 18.5, lng: 73.8, radius: 5 });
+  expect(api.get.mock.calls.at(-1)[1].params.radius).toBe(5);
+});

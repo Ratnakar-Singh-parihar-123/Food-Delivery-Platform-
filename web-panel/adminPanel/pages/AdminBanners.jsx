@@ -29,6 +29,10 @@ import {
 
 import { getApiError } from "../../src/api/getApiError";
 import {
+  toLocalDateTimeInput,
+  toUtcIsoFromLocalDateTime,
+} from "../../src/utils/bannerSchedule";
+import {
   AdminPageHeader,
   fmBtnPrimary,
   fmBtnSecondary,
@@ -159,8 +163,8 @@ export default function AdminBanners() {
       actionUrl: banner.action?.url || "",
       couponCode: banner.couponCode || "",
       sortOrder: String(banner.sortOrder || 0),
-      startAt: toInputDate(banner.startAt),
-      endAt: toInputDate(banner.endAt),
+      startAt: toLocalDateTimeInput(banner.startAt),
+      endAt: toLocalDateTimeInput(banner.endAt),
       isActive: banner.isActive,
     });
 
@@ -182,9 +186,15 @@ export default function AdminBanners() {
       setError("Banner title is required.");
       return;
     }
-
     if (!editingBanner && !file) {
       setError("Please select banner image.");
+      return;
+    }
+
+    const startAt = toUtcIsoFromLocalDateTime(form.startAt);
+    const endAt = toUtcIsoFromLocalDateTime(form.endAt);
+    if (startAt === null || endAt === null) {
+      setError("Enter valid start and end date/time values.");
       return;
     }
 
@@ -194,7 +204,7 @@ export default function AdminBanners() {
 
       const data = new FormData();
 
-      Object.entries(form).forEach(([key, value]) => {
+      Object.entries({ ...form, startAt, endAt }).forEach(([key, value]) => {
         data.append(key, value);
       });
 
@@ -652,6 +662,12 @@ function BannerModal({
               placeholder="/offers"
             />
           </div>
+          <p className="-mt-3 text-xs leading-5 text-gray-500">
+            Supported destinations include /offers, /coupons, /categories,
+            /category/&lt;ID&gt;, /vendor/&lt;ID&gt;, /restaurants,
+            /popular-foods, /fast-delivery, /tiffin-houses, /explore, /home,
+            or an https:// URL.
+          </p>
 
           <Input
             label="Coupon Code"
@@ -678,6 +694,10 @@ function BannerModal({
               onChange={handleChange}
             />
           </div>
+          <p className="-mt-3 text-xs text-gray-500">
+            Schedule times use your browser&apos;s local timezone and are stored
+            as UTC.
+          </p>
 
           <label className="flex items-center gap-3">
             <input
@@ -794,16 +814,4 @@ function EmptyState({ onCreate }) {
       </button>
     </div>
   );
-}
-
-function toInputDate(date) {
-  if (!date) {
-    return "";
-  }
-
-  const parsed = new Date(date);
-
-  const local = new Date(parsed.getTime() - parsed.getTimezoneOffset() * 60000);
-
-  return local.toISOString().slice(0, 16);
 }

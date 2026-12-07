@@ -3,18 +3,17 @@ import path from "path";
 import fs from "fs";
 
 import { ApiError } from "../utils/ApiError.js";
+import { bannerUploadsDirectory } from "../utils/uploadPaths.js";
 
-const uploadDirectory = path.resolve("uploads/banners");
-
-if (!fs.existsSync(uploadDirectory)) {
-  fs.mkdirSync(uploadDirectory, {
+if (!fs.existsSync(bannerUploadsDirectory)) {
+  fs.mkdirSync(bannerUploadsDirectory, {
     recursive: true,
   });
 }
 
 const storage = multer.diskStorage({
   destination(req, file, cb) {
-    cb(null, uploadDirectory);
+    cb(null, bannerUploadsDirectory);
   },
 
   filename(req, file, cb) {

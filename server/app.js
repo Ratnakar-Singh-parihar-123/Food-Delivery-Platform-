@@ -4,8 +4,6 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import morgan from "morgan";
 import rateLimit from "express-rate-limit";
-import path from "path";
-import { fileURLToPath } from "url";
 
 // ─── Routes ──────────────────────────────────────────────
 
@@ -80,14 +78,12 @@ import {
   invalidateAfterSuccessfulResponse,
   invalidateVendorMenuCache,
 } from "./services/redisCache.js";
+import { uploadsDirectory } from "./utils/uploadPaths.js";
 
 const app = express();
 const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
   invalidateVendorMenuCache(req.vendor?._id || req.params.vendorId),
 );
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 /* =================================================
    SECURITY
@@ -270,12 +266,10 @@ app.use("/api", apiLimiter);
    STATIC FILES
 ================================================= */
 
-const uploadsPath = path.join(__dirname, "./uploads");
-
 app.use("/uploads/vendors/documents", (req, res) => {
   res.sendStatus(404);
 });
-app.use("/uploads", express.static(uploadsPath));
+app.use("/uploads", express.static(uploadsDirectory));
 
 /* =================================================
    HEALTH CHECK

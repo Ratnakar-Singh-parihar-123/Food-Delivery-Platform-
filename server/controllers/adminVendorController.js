@@ -17,6 +17,7 @@ import { getCustomerCoverImage } from "../services/vendorGalleryService.js";
 import { fetchRouteLinkedAccount } from "../services/razorpayRouteService.js";
 import { maskBankAccountNumber } from "../services/bankAccountEncryption.js";
 import { resolveVendorRegistrationDocumentPath } from "../utils/vendorRegistrationDocuments.js";
+import { validateCoordinates } from "../utils/geoUtils.js";
 import axios from "axios";
 // ... (existing imports and code remain unchanged)
 
@@ -648,12 +649,19 @@ export const reverseGeocodeTiffinHouseLocation = asyncHandler(
 export const getAllVendors = asyncHandler(async (req, res) => {
   const page = Math.max(Number(req.query.page) || 1, 1);
   const limit = Math.min(Number(req.query.limit) || 20, 100);
-  const { search, status, businessType, onlyTop } = req.query; // ✅ added onlyTop
+  const {
+    search,
+    status: statusFilter,
+    approvalStatus,
+    businessType,
+    onlyTop,
+    eligibleForTop,
+  } = req.query;
 
   const query = {};
 
   if (search?.trim()) {
-    const regex = new RegExp(search.trim(), "i");
+    const regex = new RegExp(escapeRegex(search.trim()), "i");
     query.$or = [
       { businessName: regex },
       { ownerFirstName: regex },
@@ -663,6 +671,7 @@ export const getAllVendors = asyncHandler(async (req, res) => {
     ];
   }
 
+  const status = approvalStatus || statusFilter;
   if (status) {
     query.approvalStatus = status;
   }
@@ -678,9 +687,19 @@ export const getAllVendors = asyncHandler(async (req, res) => {
     }
   }
 
-  // ✅ Only top vendors
   if (onlyTop === "true") {
     query.isTop = true;
+  }
+
+  if (eligibleForTop === "true") {
+    query.approvalStatus = "approved";
+    query.isActive = true;
+    query.isBlocked = { $ne: true };
+    query.isTop = { $ne: true };
+    query["address.location.type"] = "Point";
+    query["address.location.coordinates.0"] = { $exists: true };
+    query["address.location.coordinates.1"] = { $exists: true };
+    query.$nor = [{ "address.location.coordinates": [0, 0] }];
   }
 
   const skip = (page - 1) * limit;
@@ -721,6 +740,26 @@ export const toggleVendorTop = asyncHandler(async (req, res) => {
   const vendor = await Vendor.findById(vendorId);
   if (!vendor) {
     throw new ApiError(404, "Vendor not found");
+  }
+
+  if (isTop) {
+    const coordinates = vendor.address?.location?.coordinates;
+    const hasValidLocation =
+      vendor.address?.location?.type === "Point" &&
+      Array.isArray(coordinates) &&
+      coordinates.length === 2 &&
+      validateCoordinates(coordinates[1], coordinates[0]);
+    if (
+      vendor.approvalStatus !== "approved" ||
+      vendor.isActive !== true ||
+      vendor.isBlocked === true ||
+      !hasValidLocation
+    ) {
+      throw new ApiError(
+        400,
+        "Only approved, active vendors with a valid map location can be featured",
+      );
+    }
   }
 
   vendor.isTop = isTop;

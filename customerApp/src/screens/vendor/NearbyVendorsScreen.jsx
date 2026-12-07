@@ -14,6 +14,7 @@ import { getFormattedDistance } from '../../utils/distanceUtils';
 import { SOCKET_BASE } from '../../config/api';
 import { useAppUI } from '../../context/AppUIContext';
 import { getAddressServiceabilityParams } from '../../utils/locationUtils';
+import formatVendorTypeLabel from '../../utils/vendorTypeLabel';
 
 const buildImageUrl = imagePath => {
   if (!imagePath) return null;
@@ -30,6 +31,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const currentCoords = isAddressReady ? locationCoords : route.params;
+  const onlyTop = route.params?.onlyTop === true;
   const latitude = Number(currentCoords?.lat);
   const longitude = Number(currentCoords?.lng);
   const hasValidCoords =
@@ -101,6 +103,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
             sortBy,
             limit: 12,
             page: pageNum,
+            ...(onlyTop ? { onlyTop: true } : {}),
             ...serviceabilityParams,
           },
           { signal: controller.signal },
@@ -117,7 +120,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
         const formatted = vendorList.map(v => ({
           id: v._id || v.id,
           name: v.businessName || 'Kitchen',
-          cuisine: v.businessType || 'Multi-Cuisine',
+          categoryLabel: formatVendorTypeLabel(v.businessType),
           image: buildImageUrl(v.profileImage || v.coverImage),
           rating: Number.isFinite(v.rating) && v.rating > 0 ? v.rating : null,
           ratingCount: Number.isFinite(v.totalRatings) ? v.totalRatings : 0,
@@ -165,6 +168,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
       hasValidCoords,
       latitude,
       longitude,
+      onlyTop,
       serviceabilityParams,
       sortBy,
     ],
@@ -194,7 +198,7 @@ export default function NearbyVendorsScreen({ navigation, route }) {
     return vendors.filter(
       v =>
         v.name?.toLowerCase().includes(q) ||
-        v.cuisine?.toLowerCase().includes(q),
+        v.categoryLabel?.toLowerCase().includes(q),
     );
   }, [vendors, debouncedQuery]);
 
@@ -285,9 +289,11 @@ export default function NearbyVendorsScreen({ navigation, route }) {
             <AppText numberOfLines={1} style={styles.vendorName}>
               {item.name}
             </AppText>
-            <AppText numberOfLines={1} style={styles.vendorCuisine}>
-              {item.cuisine}
-            </AppText>
+            {item.categoryLabel ? (
+              <AppText numberOfLines={1} style={styles.vendorCuisine}>
+                {item.categoryLabel}
+              </AppText>
+            ) : null}
           </View>
           <RatingBadge rating={item.rating} reviewsCount={item.ratingCount} />
         </View>
@@ -319,7 +325,9 @@ export default function NearbyVendorsScreen({ navigation, route }) {
         >
           <Ionicons name="arrow-back" size={20} color={COLORS.title} />
         </TouchableOpacity>
-        <AppText style={styles.headerTitle}>Nearby Restaurants</AppText>
+        <AppText style={styles.headerTitle}>
+          {onlyTop ? 'Top Food Spots' : 'Nearby Restaurants'}
+        </AppText>
         <View style={{ width: 38 }} />
       </View>
 
@@ -329,7 +337,11 @@ export default function NearbyVendorsScreen({ navigation, route }) {
           <Ionicons name="search" size={16} color={COLORS.muted} />
           <AppTextInput
             style={styles.searchInput}
-            placeholder="Search restaurants, cuisines..."
+            placeholder={
+              onlyTop
+                ? 'Search featured restaurants...'
+                : 'Search restaurants or types...'
+            }
             placeholderTextColor={COLORS.muted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -388,15 +400,27 @@ export default function NearbyVendorsScreen({ navigation, route }) {
           loading ? (
             <View style={styles.loaderWrap}>
               <ActivityIndicator size="large" color={COLORS.primary} />
-              <AppText style={styles.loaderText}>Discovering restaurants...</AppText>
+              <AppText style={styles.loaderText}>
+                {onlyTop
+                  ? 'Finding featured restaurants...'
+                  : 'Discovering restaurants...'}
+              </AppText>
             </View>
           ) : (
             <EmptyState
               icon="restaurant-outline"
-              title={searchQuery ? 'No matching restaurants' : 'No restaurants nearby'}
+              title={
+                searchQuery
+                  ? 'No matching restaurants'
+                  : onlyTop
+                  ? 'No featured restaurants nearby'
+                  : 'No restaurants nearby'
+              }
               subtitle={
                 searchQuery
                   ? 'Try searching with a different cuisine or name'
+                  : onlyTop
+                  ? 'No admin-featured restaurants are serving this location right now.'
                   : 'We could not find restaurants within delivery range'
               }
               actionLabel="Reset Search"
