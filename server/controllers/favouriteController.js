@@ -2,12 +2,13 @@ import mongoose from "mongoose";
 import Customer from "../models/customer.js";
 import MenuItem from "../models/MenuItem.js";
 import Tiffin from "../models/Tiffin.js";
-import Vendor from "../models/Vendor.js";
+import Vendor from "../models/vendor.js";
 import TiffinHouse from "../models/TiffinHouse.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 
-const getCustomerId = (req) => req.customer?.id || req.customer?._id || req.user?.id || req.user?._id;
+const getCustomerId = (req) =>
+  req.customer?.id || req.customer?._id || req.user?.id || req.user?._id;
 
 const logFavoriteOperation = (operation, details) => {
   if (
@@ -40,9 +41,11 @@ const getFavoriteType = (value) => {
 const getRecordAvailability = (record, favoriteType) => {
   if (!record) return false;
   if (favoriteType === "restaurant") {
-    return record.approvalStatus === "approved" &&
+    return (
+      record.approvalStatus === "approved" &&
       record.isActive !== false &&
-      record.isBlocked !== true;
+      record.isBlocked !== true
+    );
   }
   return record.isAvailable !== false;
 };
@@ -68,7 +71,8 @@ const serializeFavourites = async (entries = []) => {
           "name businessName image profileImage coverImage price isAvailable isActive isBlocked approvalStatus vendorId tiffinHouse",
         )
         .lean();
-      for (const record of found) records.set(`${group.Model.modelName}:${String(record._id)}`, record);
+      for (const record of found)
+        records.set(`${group.Model.modelName}:${String(record._id)}`, record);
     }),
   );
 
@@ -89,9 +93,18 @@ const serializeFavourites = async (entries = []) => {
       ),
       vendorType,
       favoriteType,
-      name: record?.name || record?.businessName || entry.name || "Unavailable item",
+      name:
+        record?.name ||
+        record?.businessName ||
+        entry.name ||
+        "Unavailable item",
       businessName: record?.businessName || entry.businessName || "",
-      image: record?.image || record?.profileImage || record?.coverImage || entry.image || "",
+      image:
+        record?.image ||
+        record?.profileImage ||
+        record?.coverImage ||
+        entry.image ||
+        "",
       price: record?.price ?? entry.price ?? 0,
       savedAt: entry.savedAt,
       isDeleted,
@@ -106,7 +119,9 @@ const getFavoritesResponse = async (customer) => ({
 });
 
 export const getFavourites = asyncHandler(async (req, res) => {
-  const customer = await Customer.findById(getCustomerId(req)).select("favourites");
+  const customer = await Customer.findById(getCustomerId(req)).select(
+    "favourites",
+  );
   if (!customer) throw new ApiError(404, "Customer not found");
   res.status(200).json(await getFavoritesResponse(customer));
 });
@@ -128,7 +143,12 @@ export const addFavourite = asyncHandler(async (req, res) => {
   const Model = getFavoriteModel(favoriteType, vendorType);
   const item = await Model.findById(itemId);
   if (!item) {
-    throw new ApiError(404, favoriteType === "restaurant" ? "Restaurant not found" : "Food item not found");
+    throw new ApiError(
+      404,
+      favoriteType === "restaurant"
+        ? "Restaurant not found"
+        : "Food item not found",
+    );
   }
 
   const actualVendorId =
@@ -137,7 +157,8 @@ export const addFavourite = asyncHandler(async (req, res) => {
       : vendorType === "tiffinHouse"
         ? item.tiffinHouse
         : item.vendorId;
-  if (!actualVendorId) throw new ApiError(400, "Item is not associated with a vendor");
+  if (!actualVendorId)
+    throw new ApiError(400, "Item is not associated with a vendor");
   if (
     favoriteType === "dish" &&
     req.body?.vendorId &&
@@ -146,7 +167,12 @@ export const addFavourite = asyncHandler(async (req, res) => {
     throw new ApiError(400, "The item does not belong to the supplied vendor");
   }
   if (!getRecordAvailability(item, favoriteType)) {
-    throw new ApiError(409, favoriteType === "restaurant" ? "Restaurant is unavailable" : "Food item is unavailable");
+    throw new ApiError(
+      409,
+      favoriteType === "restaurant"
+        ? "Restaurant is unavailable"
+        : "Food item is unavailable",
+    );
   }
 
   const customerId = getCustomerId(req);
@@ -156,7 +182,8 @@ export const addFavourite = asyncHandler(async (req, res) => {
   const identity = {
     itemId: new mongoose.Types.ObjectId(itemId),
     vendorType: storedVendorType,
-    favoriteType: favoriteType === "dish" ? { $in: ["dish", null] } : favoriteType,
+    favoriteType:
+      favoriteType === "dish" ? { $in: ["dish", null] } : favoriteType,
   };
   const customer = await Customer.findOneAndUpdate(
     {
@@ -181,7 +208,8 @@ export const addFavourite = asyncHandler(async (req, res) => {
     { returnDocument: "after", runValidators: true },
   );
   const updatedCustomer =
-    customer || (await Customer.findById(customerObjectId).select("favourites"));
+    customer ||
+    (await Customer.findById(customerObjectId).select("favourites"));
   if (!updatedCustomer) throw new ApiError(404, "Customer not found");
 
   const isStored = updatedCustomer.favourites.some(
@@ -215,8 +243,10 @@ export const removeFavourite = asyncHandler(async (req, res) => {
 
   const identity = {
     itemId: new mongoose.Types.ObjectId(itemId),
-    vendorType: vendorType === "vendor" ? { $in: ["vendor", null] } : vendorType,
-    favoriteType: favoriteType === "dish" ? { $in: ["dish", null] } : favoriteType,
+    vendorType:
+      vendorType === "vendor" ? { $in: ["vendor", null] } : vendorType,
+    favoriteType:
+      favoriteType === "dish" ? { $in: ["dish", null] } : favoriteType,
   };
   const customer = await Customer.findOneAndUpdate(
     { _id: getCustomerId(req) },
@@ -230,7 +260,8 @@ export const removeFavourite = asyncHandler(async (req, res) => {
       (entry.vendorType || "vendor") === vendorType &&
       (entry.favoriteType || "dish") === favoriteType,
   );
-  if (stillPresent) throw new ApiError(500, "Favorite removal could not be confirmed");
+  if (stillPresent)
+    throw new ApiError(500, "Favorite removal could not be confirmed");
 
   logFavoriteOperation("remove", {
     itemId: String(itemId),
