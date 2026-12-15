@@ -18,6 +18,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { getRiderOrder, riderCompleteOrderWithOTP } from '../../api/riderApi';
+import DevelopmentOtpCard from '../../components/DevelopmentOtpCard';
+import {
+  isDevelopmentOtpEnabled,
+  isSixDigitOtp,
+} from '../../utils/developmentOtp';
 
 const { width, height } = Dimensions.get('window');
 
@@ -74,6 +79,9 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [showOTPModal, setShowOTPModal] = useState(false);
   const [otp, setOtp] = useState('');
+  const [developmentDeliveryOtp, setDevelopmentDeliveryOtp] = useState(null);
+  const [developmentDeliveryOtpExpiresAt, setDevelopmentDeliveryOtpExpiresAt] =
+    useState(null);
 
   const getCoordinates = location => {
     if (!location) return null;
@@ -108,13 +116,31 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
       return;
     }
     fetchOrderDetails();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
   const fetchOrderDetails = async () => {
     try {
       setLoading(true);
+      setOrder(null);
+      setOtp('');
+      setShowOTPModal(false);
+      setDevelopmentDeliveryOtp(null);
+      setDevelopmentDeliveryOtpExpiresAt(null);
       const res = await getRiderOrder(orderId);
-      setOrder(res.data.order);
+      const currentOrder = res.data.order;
+      setOrder(currentOrder);
+
+      const testOtp = currentOrder.developmentDeliveryOtp;
+      const expiresAt = Date.parse(testOtp?.expiresAt);
+      if (
+        isDevelopmentOtpEnabled() &&
+        isSixDigitOtp(testOtp?.otp) &&
+        expiresAt > Date.now()
+      ) {
+        setDevelopmentDeliveryOtp(testOtp.otp);
+        setDevelopmentDeliveryOtpExpiresAt(testOtp.expiresAt);
+      }
     } catch (error) {
       console.error('❌ Error fetching order:', error);
       Alert.alert('Error', 'Failed to load order details');
@@ -122,6 +148,29 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (
+      !isDevelopmentOtpEnabled() ||
+      !developmentDeliveryOtp ||
+      !developmentDeliveryOtpExpiresAt
+    ) {
+      return undefined;
+    }
+
+    const remaining = Date.parse(developmentDeliveryOtpExpiresAt) - Date.now();
+    if (remaining <= 0) {
+      setDevelopmentDeliveryOtp(null);
+      setDevelopmentDeliveryOtpExpiresAt(null);
+      return undefined;
+    }
+
+    const timer = setTimeout(() => {
+      setDevelopmentDeliveryOtp(null);
+      setDevelopmentDeliveryOtpExpiresAt(null);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [developmentDeliveryOtp, developmentDeliveryOtpExpiresAt]);
 
   const getStatusLabel = status => {
     const map = {
@@ -187,6 +236,8 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
       Alert.alert('Success', 'Order delivered successfully!');
       setShowOTPModal(false);
       setOtp('');
+      setDevelopmentDeliveryOtp(null);
+      setDevelopmentDeliveryOtpExpiresAt(null);
       navigation.goBack();
     } catch (error) {
       const msg =
@@ -326,9 +377,7 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
             {order.deliveryAddress?.pincode}
           </Text>
           {order.deliveryAddress?.phone && (
-            <Text style={styles.cardPhone}>
-              📞 {order.deliveryAddress.phone}
-            </Text>
+            <Text style={styles.cardPhone}>{order.deliveryAddress.phone}</Text>
           )}
         </View>
 
@@ -456,6 +505,9 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
             <Text style={styles.modalSubtitle}>
               Ask customer for the 6-digit OTP sent to their phone
             </Text>
+            {isDevelopmentOtpEnabled() && developmentDeliveryOtp ? (
+              <DevelopmentOtpCard otp={developmentDeliveryOtp} />
+            ) : null}
             <TextInput
               style={styles.otpInput}
               keyboardType="number-pad"

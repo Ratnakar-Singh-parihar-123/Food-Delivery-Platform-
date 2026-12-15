@@ -29,6 +29,8 @@ const serviceAreaSchema = new mongoose.Schema(
     radius: {
       type: Number, // in meters
       default: 5000,
+      min: 100,
+      max: 50000,
     },
     isActive: {
       type: Boolean,

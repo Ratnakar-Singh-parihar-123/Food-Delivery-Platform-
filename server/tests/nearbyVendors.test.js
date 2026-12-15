@@ -9,6 +9,7 @@ import {
   toggleVendorTop,
 } from '../controllers/adminVendorController.js';
 import { search } from '../controllers/searchController.js';
+import { isVendorServiceable } from '../utils/geoUtils.js';
 
 const originalAggregate = Vendor.aggregate;
 let capturedPipeline;
@@ -85,7 +86,19 @@ try {
     capturedPipeline = pipeline;
     return [outsideVendor, nearbyVendor];
   };
-  ServiceArea.find = () => ({ lean: async () => [] });
+  ServiceArea.find = () => ({
+    lean: async () => [
+      {
+        name: "Nearby test zone",
+        isActive: true,
+        vendorId: 'serviceable-vendor',
+        location: { type: "Point", coordinates: [-122.2, 37.5] },
+        radius: 2000,
+        pinCodes: [],
+        localities: [],
+      },
+    ],
+  });
 
   const response = await invokeNearbyVendors({
     lat: '37.5',
@@ -175,7 +188,19 @@ try {
     },
   ];
   VendorCategory.find = () => makeQuery([]);
-  ServiceArea.find = () => ({ lean: async () => [] });
+  ServiceArea.find = () => ({
+    lean: async () => [
+      {
+        name: "Near meal zone",
+        isActive: true,
+        vendorId: null,
+        location: { type: "Point", coordinates: [77.4126, 23.2599] },
+        radius: 5000,
+        pinCodes: [],
+        localities: [],
+      },
+    ],
+  });
 
   const searchResponse = await new Promise((resolve, reject) => {
     search(

@@ -6,9 +6,11 @@ import { createCanvas } from "@napi-rs/canvas";
 import mongoose from "mongoose";
 import {
   createVendorMenuImport,
+  createManualVendorMenuImport,
   getVendorMenuImport,
   commitVendorMenuImport,
   updateVendorMenuImportItem,
+  uploadVendorMenuImportItemImage,
 } from "../controllers/vendorMenuImportController.js";
 import MenuItem from "../models/MenuItem.js";
 import VendorMenuImport from "../models/VendorMenuImport.js";
@@ -151,13 +153,58 @@ assert.equal(
 );
 assert.equal(parsed.find((item) => item.addOns.length)?.addOns[0].name, "Extra cheese");
 assert.equal(parsed.find((item) => item.name === "Kadai Paneer").reviewStatus, "missing_price");
+assert.equal(parsed.find((item) => item.name === "Kadai Paneer").price, null);
+assert.equal(parsed.find((item) => item.name === "Kadai Paneer").preparationTime, null);
 assert.equal(parsed.find((item) => item.variants.length)?.variants.length, 2);
 assert.equal(parsed.find((item) => item.name === "Chicken Kebab").isVeg, false);
 assert.ok(parsed.some((item) => item.reviewStatus === "possible_duplicate"));
+
+const labeledFields = parseMenuPages([
+  {
+    documentIndex: 0,
+    pageNumber: 1,
+    source: "text",
+    text: [
+      "Item Name: Margherita Pizza",
+      "Description: Classic cheese pizza with tomato sauce.",
+      "Price: ₹149",
+      "Making Time: 18 minutes",
+      "Item Name: Garlic Bread",
+    ].join("\n"),
+  },
+]);
+assert.deepEqual(
+  {
+    name: labeledFields[0].name,
+    description: labeledFields[0].description,
+    price: labeledFields[0].price,
+    preparationTime: labeledFields[0].preparationTime,
+  },
+  {
+    name: "Margherita Pizza",
+    description: "Classic cheese pizza with tomato sauce.",
+    price: 149,
+    preparationTime: 18,
+  },
+);
+assert.equal(labeledFields[1].name, "Garlic Bread");
+assert.equal(labeledFields[1].price, null);
 assert.equal(parsed[0].pageNumber, 3);
+
+const preparedItem = parseMenuPages([
+  {
+    pageNumber: 1,
+    source: "text",
+    text: "Margherita Pizza ₹149 Prep time: 18 min",
+  },
+]);
+assert.equal(preparedItem[0].name, "Margherita Pizza");
+assert.equal(preparedItem[0].price, 149);
+assert.equal(preparedItem[0].preparationTime, 18);
 
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const jpegSignature = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+const webpSignature = Buffer.from("RIFF0000WEBP", "ascii");
 assert.equal(
   validateMenuImportFile(
     { originalname: "menu.pdf", mimetype: "application/pdf" },
@@ -179,6 +226,20 @@ assert.equal(
   ),
   "image/png",
 );
+assert.equal(
+  validateMenuImportFile(
+    { originalname: "menu.webp", mimetype: "image/webp" },
+    webpSignature,
+  ),
+  "image/webp",
+);
+const menuItemDefaults = new MenuItem({
+  vendorId: new mongoose.Types.ObjectId(),
+  categoryId: new mongoose.Types.ObjectId(),
+  name: "Test item",
+  price: 100,
+});
+assert.equal(menuItemDefaults.preparationTime, null);
 assert.throws(
   () =>
     validateMenuImportFile(
@@ -216,6 +277,22 @@ const textPdf = await extractPdfMenuPages(pdf, async () => {
 assert.equal(textPdf.pageCount, 1);
 assert.match(textPdf.pages[0].text, /Paneer Tikka/);
 assert.equal(textPdf.pages[0].source, "text");
+
+const multiPagePdf = makePdf([
+  "<< /Type /Catalog /Pages 2 0 R >>",
+  "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
+  "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 7 0 R >>",
+  `<< /Length ${Buffer.byteLength("BT /F1 22 Tf 48 720 Td (Paneer Tikka Special Meal Rs 250) Tj ET")} >>\nstream\nBT /F1 22 Tf 48 720 Td (Paneer Tikka Special Meal Rs 250) Tj ET\nendstream`,
+  `<< /Length ${Buffer.byteLength("BT /F1 22 Tf 48 720 Td (Masala Dosa with Butter Rs 180) Tj ET")} >>\nstream\nBT /F1 22 Tf 48 720 Td (Masala Dosa with Butter Rs 180) Tj ET\nendstream`,
+]);
+const multiPageText = await extractPdfMenuPages(multiPagePdf, async () => {
+  throw new Error("Selectable text on every page must not invoke OCR.");
+});
+assert.equal(multiPageText.pageCount, 2);
+assert.match(multiPageText.pages[0].text, /Paneer Tikka Special Meal/);
+assert.match(multiPageText.pages[1].text, /Masala Dosa with Butter/);
 
 const canvas = createCanvas(1400, 320);
 const context = canvas.getContext("2d");
@@ -352,6 +429,76 @@ try {
 } finally {
   VendorMenuImport.findOne = originalFindOneForUpload;
   await removeMenuImportFile(testUploadPath);
+}
+
+const originalManualCreate = VendorMenuImport.create;
+const manualVendorId = new mongoose.Types.ObjectId();
+try {
+  VendorMenuImport.create = async (record) => new VendorMenuImport(record);
+  const response = await invoke(createManualVendorMenuImport, {
+    vendor: { _id: manualVendorId },
+    body: { name: "Margherita Pizza", description: "Tomato and cheese." },
+  });
+  assert.equal(response.statusCode, 201);
+  const manualImport = response.body.data.import;
+  assert.equal(manualImport.sourceType, "manual");
+  assert.equal(manualImport.documents.length, 0);
+  assert.equal(manualImport.items[0].price, null);
+  assert.equal(manualImport.items[0].preparationTime, null);
+  assert.equal(manualImport.results.detected, 1);
+  assert.equal(manualImport.results.drafts, 1);
+} finally {
+  VendorMenuImport.create = originalManualCreate;
+}
+
+const originalFindOneForImage = VendorMenuImport.findOne;
+const imageVendorId = new mongoose.Types.ObjectId();
+const imageImport = new VendorMenuImport({
+  vendorId: imageVendorId,
+  sourceType: "manual",
+  documentHash: "b".repeat(64),
+  documents: [],
+  status: "review_ready",
+  items: [{ name: "Margherita Pizza" }],
+});
+imageImport.save = async () => imageImport;
+const uploadedMenuImagePath = path.resolve(
+  "uploads",
+  "vendors",
+  "menu",
+  `menu-import-image-test-${crypto.randomUUID()}.png`,
+);
+await fs.mkdir(path.dirname(uploadedMenuImagePath), { recursive: true });
+await fs.writeFile(uploadedMenuImagePath, Buffer.concat([pngSignature, Buffer.alloc(8)]));
+let imageQuery;
+try {
+  VendorMenuImport.findOne = async (filter) => {
+    imageQuery = filter;
+    return imageImport;
+  };
+  const response = await invoke(uploadVendorMenuImportItemImage, {
+    params: {
+      importId: String(imageImport._id),
+      itemId: String(imageImport.items[0]._id),
+    },
+    vendor: { _id: imageVendorId },
+    file: {
+      path: uploadedMenuImagePath,
+      filename: path.basename(uploadedMenuImagePath),
+      originalname: "dish.png",
+      mimetype: "image/png",
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(String(imageQuery.vendorId), String(imageVendorId));
+  assert.equal(
+    imageImport.items[0].image,
+    `/uploads/vendors/menu/${path.basename(uploadedMenuImagePath)}`,
+  );
+  await removeStoredMenuImage(imageImport.items[0].image);
+} finally {
+  VendorMenuImport.findOne = originalFindOneForImage;
+  await fs.rm(uploadedMenuImagePath, { force: true });
 }
 
 const originalImportFindOneForCommit = VendorMenuImport.findOne;

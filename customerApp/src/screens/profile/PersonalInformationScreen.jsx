@@ -19,6 +19,7 @@ import {
 } from '../../api/customerApi';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
+import { useFeedback } from '../../context/FeedbackContext';
 import { SOCKET_BASE } from '../../config/api';
 import {
   getIndianNationalPhone,
@@ -95,6 +96,7 @@ const cleanPhone = phone => {
 export default function PersonalInformationScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showToast: showGlobalToast, showError } = useFeedback();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
 
@@ -157,14 +159,14 @@ export default function PersonalInformationScreen({ navigation }) {
         gender: '',
         image: null,
       });
-      Alert.alert(
+      showError(
         'Profile unavailable',
         'Unable to load your profile. Check your connection and retry.',
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showError]);
 
   useEffect(() => {
     fetchProfile();
@@ -180,31 +182,11 @@ export default function PersonalInformationScreen({ navigation }) {
   };
 
   const showToast = ({ title, message, type = 'success' }) => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTranslateY.stopAnimation();
-    toastOpacity.stopAnimation();
-    toastTranslateY.setValue(-130);
-    toastOpacity.setValue(0);
-
-    setToast({ visible: true, title, message, type });
-    requestAnimationFrame(() => {
-      Animated.parallel([
-        Animated.spring(toastTranslateY, {
-          toValue: 0,
-          damping: 14,
-          stiffness: 175,
-          mass: 0.8,
-          useNativeDriver: true,
-        }),
-        Animated.timing(toastOpacity, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]).start();
+    showGlobalToast({
+      type: type === 'danger' ? 'error' : type,
+      title,
+      message,
     });
-    toastTimer.current = setTimeout(hideToast, 2700);
   };
 
   const hideToast = () => {

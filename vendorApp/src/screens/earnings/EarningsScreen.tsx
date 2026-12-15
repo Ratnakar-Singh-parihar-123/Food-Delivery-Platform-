@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
-import {vendorDashboardApi} from '../../api/vendorApi';
+import {vendorDashboardApi, vendorCodApi} from '../../api/vendorApi';
 import StateView from '../common/StateView';
 import {ScreenHeader} from '../../components/ui/ScreenHeader';
 import {SectionHeading, Surface} from '../../components/ui/Surface';
@@ -14,18 +14,22 @@ export default function EarningsScreen({navigation}: any) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [cod, setCod] = useState<any>(null);
+  const [preferenceSaving, setPreferenceSaving] = useState(false);
 
   const load = async () => {
     setError('');
     try {
-      const [settlements, events, dashboardResult] = await Promise.all([
+      const [settlements, events, dashboardResult, codResult] = await Promise.all([
         vendorDashboardApi.settlements(),
         vendorDashboardApi.eventSettlements(),
         vendorDashboardApi.get(),
+        vendorCodApi.ledger(),
       ]);
       setData(settlements);
       setEventSettlements(events?.settlements || []);
       setDashboard(dashboardResult);
+      setCod(codResult);
     } catch (err: any) {
       setError(err?.message || 'Unable to load settlements');
     } finally {
@@ -55,10 +59,62 @@ export default function EarningsScreen({navigation}: any) {
   const trends = dashboard?.orderTrends || [];
   const maxEarning = Math.max(...trends.map((item: any) => Number(item.earnings || 0)), 1);
   const money = (value: unknown) => `₹${Number(value || 0).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+  const preference = data?.settlementPreference;
+  const updatePreference = async (frequency: 'weekly' | 'per_order') => {
+    if (preferenceSaving || !preference?.options?.[frequency === 'weekly' ? 'weekly' : 'perOrder']) return;
+    setPreferenceSaving(true);
+    setError('');
+    try {
+      await vendorDashboardApi.updateSettlementPreference(frequency);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to update payment preference');
+    } finally {
+      setPreferenceSaving(false);
+    }
+  };
 
   return (
     <ScrollView style={styles.page} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {setRefreshing(true); load();}} />}>
       <ScreenHeader title="Earnings & settlements" subtitle="Track net earnings, deductions and payouts." icon="wallet-outline" />
+      <Surface style={styles.preferenceCard}>
+        <Text style={styles.preferenceTitle}>Payment preference</Text>
+        <Text style={styles.preferenceMode}>
+          Active mode: {preference?.frequency === 'weekly' ? 'Weekly settlement' : 'Per-order settlement'}
+        </Text>
+        <Text style={styles.rowMeta}>
+          {preference?.frequency === 'weekly'
+            ? `Next settlement: ${data?.expectedSettlementDate ? new Date(data.expectedSettlementDate).toLocaleString() : 'Not scheduled'}`
+            : 'Eligible delivered orders are settled individually.'}
+        </Text>
+        <View style={styles.preferenceActions}>
+          {([
+            ['per_order', 'Per order', 'perOrder'],
+            ['weekly', 'Weekly', 'weekly'],
+          ] as const).map(([frequency, label, option]) => {
+            const active = preference?.frequency === frequency;
+            const enabled = Boolean(preference?.options?.[option]);
+            return (
+              <TouchableOpacity
+                key={frequency}
+                accessibilityRole="button"
+                accessibilityState={{selected: active, disabled: !enabled || preferenceSaving}}
+                disabled={!enabled || preferenceSaving || active}
+                onPress={() => updatePreference(frequency)}
+                style={[
+                  styles.preferenceButton,
+                  active && styles.preferenceButtonActive,
+                  (!enabled || preferenceSaving) && styles.preferenceButtonDisabled,
+                ]}>
+                <Text style={[styles.preferenceButtonText, active && styles.preferenceButtonTextActive]}>
+                  {preferenceSaving && active ? 'Saving…' : label}
+                  {!enabled ? ' · Disabled' : ''}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </Surface>
       <View style={styles.grid}>
         <Surface style={styles.card}><Text style={styles.label}>Total net earnings</Text><Text style={styles.value} adjustsFontSizeToFit numberOfLines={1}>{money(stats.totalVendorEarnings ?? stats.vendorEarning)}</Text></Surface>
         <Surface style={styles.card}><Text style={styles.label}>Gross sales</Text><Text style={styles.value} adjustsFontSizeToFit numberOfLines={1}>{money(stats.totalRevenue)}</Text></Surface>
@@ -95,6 +151,60 @@ export default function EarningsScreen({navigation}: any) {
           <Text style={[styles.badge, settlement.status === 'paid' ? styles.paid : styles.pending]}>{settlement.status}</Text>
         </Surface>
       )) : <Text style={styles.empty}>No settlement history</Text>}
+      <SectionHeading title="Weekly settlement history" style={styles.sectionHeading} />
+      {(data?.weeklySettlements || []).length ? (data.weeklySettlements || []).map((settlement: any) => (
+        <Surface key={settlement._id} style={styles.row}>
+          <View style={styles.settlementCopy}>
+            <Text style={styles.rowTitle}>
+              {new Date(settlement.periodStart).toLocaleDateString()} – {new Date(settlement.periodEnd).toLocaleDateString()}
+            </Text>
+            <Text style={styles.rowMeta}>
+              {settlement.orderBreakdown?.length || 0} order(s) · Gross {money(Number(settlement.grossAmountPaise || 0) / 100)}
+            </Text>
+            <Text style={styles.rowMeta}>
+              Commission {money(Number(settlement.commissionPaise || 0) / 100)} · Refunds {money(Number(settlement.refundAdjustmentPaise || 0) / 100)} · Adjustments {money(Number(settlement.otherAdjustmentPaise || 0) / 100)}
+            </Text>
+            <Text style={styles.rowMeta}>
+              Expected {data?.expectedSettlementDate ? new Date(data.expectedSettlementDate).toLocaleDateString() : '—'} · Ref {settlement.providerReference || 'Not initiated'}
+            </Text>
+            <Text style={styles.payable}>
+              Net payable {money(Number(settlement.netPayablePaise || 0) / 100)}
+              {settlement.providerUtr ? ` · UTR ${settlement.providerUtr}` : ''}
+            </Text>
+          </View>
+          <Text style={[styles.badge, settlement.status === 'paid' ? styles.paid : styles.pending]}>{settlement.status}</Text>
+        </Surface>
+      )) : <Text style={styles.empty}>No weekly settlement batches</Text>}
+      <SectionHeading title="Vendor COD reconciliation" style={styles.sectionHeading} />
+      <View style={styles.grid}>
+        {[
+          ['Collected cash', cod?.summary?.collectedPaise],
+          ['Rider remitted', cod?.summary?.remittedPaise],
+          ['Admin received', cod?.summary?.adminReceivedPaise],
+          ['Outstanding', cod?.summary?.outstandingPaise],
+          ['Vendor payable', cod?.summary?.vendorPayablePaise],
+          ['Vendor settled', cod?.summary?.vendorSettledPaise],
+        ].map(([label, paise]) => (
+          <Surface key={label} style={styles.card}>
+            <Text style={styles.label}>{label}</Text>
+            <Text style={styles.value}>{money(Number(paise || 0) / 100)}</Text>
+          </Surface>
+        ))}
+      </View>
+      {(cod?.entries || []).slice(0, 10).map((entry: any) => (
+        <Surface key={entry._id} style={styles.row}>
+          <View style={styles.settlementCopy}>
+            <Text style={styles.rowTitle}>Order #{entry.orderId?.orderNumber || String(entry.orderId || '').slice(-6)}</Text>
+            <Text style={styles.rowMeta}>
+              Rider {entry.riderId?.firstName || ''} {entry.riderId?.lastName || ''} · {entry.status}
+            </Text>
+            <Text style={styles.rowMeta}>
+              Admin received {money(Number(entry.adminReceivedAmountPaise || 0) / 100)} · Outstanding {money(Number(entry.outstandingAmountPaise || 0) / 100)}
+            </Text>
+          </View>
+          <Text style={[styles.badge, entry.status === 'admin_received' ? styles.paid : styles.pending]}>{entry.status}</Text>
+        </Surface>
+      ))}
       <SectionHeading title="Event advance settlements" style={styles.sectionHeading} />
       {eventSettlements.length ? eventSettlements.map((settlement: any) => {
         const event = settlement.eventBookingId || {};
@@ -145,4 +255,13 @@ const styles = StyleSheet.create({
   trendAmount: {color: colors.text, fontSize: 10, fontWeight: '800', textAlign: 'right', width: 88},
   bankLink: {backgroundColor: colors.brandSoft, borderRadius: radii.md, marginTop: spacing.md, padding: spacing.md},
   bankLinkText: {color: colors.brand, fontWeight: '800', textAlign: 'center'},
+  preferenceCard: {marginTop: spacing.md, padding: spacing.md},
+  preferenceTitle: {color: colors.text, fontSize: 14, fontWeight: '900'},
+  preferenceMode: {color: colors.brand, fontSize: 16, fontWeight: '900', marginTop: spacing.xs},
+  preferenceActions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md},
+  preferenceButton: {borderColor: colors.line, borderRadius: radii.md, borderWidth: 1, paddingHorizontal: spacing.md, paddingVertical: spacing.sm},
+  preferenceButtonActive: {backgroundColor: colors.brand, borderColor: colors.brand},
+  preferenceButtonDisabled: {opacity: 0.55},
+  preferenceButtonText: {color: colors.text, fontSize: 12, fontWeight: '800'},
+  preferenceButtonTextActive: {color: colors.surface},
 });

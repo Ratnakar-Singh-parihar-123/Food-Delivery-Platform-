@@ -3,7 +3,12 @@ import { expect, jest, test } from '@jest/globals';
 import ReactTestRenderer from 'react-test-renderer';
 import { Text } from 'react-native';
 import { AppUIProvider, useAppUI } from '../src/context/AppUIContext';
-import { getAddresses, getCustomerProfile } from '../src/api/customerApi';
+import {
+  addFavorite,
+  getAddresses,
+  getCustomerProfile,
+  getFavorites,
+} from '../src/api/customerApi';
 import {
   removeCustomerToken,
   setCustomerToken,
@@ -12,6 +17,18 @@ import {
 jest.mock('../src/api/customerApi', () => ({
   getAddresses: jest.fn(),
   getCustomerProfile: jest.fn(),
+  getFavorites: jest.fn().mockResolvedValue({
+    success: true,
+    data: { favourites: [] },
+  }),
+  addFavorite: jest.fn().mockResolvedValue({
+    success: true,
+    data: { favourites: [] },
+  }),
+  removeFavorite: jest.fn().mockResolvedValue({
+    success: true,
+    data: { favourites: [] },
+  }),
 }));
 
 const mockStorage = new Map();
@@ -126,17 +143,18 @@ test('keeps identical product IDs from different vendors separate in cart', asyn
 });
 
 function FavouritesProbe() {
-  const { isReady, favourites, toggleFavourite, isFavourite } = useAppUI();
+  const { isReady, customerId, favourites, toggleFavourite, isFavourite } =
+    useAppUI();
 
   React.useEffect(() => {
-    if (isReady) {
+    if (isReady && customerId) {
       toggleFavourite({
         id: 'dish-1',
         vendorId: 'vendor-b',
         vendorType: 'vendor',
       });
     }
-  }, [isReady, toggleFavourite]);
+  }, [customerId, isReady, toggleFavourite]);
 
   return (
     <Text testID="favourites">
@@ -159,23 +177,63 @@ function FavouritesProbe() {
   );
 }
 
-test('hydrates favourites without stored orders and scopes identical IDs by vendor', async () => {
+function FavoritesSnapshotProbe() {
+  const { customerId, favourites } = useAppUI();
+  return (
+    <Text testID="favorites-snapshot">
+      {JSON.stringify({ customerId, favourites })}
+    </Text>
+  );
+}
+
+test('hydrates server favorites and scopes identical IDs by vendor', async () => {
+  mockStorage.clear();
   mockStorage.delete('@khaoji/orders');
+  mockStorage.set('customerToken', 'favorites-token');
   mockStorage.set(
     '@foodmitra/favourites',
     JSON.stringify([
       {
-        id: 'dish-1',
-        vendorId: 'vendor-a',
-        vendorType: 'vendor',
-      },
-      {
-        id: 'dish-1',
-        vendorId: 'vendor-a',
+        id: 'legacy-local-only-item',
+        vendorId: 'vendor-legacy',
         vendorType: 'vendor',
       },
     ]),
   );
+  getCustomerProfile.mockResolvedValue({
+    data: { customer: { _id: 'favorites-user' } },
+  });
+  getFavorites.mockResolvedValue({
+    success: true,
+    data: {
+      favourites: [
+        {
+          itemId: 'dish-1',
+          vendorId: 'vendor-a',
+          vendorType: 'vendor',
+          favoriteType: 'dish',
+        },
+      ],
+    },
+  });
+  const serverFavorites = [
+    {
+      itemId: 'dish-1',
+      vendorId: 'vendor-a',
+      vendorType: 'vendor',
+      favoriteType: 'dish',
+    },
+    {
+      itemId: 'dish-1',
+      vendorId: 'vendor-b',
+      vendorType: 'vendor',
+      favoriteType: 'dish',
+    },
+  ];
+  addFavorite.mockResolvedValue({
+    success: true,
+    data: { favourites: serverFavorites },
+  });
 
   let renderer;
   await ReactTestRenderer.act(async () => {
@@ -194,14 +252,41 @@ test('hydrates favourites without stored orders and scopes identical IDs by vend
   expect(state.favourites).toHaveLength(2);
   expect(state.vendorA).toBe(true);
   expect(state.vendorB).toBe(true);
+  expect(
+    state.favourites.some(item => item.id === 'legacy-local-only-item'),
+  ).toBe(false);
   await ReactTestRenderer.act(async () => renderer.unmount());
+
+  getFavorites.mockResolvedValue({
+    success: true,
+    data: { favourites: serverFavorites },
+  });
+  let restoredRenderer;
+  await ReactTestRenderer.act(async () => {
+    restoredRenderer = ReactTestRenderer.create(
+      <AppUIProvider>
+        <FavoritesSnapshotProbe />
+      </AppUIProvider>,
+    );
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+  const restored = JSON.parse(
+    restoredRenderer.root.findByProps({ testID: 'favorites-snapshot' }).props
+      .children,
+  );
+  expect(restored.customerId).toBe('favorites-user');
+  expect(restored.favourites).toHaveLength(2);
+  expect(restored.favourites.some(item => item.vendorId === 'vendor-b')).toBe(
+    true,
+  );
+  await ReactTestRenderer.act(async () => restoredRenderer.unmount());
 });
 
 function AddressIsolationProbe() {
-  const { customerId, selectedAddress, locationCoords } = useAppUI();
+  const { customerId, selectedAddress, locationCoords, favourites } = useAppUI();
   return (
     <Text testID="address-state">
-      {JSON.stringify({ customerId, selectedAddress, locationCoords })}
+      {JSON.stringify({ customerId, selectedAddress, locationCoords, favourites })}
     </Text>
   );
 }
@@ -233,6 +318,29 @@ test('hydrates delivery addresses only for the authenticated customer', async ()
           ]
         : [],
   }));
+  getFavorites.mockImplementation(async () => ({
+    success: true,
+    data: {
+      favourites:
+        mockStorage.get('customerToken') === 'token-a'
+          ? [
+              {
+                itemId: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+                vendorId: 'vendor-a',
+                vendorType: 'vendor',
+                favoriteType: 'dish',
+              },
+            ]
+          : [
+              {
+                itemId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
+                vendorId: 'vendor-b',
+                vendorType: 'vendor',
+                favoriteType: 'dish',
+              },
+            ],
+    },
+  }));
 
   let renderer;
   const waitForSession = () => new Promise(resolve => setTimeout(resolve, 10));
@@ -251,6 +359,7 @@ test('hydrates delivery addresses only for the authenticated customer', async ()
     );
   expect(readState().customerId).toBe('user-a');
   expect(readState().selectedAddress._id).toBe('address-a');
+  expect(readState().favourites[0].vendorId).toBe('vendor-a');
   expect(mockStorage.has('@foodmitra/selected-delivery-address:user-a')).toBe(
     true,
   );
@@ -264,12 +373,14 @@ test('hydrates delivery addresses only for the authenticated customer', async ()
     selectedAddress: null,
     locationCoords: null,
   });
+  expect(readState().favourites[0].vendorId).toBe('vendor-b');
 
   await ReactTestRenderer.act(async () => {
     await setCustomerToken('token-a');
     await waitForSession();
   });
   expect(readState().selectedAddress._id).toBe('address-a');
+  expect(readState().favourites[0].vendorId).toBe('vendor-a');
 
   await ReactTestRenderer.act(async () => {
     await removeCustomerToken();
@@ -279,6 +390,7 @@ test('hydrates delivery addresses only for the authenticated customer', async ()
     customerId: null,
     selectedAddress: null,
     locationCoords: null,
+    favourites: [],
   });
 
   await ReactTestRenderer.act(async () => {

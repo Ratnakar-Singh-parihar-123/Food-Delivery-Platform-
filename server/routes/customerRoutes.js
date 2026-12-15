@@ -40,6 +40,15 @@ import {
   CACHE_TTL_SECONDS,
   cacheResponse,
 } from "../services/redisCache.js";
+import {
+  getFavourites,
+  addFavourite,
+  removeFavourite,
+} from "../controllers/favouriteController.js";
+import {
+  registerCustomerPushToken,
+  removeCustomerPushToken,
+} from "../controllers/notificationController.js";
 
 const router = express.Router();
 
@@ -102,6 +111,8 @@ router.get(
 router.use(protectCustomer);
 
 router.post("/logout", logoutCustomer);
+router.put("/push-token", registerCustomerPushToken);
+router.delete("/push-token", removeCustomerPushToken);
 
 router.get("/profile", getCustomerProfile);
 
@@ -117,6 +128,9 @@ router.patch(
 );
 router.patch("/profile/skip", skipCustomerProfile);
 router.delete("/profile/image", deleteCustomerProfileImage);
+router.get("/favorites", getFavourites);
+router.post("/favorites", addFavourite);
+router.delete("/favorites/:itemId", removeFavourite);
 router.get("/popular/foods/nearby", getNearbyPopularFoods);
 
 // ─── Address routes ──────────────────────────────────────

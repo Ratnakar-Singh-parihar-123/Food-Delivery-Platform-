@@ -119,12 +119,26 @@ const AdminRiderPayouts = () => {
     setPayoutConfirm({ type: "remittance", id: remittanceId });
   };
 
-  const confirmRemittance = async () => {
+  const confirmRemittance = async (physicallyReceivedPaiseText) => {
     if (!payoutConfirm) return;
     const remittanceId = payoutConfirm.id;
     setPayoutConfirm(null);
     try {
-      await confirmRiderCashRemittance(remittanceId);
+      const remittance = remittances.find((item) => item._id === remittanceId);
+      const rupees = Number(physicallyReceivedPaiseText);
+      if (!Number.isFinite(rupees) || rupees <= 0) {
+        setError("Enter a valid physical cash amount.");
+        return;
+      }
+      const physicallyReceivedPaise = Math.round(rupees * 100);
+      if (physicallyReceivedPaise > Number(remittance?.amountPaise || 0) * 2) {
+        setError("Physical receipt exceeds a reasonable remittance range.");
+        return;
+      }
+      await confirmRiderCashRemittance(
+        remittanceId,
+        physicallyReceivedPaise,
+      );
       setSuccess("Rider cash remittance confirmed");
       loadPayouts();
       setTimeout(() => setSuccess(""), 3000);
@@ -287,6 +301,8 @@ const AdminRiderPayouts = () => {
           ["Pending COD settlement", cashReport?.summary?.pendingDepositPaise],
           ["Completed remittances", cashReport?.summary?.verifiedDepositPaise],
           ["Rejected deposits", cashReport?.summary?.rejectedDepositPaise],
+          ["Short cash", cashReport?.summary?.shortDepositPaise],
+          ["Excess cash", cashReport?.summary?.excessDepositPaise],
         ].map(([label, amount]) => (
           <article
             key={label}
@@ -318,6 +334,8 @@ const AdminRiderPayouts = () => {
                   <th className="px-5 py-3 text-right">Orders</th>
                   <th className="px-5 py-3 text-right">Collected</th>
                   <th className="px-5 py-3 text-right">Outstanding</th>
+                  <th className="px-5 py-3 text-right">Short</th>
+                  <th className="px-5 py-3 text-right">Excess</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -387,6 +405,56 @@ const AdminRiderPayouts = () => {
               </p>
             )}
           </div>
+        </div>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="border-b border-gray-100 px-5 py-4">
+          <h2 className="font-bold text-gray-900">Vendor-wise COD reconciliation</h2>
+          <p className="mt-1 text-xs text-gray-500">
+            Rider custody and Admin receipt remain separate from vendor settlement.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+              <tr>
+                <th className="px-5 py-3 text-left">Vendor</th>
+                <th className="px-5 py-3 text-right">Collected</th>
+                <th className="px-5 py-3 text-right">Rider remitted</th>
+                <th className="px-5 py-3 text-right">Admin received</th>
+                <th className="px-5 py-3 text-right">Outstanding</th>
+                <th className="px-5 py-3 text-right">Vendor payable</th>
+                <th className="px-5 py-3 text-right">Vendor settled</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {(cashReport?.byVendor || []).map((item) => (
+                <tr key={item._id}>
+                  <td className="px-5 py-3 font-semibold">
+                    {item.vendor?.businessName ||
+                      `${item.vendor?.ownerFirstName || ""} ${item.vendor?.ownerLastName || ""}`.trim() ||
+                      String(item._id)}
+                  </td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(item.collectedPaise)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(item.remittedPaise)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(item.adminReceivedPaise)}</td>
+                  <td className="px-5 py-3 text-right font-semibold">{formatCurrency(item.outstandingPaise)}</td>
+                  <td className="px-5 py-3 text-right text-rose-600">{formatCurrency(item.shortPaise)}</td>
+                  <td className="px-5 py-3 text-right text-emerald-600">{formatCurrency(item.excessPaise)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(item.vendorPayablePaise)}</td>
+                  <td className="px-5 py-3 text-right">{formatCurrency(item.vendorSettledPaise)}</td>
+                </tr>
+              ))}
+              {!cashReport?.byVendor?.length && (
+                <tr>
+                  <td colSpan={9} className="px-5 py-6 text-center text-gray-500">
+                    No vendor COD reconciliation rows for this filter.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -766,7 +834,7 @@ const AdminRiderPayouts = () => {
         onClose={() => setPayoutConfirm(null)}
         onConfirm={(reason) => {
           if (payoutConfirm?.type === "approve") confirmApprove();
-          if (payoutConfirm?.type === "remittance") confirmRemittance();
+          if (payoutConfirm?.type === "remittance") confirmRemittance(reason);
           if (payoutConfirm?.type === "reject-remittance") confirmRejectRemittance(reason);
         }}
         title={
@@ -791,9 +859,20 @@ const AdminRiderPayouts = () => {
               : "Approve payout"
         }
         tone="danger"
-        requireInput={payoutConfirm?.type === "reject-remittance"}
-        inputLabel="Rejection reason"
-        inputPlaceholder="Enter a reason with at least five characters"
+        requireInput={
+          payoutConfirm?.type === "reject-remittance" ||
+          payoutConfirm?.type === "remittance"
+        }
+        inputLabel={
+          payoutConfirm?.type === "remittance"
+            ? "Physically received amount (₹)"
+            : "Rejection reason"
+        }
+        inputPlaceholder={
+          payoutConfirm?.type === "remittance"
+            ? "e.g. 2500.00"
+            : "Enter a reason with at least five characters"
+        }
       />
     </div>
   );

@@ -4,7 +4,7 @@ const refundSchema = new mongoose.Schema({
   orderId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Order",
-    required: true,
+    default: null,
     index: true,
   },
   parentOrderId: {
@@ -16,7 +16,13 @@ const refundSchema = new mongoose.Schema({
   paymentId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: "Payment",
-    required: true,
+    default: null,
+  },
+  eventBookingId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "EventBooking",
+    default: null,
+    index: true,
   },
 
   amount: { type: Number, required: true },

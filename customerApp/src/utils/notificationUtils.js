@@ -24,3 +24,13 @@ export const normalizeCustomerNotification = notification => {
     message,
   };
 };
+
+export const getNotificationNavigationTarget = data => {
+  if (data?.relatedEntityType === 'order' && data.relatedEntityId) {
+    return {
+      name: 'TrackOrder',
+      params: { order: { _id: data.relatedEntityId } },
+    };
+  }
+  return { name: 'Notifications', params: undefined };
+};

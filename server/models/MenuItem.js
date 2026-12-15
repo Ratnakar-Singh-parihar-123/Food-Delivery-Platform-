@@ -83,7 +83,7 @@ const menuItemSchema = new mongoose.Schema(
     },
     preparationTime: {
       type: Number,
-      default: 10, // minutes
+      default: null,
       min: 1,
     },
     sortOrder: {

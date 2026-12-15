@@ -153,22 +153,6 @@ export const isVendorServiceable = async ({
     }
   }
 
-  const vendorPoint = normalizeGeoPoint(vendorLocation);
-  if (vendorPoint) {
-    const distanceKm = calculateDistance(
-      point.coordinates[1],
-      point.coordinates[0],
-      vendorPoint.coordinates[1],
-      vendorPoint.coordinates[0],
-    );
-    if (distanceKm <= 5) {
-      return {
-        serviceable: true,
-        serviceArea: { name: "Vendor 5 km fallback", deliveryCharge: 0, minOrderAmount: 0 },
-      };
-    }
-  }
-
   return { serviceable: false, reason: "Vendor is outside the delivery service area" };
 };
 

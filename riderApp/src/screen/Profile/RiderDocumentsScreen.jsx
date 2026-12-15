@@ -9,13 +9,11 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { getRiderDocuments } from '../../api/riderApi';
 
-const { width } = Dimensions.get('window');
 const COLORS = {
   primary: '#f25a22',
   background: '#fef9f5',
@@ -34,10 +32,19 @@ const DOCUMENT_LABELS = {
   license: 'Driving License',
   vehicle_rc: 'Vehicle RC',
 };
+const UPLOADS_BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
+
+const getDocumentImageUrl = value => {
+  if (!value) return null;
+  if (/^[a-z][a-z\d+.-]*:/i.test(value)) return value;
+  return `${UPLOADS_BASE_URL}/${value.replace(/^\/+/, '')}`;
+};
 
 export default function RiderDocumentsScreen({ navigation }) {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadedImages, setLoadedImages] = useState({});
+  const [unavailableImages, setUnavailableImages] = useState({});
 
   useEffect(() => {
     fetchDocuments();
@@ -93,37 +100,57 @@ export default function RiderDocumentsScreen({ navigation }) {
             <Text style={styles.emptyText}>No documents uploaded</Text>
           </View>
         ) : (
-          documents.map(doc => (
-            <View key={doc._id} style={styles.docCard}>
-              <View style={styles.docHeader}>
-                <Text style={styles.docName}>
-                  {DOCUMENT_LABELS[doc.type] || doc.type}
-                </Text>
-                <View
-                  style={[
-                    styles.statusBadge,
-                    { backgroundColor: getStatusColor(doc.status) + '20' },
-                  ]}
-                >
-                  <Text
+          documents.map(doc => {
+            const imageUrl = getDocumentImageUrl(doc.fileUrl);
+            return (
+              <Pressable key={doc._id} style={styles.docCard} onPress={() => navigation.navigate('RiderDocumentPreview', { document: doc })}>
+                <View style={styles.docHeader}>
+                  <Text style={styles.docName}>
+                    {DOCUMENT_LABELS[doc.type] || doc.type}
+                  </Text>
+                  <View
                     style={[
-                      styles.statusText,
-                      { color: getStatusColor(doc.status) },
+                      styles.statusBadge,
+                      { backgroundColor: getStatusColor(doc.status) + '20' },
                     ]}
                   >
-                    {doc.status || 'Pending'}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.statusText,
+                        { color: getStatusColor(doc.status) },
+                      ]}
+                    >
+                      {doc.status || 'Pending'}
+                    </Text>
+                  </View>
                 </View>
-              </View>
-              {doc.fileUrl && (
-                <Image
-                  source={{ uri: doc.fileUrl }}
-                  style={styles.docImage}
-                  resizeMode="cover"
-                />
-              )}
-            </View>
-          ))
+                <View style={styles.docImageFrame}>
+                  {imageUrl && !unavailableImages[doc._id] ? (
+                    <>
+                      <Image
+                        source={{ uri: imageUrl }}
+                        style={styles.docImage}
+                        resizeMode="cover"
+                        onLoad={() => setLoadedImages(previous => ({ ...previous, [doc._id]: true }))}
+                        onError={() => setUnavailableImages(previous => ({ ...previous, [doc._id]: true }))}
+                      />
+                      {!loadedImages[doc._id] && (
+                        <View style={styles.imagePlaceholder}>
+                          <ActivityIndicator size="small" color={COLORS.primary} />
+                          <Text style={styles.imagePlaceholderText}>Loading document preview…</Text>
+                        </View>
+                      )}
+                    </>
+                  ) : (
+                    <View style={styles.imagePlaceholder}>
+                      <Ionicons name="document-text-outline" size={30} color={COLORS.muted} />
+                      <Text style={styles.imagePlaceholderText}>Document preview unavailable</Text>
+                    </View>
+                  )}
+                </View>
+              </Pressable>
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>
@@ -187,12 +214,13 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     textTransform: 'capitalize',
   },
+  docImageFrame: { width: '100%', height: 150, borderRadius: 12, backgroundColor: '#f1f5f9', overflow: 'hidden' },
   docImage: {
-    width: '100%',
-    height: 150,
+    ...StyleSheet.absoluteFillObject,
     borderRadius: 12,
-    backgroundColor: '#f1f5f9',
   },
+  imagePlaceholder: { width: '100%', height: 150, borderRadius: 12, backgroundColor: '#f1f5f9', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  imagePlaceholderText: { color: COLORS.muted, fontSize: 12, fontWeight: '700' },
   emptyState: {
     alignItems: 'center',
     justifyContent: 'center',

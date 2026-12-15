@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Mobile native and provider configuration
+google-services.json
+GoogleService-Info.plist
+
 # Node dependencies (all project folders)
 **/node_modules/
 

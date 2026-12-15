@@ -70,6 +70,7 @@ const financialLedgerSchema = new mongoose.Schema({
     enum: [
       "pending",
       "eligible",
+      "batched",
       "processing",
       "paid",
       "failed",

@@ -24,6 +24,7 @@ import {
 } from "../utils/geoUtils.js";
 import { ApiError } from "../utils/ApiError.js";
 import { resolveMenuAddOnSnapshot } from "./menuAddOnService.js";
+import { getEffectiveCodStatus } from "./vendorOperationsService.js";
 
 const badRequest = (message) => new ApiError(400, message);
 
@@ -233,7 +234,8 @@ const assertVendorAvailable = (vendor, vendorType) => {
   }
   if (
     !vendor.isOnline ||
-    (vendorType === "vendor" && !vendor.acceptingOrders)
+    (vendorType === "vendor" && !vendor.acceptingOrders) ||
+    (vendorType === "vendor" && vendor.availabilityRestriction?.restricted)
   ) {
     throw badRequest(`${vendor.businessName} is not accepting orders`);
   }
@@ -784,6 +786,14 @@ export const createMultiVendorParentOrder = async ({
       let totalItemPaise = 0;
       for (const group of groups) {
         const vendor = await loadVendor(group, session);
+        if (
+          ["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())
+        ) {
+          const cod = await getEffectiveCodStatus(vendor);
+          if (!cod.enabled) {
+            throw badRequest("COD is not available for every vendor in this cart");
+          }
+        }
         const coordinates = vendorLocation(vendor, group.vendorType);
         if (group.vendorType !== "tiffinHouse") {
           const serviceability = await isVendorServiceable({

@@ -10,6 +10,7 @@ const allowedTypes = new Map([
   [".jpg", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".png", "image/png"],
+  [".webp", "image/webp"],
 ]);
 
 const storage = multer.diskStorage({

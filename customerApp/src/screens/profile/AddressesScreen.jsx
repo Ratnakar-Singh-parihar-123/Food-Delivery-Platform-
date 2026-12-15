@@ -23,6 +23,7 @@ import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { fetchAddressFromCoords } from '../../services/locationService';
 import { useAppUI } from '../../context/AppUIContext';
+import { useFeedback } from '../../context/FeedbackContext';
 import {
   getIndianNationalPhone,
   normalizeIndianPhone,
@@ -50,6 +51,7 @@ const ADDRESS_TYPES = [
 
 export default function AddressesScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { showToast: showGlobalToast } = useFeedback();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS), [COLORS]);
   const insets = useSafeAreaInsets();
@@ -107,38 +109,16 @@ export default function AddressesScreen({ navigation, route }) {
     });
   }, [toastOpacity, toastTranslateY]);
 
-  const showToast = useCallback(({ title, message, type = 'success' }) => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-
-    toastTranslateY.stopAnimation();
-    toastOpacity.stopAnimation();
-    toastTranslateY.setValue(-120);
-    toastOpacity.setValue(0);
-
-    setToast({ visible: true, title, message, type });
-
-    requestAnimationFrame(() => {
-      Animated.parallel([
-        Animated.spring(toastTranslateY, {
-          toValue: 0,
-          damping: 13,
-          stiffness: 170,
-          mass: 0.8,
-          useNativeDriver: true,
-        }),
-        Animated.timing(toastOpacity, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ]).start();
-    });
-
-    toastTimer.current = setTimeout(() => {
-      hideToast();
-    }, 3000);
-  }, [hideToast, toastOpacity, toastTranslateY]);
+  const showToast = useCallback(
+    ({ title, message, type = 'success' }) => {
+      showGlobalToast({
+        type: type === 'danger' ? 'error' : type,
+        title,
+        message,
+      });
+    },
+    [showGlobalToast],
+  );
 
   // ─── Modal animations ────────────────────────────────────
   const openModalAnimation = useCallback(() => {
@@ -269,9 +249,10 @@ export default function AddressesScreen({ navigation, route }) {
     const controller = new AbortController();
     fetchCustomerProfile(controller.signal);
     fetchAddresses(controller.signal);
+    const toastTimerRef = toastTimer;
     return () => {
       controller.abort();
-      if (toastTimer.current) clearTimeout(toastTimer.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, [fetchAddresses, fetchCustomerProfile]);
 

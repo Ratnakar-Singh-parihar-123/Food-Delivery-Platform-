@@ -26,6 +26,8 @@ import { format } from 'date-fns';
 import { getOrderDetails, cancelOrder } from '../api/customerApi';
 import { socket } from '../services/socket.js';
 import { useAppTheme } from '../theme/ThemeContext';
+import { useFeedback } from '../context/FeedbackContext';
+import ConfirmationSheet from '../components/common/ConfirmationSheet';
 import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import {
@@ -104,6 +106,9 @@ const formatOrderTime = value => {
 
 export default function TrackOrderScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { showSuccess, showError } = useFeedback();
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [cancellingOrder, setCancellingOrder] = useState(false);
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { order: initialOrder } = route.params || {};
   const orderId = initialOrder?._id || initialOrder?.id;
@@ -359,27 +364,22 @@ export default function TrackOrderScreen({ navigation, route }) {
   }, [fetchOrderDetails, orderId]);
 
   // ─── Cancel order ──────────────────────────────────────
-  const handleCancel = async () => {
-    Alert.alert(
-      'Cancel order?',
-      'Are you sure you want to cancel this order?',
-      [
-        { text: 'Keep order', style: 'cancel' },
-        {
-          text: 'Cancel order',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await cancelOrder(orderId, 'Customer cancelled');
-              Alert.alert('Cancelled', 'Order has been cancelled.');
-              fetchOrderDetails();
-            } catch (error) {
-              Alert.alert('Error', 'Could not cancel order.');
-            }
-          },
-        },
-      ],
-    );
+  const handleCancel = () => {
+    setConfirmCancelOpen(true);
+  };
+
+  const confirmCancelOrder = async () => {
+    setCancellingOrder(true);
+    try {
+      await cancelOrder(orderId, 'Customer cancelled');
+      setConfirmCancelOpen(false);
+      showSuccess('Order cancelled', 'Your order has been cancelled.');
+      fetchOrderDetails();
+    } catch (error) {
+      showError('Cancellation failed', 'Could not cancel this order.');
+    } finally {
+      setCancellingOrder(false);
+    }
   };
 
   // ─── Loading ────────────────────────────────────────────
@@ -807,6 +807,19 @@ export default function TrackOrderScreen({ navigation, route }) {
           </ScrollView>
         </View>
       </View>
+
+      <ConfirmationSheet
+        visible={confirmCancelOpen}
+        onClose={() => setConfirmCancelOpen(false)}
+        onConfirm={confirmCancelOrder}
+        loading={cancellingOrder}
+        title="Cancel this order?"
+        message="Are you sure you want to cancel this order? Any eligible refund will be processed automatically."
+        confirmLabel="Cancel Order"
+        cancelLabel="Keep Order"
+        destructive
+        icon="close-circle-outline"
+      />
     </SafeAreaView>
   );
 }

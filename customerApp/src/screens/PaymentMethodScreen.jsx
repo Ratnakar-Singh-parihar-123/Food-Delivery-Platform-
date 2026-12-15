@@ -18,6 +18,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 
 import ScreenHeader from '../components/ScreenHeader';
 import { useAppUI } from '../context/AppUIContext';
+import { useFeedback } from '../context/FeedbackContext';
 import {
   createPaymentOrder,
   getOrderDetails,
@@ -53,6 +54,7 @@ const METHODS = [
 
 export default function PaymentMethodScreen() {
   const { colors, isDark } = useAppTheme();
+  const { showWarning, showError } = useFeedback();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const navigation = useNavigation();
   const route = useRoute();
@@ -80,9 +82,9 @@ export default function PaymentMethodScreen() {
   useEffect(() => {
     const onBackPress = () => {
       if (processing || submitting.current) {
-        Alert.alert(
-          'Processing Payment',
-          'Please do not press back or close the app while payment is in progress.',
+        showWarning(
+          'Processing payment',
+          'Please do not press back or close the app.',
         );
         return true;
       }
@@ -90,7 +92,7 @@ export default function PaymentMethodScreen() {
     };
     const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => sub.remove();
-  }, [processing]);
+  }, [processing, showWarning]);
   const selectedMethod = availableMethods.find(
     method => method.id === selectedId,
   );
@@ -482,6 +484,74 @@ export default function PaymentMethodScreen() {
           )}
         </Pressable>
       </View>
+
+      {processing ? (
+        <View
+          accessibilityRole="progressbar"
+          accessibilityLabel="Processing payment"
+          style={[
+            StyleSheet.absoluteFillObject,
+            {
+              backgroundColor: colors.scrim,
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingHorizontal: 28,
+              zIndex: 999,
+            },
+          ]}
+        >
+          <View
+            style={{
+              width: '100%',
+              maxWidth: 340,
+              backgroundColor: colors.surface,
+              borderRadius: 24,
+              padding: 24,
+              alignItems: 'center',
+              borderWidth: 1,
+              borderColor: colors.borderLight,
+            }}
+          >
+            <View
+              style={{
+                width: 60,
+                height: 60,
+                borderRadius: 30,
+                backgroundColor: colors.primaryLight,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 16,
+              }}
+            >
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+            <AppText
+              style={{
+                fontSize: 18,
+                fontWeight: '800',
+                color: colors.title,
+                textAlign: 'center',
+              }}
+            >
+              {selectedMethod?.type === 'cod'
+                ? 'Confirming your order...'
+                : 'Processing payment...'}
+            </AppText>
+            <AppText
+              style={{
+                fontSize: 13,
+                fontWeight: '500',
+                color: colors.muted,
+                textAlign: 'center',
+                marginTop: 6,
+                lineHeight: 19,
+              }}
+            >
+              Verifying with FoodMitra. Please do not press back or close the app.
+            </AppText>
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }

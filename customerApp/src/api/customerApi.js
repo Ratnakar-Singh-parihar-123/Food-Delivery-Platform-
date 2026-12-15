@@ -11,6 +11,34 @@ export const PROFILE_IMAGE_MIME_TYPES = [
   'image/webp',
 ];
 
+const favoriteDiagnosticsEnabled =
+  typeof __DEV__ !== 'undefined' &&
+  __DEV__ &&
+  !(typeof process !== 'undefined' && process.env?.NODE_ENV === 'test');
+
+const logFavoriteDiagnostic = (event, details) => {
+  if (favoriteDiagnosticsEnabled) {
+    console.info('[Favorites]', event, details);
+  }
+};
+
+const getFavoriteResponseSummary = data => ({
+  success: data?.success === true,
+  hasMessage: typeof data?.message === 'string',
+  favoriteCount: Array.isArray(data?.data?.favourites)
+    ? data.data.favourites.length
+    : null,
+});
+
+const logFavoriteFailure = (method, endpoint, error) => {
+  logFavoriteDiagnostic('request failed', {
+    method,
+    endpoint,
+    status: error?.response?.status || null,
+    response: getFavoriteResponseSummary(error?.response?.data),
+  });
+};
+
 // ─── Phone Login ──────────────────────────────────────────
 export const phoneLogin = async idToken => {
   try {
@@ -121,6 +149,98 @@ export const setDefaultAddress = async id => {
   return response.data;
 };
 
+export const getFavorites = async () => {
+  const endpoint = '/customers/favorites';
+  logFavoriteDiagnostic('request', { method: 'GET', endpoint });
+  try {
+    const response = await api.get(endpoint);
+    logFavoriteDiagnostic('response', {
+      method: 'GET',
+      endpoint,
+      status: response.status,
+      ...getFavoriteResponseSummary(response.data),
+    });
+    return response.data;
+  } catch (error) {
+    logFavoriteFailure('GET', endpoint, error);
+    throw error;
+  }
+};
+
+export const addFavorite = async payload => {
+  const endpoint = '/customers/favorites';
+  const itemId = String(payload?.itemId || '');
+  const vendorType = payload?.vendorType || 'vendor';
+  const favoriteType = payload?.favoriteType || 'dish';
+  logFavoriteDiagnostic('request', {
+    method: 'POST',
+    endpoint,
+    itemId,
+    vendorType,
+    favoriteType,
+  });
+  try {
+    const response = await api.post(endpoint, payload);
+    logFavoriteDiagnostic('response', {
+      method: 'POST',
+      endpoint,
+      itemId,
+      vendorType,
+      favoriteType,
+      status: response.status,
+      ...getFavoriteResponseSummary(response.data),
+    });
+    return response.data;
+  } catch (error) {
+    logFavoriteFailure('POST', endpoint, error);
+    throw error;
+  }
+};
+
+export const removeFavorite = async (
+  itemId,
+  { vendorType = 'vendor', favoriteType = 'dish' } = {},
+) => {
+  const endpoint = `/customers/favorites/${itemId}`;
+  logFavoriteDiagnostic('request', {
+    method: 'DELETE',
+    endpoint,
+    itemId: String(itemId),
+    vendorType,
+    favoriteType,
+  });
+  try {
+    const response = await api.delete(endpoint, {
+      params: { vendorType, favoriteType },
+    });
+    logFavoriteDiagnostic('response', {
+      method: 'DELETE',
+      endpoint,
+      itemId: String(itemId),
+      vendorType,
+      favoriteType,
+      status: response.status,
+      ...getFavoriteResponseSummary(response.data),
+    });
+    return response.data;
+  } catch (error) {
+    logFavoriteFailure('DELETE', endpoint, error);
+    throw error;
+  }
+};
+
+export const registerCustomerPushToken = async token => {
+  const response = await api.put('/customers/push-token', { token });
+  return response.data;
+};
+
+export const removeCustomerPushToken = async token => {
+  const response = await api.delete('/customers/push-token', {
+    data: { token },
+  });
+  return response.data;
+};
+
 export const getTableBookingOptions = async (vendorId, date, config = {}) => {
   const response = await api.get(
     `/table-bookings/vendors/${vendorId}/options`,
@@ -224,6 +344,14 @@ export const verifyEventBookingPayment = async (bookingId, payload) => {
   const response = await api.post(
     `/event-bookings/${bookingId}/payment/verify`,
     payload,
+  );
+  return response.data;
+};
+
+export const cancelEventBooking = async (bookingId, reason) => {
+  const response = await api.patch(
+    `/event-bookings/${bookingId}/cancel`,
+    { reason },
   );
   return response.data;
 };

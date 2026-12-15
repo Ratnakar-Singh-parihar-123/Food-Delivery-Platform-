@@ -7,9 +7,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 
 import AppText from '../../components/common/AppText';
 import ScreenHeader from '../../components/ScreenHeader';
+import EmptyState from '../../components/EmptyState';
+import { FadeInView, FloatingView } from '../../components/common/MotionPrimitives';
 import { useAppTheme } from '../../theme/ThemeContext';
 
 export default function CouponsScreen({ navigation }) {
@@ -34,28 +37,35 @@ export default function CouponsScreen({ navigation }) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.hero}>
-          <View style={styles.heroIcon}>
-            <Ionicons name="pricetag" size={25} color={colors.onPrimary} />
-          </View>
-          <AppText style={styles.heroTitle}>A little something extra</AppText>
-          <AppText style={styles.heroSubtitle}>
-            When offers are available for your account, you&apos;ll find them here.
-          </AppText>
-        </View>
-        <View style={styles.emptyState}>
-          <View style={styles.emptyIcon}>
-            <Ionicons
-              name="ticket-outline"
-              size={30}
-              color={colors.primary}
-            />
-          </View>
-          <AppText style={styles.emptyTitle}>No active offers</AppText>
-          <AppText style={styles.emptyText}>
-            There are no coupons to show right now. Check back later.
-          </AppText>
-        </View>
+        <FadeInView duration={400} distance={14}>
+          <LinearGradient
+            colors={
+              isDark
+                ? ['#4A2410', '#271409']
+                : ['#FF7A1A', '#C2410C']
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.hero}
+          >
+            <FloatingView amplitude={4} duration={2400}>
+              <View style={styles.heroIcon}>
+                <Ionicons name="pricetag" size={25} color={colors.onPrimary} />
+              </View>
+            </FloatingView>
+            <AppText style={styles.heroTitle}>A little something extra</AppText>
+            <AppText style={styles.heroSubtitle}>
+              When offers are available for your account, you&apos;ll find them here.
+            </AppText>
+          </LinearGradient>
+        </FadeInView>
+
+        <EmptyState
+          icon="ticket-outline"
+          title="No active offers"
+          subtitle="There are no coupons to show right now. Check back later."
+          style={{ paddingVertical: 36 }}
+        />
       </ScrollView>
     </SafeAreaView>
   );

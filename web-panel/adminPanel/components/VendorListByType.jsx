@@ -39,7 +39,6 @@ const STATIC_BASE =
   import.meta.env?.VITE_STATIC_BASE || "http://localhost:9000";
 
 /* ─── Springs (shared with rest of app) ───────────────── */
-const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
 const springSoft = { type: "spring", stiffness: 260, damping: 26 };
 const springSnappy = { type: "spring", stiffness: 480, damping: 34, mass: 0.7 };
 
@@ -358,7 +357,10 @@ const VendorListByType = ({ businessType, title, subtitle }) => {
   }, [businessType, page, rowsPerPage, debouncedSearch]);
 
   useEffect(() => {
-    fetchVendors();
+    const timer = setTimeout(() => {
+      fetchVendors();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchVendors]);
 
   const handleBlock = async (id, reason = "") => {

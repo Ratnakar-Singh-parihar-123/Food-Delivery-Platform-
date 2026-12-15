@@ -54,6 +54,11 @@ import {
   protectVendor,
   requireApprovedVendor,
 } from "../middleware/vendorAuth.js";
+import {
+  getMyRegistrationFeeStatus,
+  createMyRegistrationFeeOrder,
+  verifyMyRegistrationFeePayment,
+} from "../controllers/registrationFeeController.js";
 import { getVendorDashboard } from "../controllers/vendorDashboardController.js";
 import {
   getVendorOrders,
@@ -180,6 +185,22 @@ router.get(
 
 // ─── Auth ──────────────────────────────────────────────────
 router.post("/logout", protectVendor, logoutVendor);
+
+router.get(
+  "/registration-fee/status",
+  protectVendor,
+  getMyRegistrationFeeStatus,
+);
+router.post(
+  "/registration-fee/payment/order",
+  protectVendor,
+  createMyRegistrationFeeOrder,
+);
+router.post(
+  "/registration-fee/payment/:paymentId/verify",
+  protectVendor,
+  verifyMyRegistrationFeePayment,
+);
 
 // ─── Profile (vendor's own) ──────────────────────────────
 router.get("/profile", protectVendor, getVendorProfile);

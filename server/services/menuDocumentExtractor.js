@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createWorker } from "tesseract.js";
 
@@ -50,7 +50,26 @@ async function ocrPng(worker, image) {
 
 export async function extractImageMenuPage(buffer, getOcrWorker, documentIndex = 0) {
   const worker = await getOcrWorker();
-  const result = await ocrPng(worker, buffer);
+  const image = await loadImage(buffer);
+  const scale = Math.min(
+    1,
+    1800 / Math.max(image.width, image.height),
+    Math.sqrt(
+      MAX_RENDER_PIXELS / Math.max(1, image.width * image.height),
+    ),
+  );
+  const canvas = createCanvas(
+    Math.max(1, Math.ceil(image.width * scale)),
+    Math.max(1, Math.ceil(image.height * scale)),
+  );
+  canvas.getContext("2d").drawImage(
+    image,
+    0,
+    0,
+    canvas.width,
+    canvas.height,
+  );
+  const result = await ocrPng(worker, canvas.toBuffer("image/png"));
   return {
     pages: [
       {

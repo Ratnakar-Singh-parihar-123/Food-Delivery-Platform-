@@ -59,8 +59,14 @@ import useCustomerHomeData from '../hooks/useCustomerHomeData';
 import useCustomerHomeSearch from '../hooks/useCustomerHomeSearch';
 import DietaryBadge from '../components/DietaryBadge';
 import SectionHeader from '../components/SectionHeader';
+import {
+  FadeInView,
+  ScalePressable,
+  StaggeredItem,
+} from '../components/common/MotionPrimitives';
 import voiceSearchService from '../services/voiceSearchService';
 import { buildImageUrl } from '../utils/foodImageHelper';
+import { getVendorDetailParams } from '../utils/vendorNavigation';
 import { performBannerDestination } from '../utils/bannerDestination';
 import { createCustomerHomeStyles } from './CustomerHomeScreen.styles';
 
@@ -358,8 +364,42 @@ export default function CustomerHomeScreen({ navigation }) {
 
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const screenTranslateY = useRef(new Animated.Value(16)).current;
+  const scrollY = useRef(new Animated.Value(0)).current;
   const modalTranslateY = useRef(new Animated.Value(400)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
+
+  const heroOrbTranslateY = scrollY.interpolate({
+    inputRange: [0, 180],
+    outputRange: [0, 36],
+    extrapolate: 'clamp',
+  });
+
+  const greetingMeta = useMemo(() => {
+    const hour = new Date().getHours();
+    let title = 'Delicious cravings await';
+    let subtitle = 'Fresh kitchens & homely meals near you';
+    if (hour < 11) {
+      title = 'Good morning';
+      subtitle = 'Start your day with fresh breakfast & chai';
+    } else if (hour < 16) {
+      title = 'Lunchtime cravings';
+      subtitle = 'Hot thalis, bowls & quick bites ready now';
+    } else if (hour < 21) {
+      title = 'Evening bites';
+      subtitle = 'Treat yourself to freshly prepared favourites';
+    } else {
+      title = 'Late night treats';
+      subtitle = 'Warm comfort food delivered to your door';
+    }
+    const firstName =
+      profile?.firstName && profile.firstName !== 'Customer'
+        ? profile.firstName.trim()
+        : '';
+    return {
+      heading: firstName ? `${title}, ${firstName}` : title,
+      subtitle,
+    };
+  }, [profile?.firstName]);
   useEffect(() => {
     Animated.parallel([
       Animated.timing(screenOpacity, {
@@ -722,58 +762,60 @@ export default function CustomerHomeScreen({ navigation }) {
   ]);
 
   // ─── Render helpers ───
-  const renderCategory = ({ item }) => (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Browse ${item.name}`}
-      accessibilityState={{ selected: selectedCategoryId === item._id }}
-      style={({ pressed }) => [
-        styles.categoryItem,
-        selectedCategoryId === item._id && styles.categoryItemSelected,
-        pressed && styles.categoryItemPressed,
-      ]}
-      onPress={() => {
-        setSelectedCategoryId(item._id);
-        navigation.navigate('CategoryItems', {
-          categoryId: item._id,
-          categoryName: item.name,
-        });
-      }}
-    >
-      <View style={styles.categoryCircle}>
-        {item.image && !categoryImageErrors[item._id] ? (
-          <Image
-            source={{ uri: buildImageUrl(item.image) }}
-            style={styles.categoryImg}
-            resizeMode="cover"
-            onError={() =>
-              setCategoryImageErrors(previous => ({
-                ...previous,
-                [item._id]: true,
-              }))
-            }
-          />
-        ) : (
-          <View style={styles.categoryPlaceholder}>
-            <AppText style={styles.categoryEmoji}>{item.icon || '🍛'}</AppText>
-          </View>
-        )}
-      </View>
-      <AppText
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.8}
+  const renderCategory = ({ item, index }) => (
+    <StaggeredItem index={index} stepMs={35} maxDelay={280} distance={10}>
+      <ScalePressable
+        accessibilityRole="button"
+        accessibilityLabel={`Browse ${item.name}`}
+        accessibilityState={{ selected: selectedCategoryId === item._id }}
+        scaleTo={0.93}
         style={[
-          styles.categoryLabel,
-          selectedCategoryId === item._id && styles.categoryLabelSelected,
+          styles.categoryItem,
+          selectedCategoryId === item._id && styles.categoryItemSelected,
         ]}
+        onPress={() => {
+          setSelectedCategoryId(item._id);
+          navigation.navigate('CategoryItems', {
+            categoryId: item._id,
+            categoryName: item.name,
+          });
+        }}
       >
-        {item.name}
-      </AppText>
-      {selectedCategoryId === item._id && (
-        <View style={styles.categorySelectedIndicator} />
-      )}
-    </Pressable>
+        <View style={styles.categoryCircle}>
+          {item.image && !categoryImageErrors[item._id] ? (
+            <Image
+              source={{ uri: buildImageUrl(item.image) }}
+              style={styles.categoryImg}
+              resizeMode="cover"
+              onError={() =>
+                setCategoryImageErrors(previous => ({
+                  ...previous,
+                  [item._id]: true,
+                }))
+              }
+            />
+          ) : (
+            <View style={styles.categoryPlaceholder}>
+              <AppText style={styles.categoryEmoji}>{item.icon || '🍛'}</AppText>
+            </View>
+          )}
+        </View>
+        <AppText
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+          style={[
+            styles.categoryLabel,
+            selectedCategoryId === item._id && styles.categoryLabelSelected,
+          ]}
+        >
+          {item.name}
+        </AppText>
+        {selectedCategoryId === item._id && (
+          <View style={styles.categorySelectedIndicator} />
+        )}
+      </ScalePressable>
+    </StaggeredItem>
   );
 
   const renderActiveOrders = () => (
@@ -819,7 +861,7 @@ export default function CustomerHomeScreen({ navigation }) {
       styles={styles}
       isFavourite={isFavourite}
       onToggleFavourite={toggleFavourite}
-      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
+      onPress={() => openVendorDetails(item)}
     />
   );
 
@@ -831,7 +873,7 @@ export default function CustomerHomeScreen({ navigation }) {
       styles={styles}
       isFavourite={isFavourite}
       onToggleFavourite={toggleFavourite}
-      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
+      onPress={() => openVendorDetails(item)}
     />
   );
 
@@ -843,12 +885,7 @@ export default function CustomerHomeScreen({ navigation }) {
       styles={styles}
       isFavourite={isFavourite}
       onToggleFavourite={toggleFavourite}
-      onPress={() =>
-        navigation.navigate('VendorDetail', {
-          vendorId: item.id,
-          vendorType: 'tiffinHouse',
-        })
-      }
+      onPress={() => openVendorDetails(item, 'tiffinHouse')}
     />
   );
 
@@ -860,8 +897,23 @@ export default function CustomerHomeScreen({ navigation }) {
       styles={styles}
       isFavourite={isFavourite}
       onToggleFavourite={toggleFavourite}
-      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
+      onPress={() => openVendorDetails(item)}
     />
+  );
+
+  const openVendorDetails = useCallback(
+    (vendor, vendorType = 'vendor') => {
+      const params = getVendorDetailParams(vendor, vendorType);
+      if (!params) {
+        Alert.alert(
+          'Restaurant unavailable',
+          'This listing does not contain a valid restaurant ID. Refresh the list and try again.',
+        );
+        return;
+      }
+      navigation.navigate('VendorDetail', params);
+    },
+    [navigation],
   );
 
   const vendorsToShow =
@@ -1095,10 +1147,15 @@ export default function CustomerHomeScreen({ navigation }) {
           },
         ]}
       >
-        <ScrollView
+        <Animated.ScrollView
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={Animated.event(
+            [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+            { useNativeDriver: true },
+          )}
           contentContainerStyle={[
             styles.scrollContent,
             cartCount > 0 && showFloatingCart && styles.scrollContentWithCart,
@@ -1115,7 +1172,11 @@ export default function CustomerHomeScreen({ navigation }) {
         >
           {/* ─── HEADER ─── */}
           <LinearGradient
-            colors={isDark ? ['#492518', '#27170F'] : ['#8F390D', '#E65C10']}
+            colors={
+              isDark
+                ? ['#3A1E13', '#22130D', '#16110E']
+                : ['#7C2D12', '#C2410C', '#F97316']
+            }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={[
@@ -1123,6 +1184,20 @@ export default function CustomerHomeScreen({ navigation }) {
               { paddingTop: Math.max(insets.top, 14) },
             ]}
           >
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.heroOrbOne,
+                { transform: [{ translateY: heroOrbTranslateY }] },
+              ]}
+            />
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.heroOrbTwo,
+                { transform: [{ translateY: heroOrbTranslateY }] },
+              ]}
+            />
             <View style={styles.topHeaderRow}>
               <Pressable
                 accessibilityRole="button"
@@ -1221,6 +1296,17 @@ export default function CustomerHomeScreen({ navigation }) {
                 </Pressable>
               </View>
             </View>
+
+            <FadeInView duration={360} distance={8} style={styles.heroGreetingRow}>
+              <View>
+                <AppText style={styles.heroGreetingText} numberOfLines={1}>
+                  {greetingMeta.heading}
+                </AppText>
+                <AppText style={styles.heroSubGreeting} numberOfLines={1}>
+                  {greetingMeta.subtitle}
+                </AppText>
+              </View>
+            </FadeInView>
 
             <View style={styles.searchBarWrapper}>
               <Animated.View
@@ -1375,9 +1461,7 @@ export default function CustomerHomeScreen({ navigation }) {
               }
               onClearSearch={clearSearch}
               onVendorPress={vendor =>
-                navigation.navigate('VendorDetail', {
-                  vendorId: vendor._id || vendor.id,
-                })
+                openVendorDetails(vendor)
               }
               removeFromCart={removeFromCart}
               results={searchResults}
@@ -1387,6 +1471,97 @@ export default function CustomerHomeScreen({ navigation }) {
             />
           ) : (
             <>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickHubScroll}
+              >
+                {[
+                  {
+                    key: 'fast',
+                    title: 'Quick Prep',
+                    sub: 'Under 30 mins',
+                    icon: 'flash',
+                    tint: '#FFF1E5',
+                    darkTint: '#3A2314',
+                    color: '#F97316',
+                    onPress: () => navigation.navigate('FastDeliveryList'),
+                  },
+                  {
+                    key: 'tiffin',
+                    title: 'Tiffin Houses',
+                    sub: 'Homely meals',
+                    icon: 'home',
+                    tint: '#E9F8F0',
+                    darkTint: '#163326',
+                    color: '#10B981',
+                    onPress: () =>
+                      locationCoords
+                        ? navigation.navigate('TiffinHousesListScreen', {
+                            lat: locationCoords.lat,
+                            lng: locationCoords.lng,
+                          })
+                        : openLocationPicker(),
+                  },
+                  {
+                    key: 'assistant',
+                    title: 'AI Food Guide',
+                    sub: 'Smart picks',
+                    icon: 'sparkles',
+                    tint: '#F3EEFF',
+                    darkTint: '#2A1D42',
+                    color: '#7C3AED',
+                    onPress: () => navigation.navigate('FoodAssistant'),
+                  },
+                  {
+                    key: 'nearby',
+                    title: 'Nearby Spots',
+                    sub: 'Explore kitchens',
+                    icon: 'compass',
+                    tint: '#EAF3FF',
+                    darkTint: '#182A42',
+                    color: '#2563EB',
+                    onPress: () =>
+                      locationCoords
+                        ? navigation.navigate('NearbyVendors', {
+                            lat: locationCoords.lat,
+                            lng: locationCoords.lng,
+                          })
+                        : openLocationPicker(),
+                  },
+                ].map((hub, idx) => (
+                  <StaggeredItem
+                    key={hub.key}
+                    index={idx}
+                    stepMs={50}
+                    distance={10}
+                  >
+                    <ScalePressable
+                      onPress={hub.onPress}
+                      accessibilityLabel={`${hub.title}, ${hub.sub}`}
+                      style={styles.quickHubCard}
+                    >
+                      <View
+                        style={[
+                          styles.quickHubIconBox,
+                          {
+                            backgroundColor: isDark ? hub.darkTint : hub.tint,
+                          },
+                        ]}
+                      >
+                        <Ionicons name={hub.icon} size={18} color={hub.color} />
+                      </View>
+                      <View>
+                        <AppText style={styles.quickHubTitle}>
+                          {hub.title}
+                        </AppText>
+                        <AppText style={styles.quickHubSub}>{hub.sub}</AppText>
+                      </View>
+                    </ScalePressable>
+                  </StaggeredItem>
+                ))}
+              </ScrollView>
+
               <CustomerPromoCarousel
                 onPromoPress={slide => {
                   performBannerDestination(slide, {
@@ -1767,7 +1942,7 @@ export default function CustomerHomeScreen({ navigation }) {
           )}
 
           <View style={styles.scrollEndSpacer} />
-        </ScrollView>
+        </Animated.ScrollView>
       </Animated.View>
 
       <View

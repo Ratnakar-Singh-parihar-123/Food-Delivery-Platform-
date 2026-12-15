@@ -8,7 +8,6 @@ import {
   StatusBar,
   Pressable,
   ScrollView,
-  Linking,
   ActivityIndicator,
   Alert,
 } from 'react-native';
@@ -98,7 +97,7 @@ export default function RiderPendingApprovalScreen({ route, navigation }) {
         }),
       ]),
     ).start();
-  }, []);
+  }, [opacity, pulseAnim, scale]);
 
   // ─── Check approval status ──────────────────────────────
   const checkApprovalStatus = useCallback(
@@ -140,15 +139,10 @@ export default function RiderPendingApprovalScreen({ route, navigation }) {
   );
 
   // ─── On mount ────────────────────────────────────────────
-  useEffect(() => {
-    checkApprovalStatus(false); // initial check without showing refresh spinner
-  }, []);
-
-  // ─── On focus (e.g., coming back from settings) ──────
   useFocusEffect(
     useCallback(() => {
       checkApprovalStatus(false);
-    }, []),
+    }, [checkApprovalStatus]),
   );
 
   // ─── Manual refresh ─────────────────────────────────────
@@ -319,7 +313,7 @@ export default function RiderPendingApprovalScreen({ route, navigation }) {
 
           <Pressable
             style={styles.supportBtn}
-            onPress={() => Linking.openURL('mailto:support@yourdomain.com')}
+            onPress={() => navigation.navigate('RiderSupport')}
           >
             <Ionicons name="headset-outline" size={18} color={COLORS.muted} />
             <Text style={styles.supportBtnText}>

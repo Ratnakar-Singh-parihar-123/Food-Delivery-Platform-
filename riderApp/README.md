@@ -95,3 +95,13 @@ To learn more about React Native, take a look at the following resources:
 - [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
 - [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
 - [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+
+## Temporary development OTP display
+
+The app only displays OTPs when both the app and backend development flags are explicitly enabled. The backend still verifies the original OTP and never returns test codes in production.
+
+1. Start the API with `NODE_ENV=development SHOW_TEST_OTP=true` (for example: `NODE_ENV=development SHOW_TEST_OTP=true npm run dev:api` from `server/`).
+2. Start Metro with `EXPO_PUBLIC_SHOW_TEST_OTP=true npm start -- --reset-cache` from `riderApp/`, then install/run the debug app.
+3. Use the actual code returned by the Rider OTP endpoint, or the actual delivery code cached for the currently assigned order. Both expire with their backend OTP.
+
+To disable this feature, stop Metro and the API, unset `EXPO_PUBLIC_SHOW_TEST_OTP` and `SHOW_TEST_OTP`, then restart/rebuild. Keep both flags unset for release builds. The app additionally requires React Native `__DEV__`, and the backend refuses to return codes when `NODE_ENV=production`. Never set these flags in a production environment. - the Open Source; GitHub **repository** for React Native.

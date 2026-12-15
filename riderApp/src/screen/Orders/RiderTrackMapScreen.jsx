@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
   View,
   Text,
@@ -34,27 +34,7 @@ export default function RiderTrackMapScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const mapRef = useRef(null);
 
-  useEffect(() => {
-    // Get current rider location
-    Geolocation.getCurrentPosition(
-      pos => {
-        const { latitude, longitude } = pos.coords;
-        setUserLocation({ latitude, longitude });
-        setLoading(false);
-        // Fit markers after map loads
-        setTimeout(() => fitMarkers(), 500);
-      },
-      error => {
-        console.warn('Location error:', error);
-        setLoading(false);
-        // Use fallback if no location
-        fitMarkers();
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
-    );
-  }, []);
-
-  const fitMarkers = () => {
+  const fitMarkers = useCallback(() => {
     const coords = [];
     if (vendorCoords && vendorCoords.length === 2) {
       coords.push({ latitude: vendorCoords[1], longitude: vendorCoords[0] });
@@ -74,7 +54,24 @@ export default function RiderTrackMapScreen({ navigation, route }) {
         animated: true,
       });
     }
-  };
+  }, [customerCoords, userLocation, vendorCoords]);
+
+  useEffect(() => {
+    Geolocation.getCurrentPosition(
+      pos => {
+        const { latitude, longitude } = pos.coords;
+        setUserLocation({ latitude, longitude });
+        setLoading(false);
+        setTimeout(() => fitMarkers(), 500);
+      },
+      error => {
+        console.warn('Location error:', error);
+        setLoading(false);
+        fitMarkers();
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
+    );
+  }, [fitMarkers]);
 
   if (loading) {
     return (

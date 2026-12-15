@@ -144,6 +144,24 @@ const imageFileFilter = (req, file, cb) => {
   cb(null, true);
 };
 
+const menuImageFileFilter = (req, file, cb) => {
+  const allowedTypes = new Map([
+    [".jpg", "image/jpeg"],
+    [".jpeg", "image/jpeg"],
+    [".png", "image/png"],
+    [".webp", "image/webp"],
+  ]);
+  const extension = path.extname(file.originalname).toLowerCase();
+  if (allowedTypes.get(extension) !== file.mimetype) {
+    return cb(
+      new ApiError(
+        400,
+        "Menu images must be JPG, PNG, or WEBP with a matching file type.",
+      ),
+    );
+  }
+  cb(null, true);
+};
 /* =====================================================
    UPLOAD MIDDLEWARES
 ===================================================== */
@@ -177,7 +195,7 @@ export const uploadVendorGallery = multer({
 export const uploadVendorMenu = multer({
   storage: menuStorage,
   limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: imageFileFilter,
+  fileFilter: menuImageFileFilter,
 }).single("image"); // field name expected: 'image'
 
 // ─── ✅ NEW: Category icon image (single) ────────────────────

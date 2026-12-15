@@ -202,6 +202,13 @@ export const getAdminEventBookingsApi = async (params = {}) => {
   return response.data;
 };
 
+export const processEventCancellationRefund = async (bookingId) => {
+  const response = await api.post(
+    `/event-bookings/admin/${bookingId}/refund/process`,
+  );
+  return response.data;
+};
+
 export const updateAdminEventBookingFeatureApi = async (vendorId, data) => {
   const response = await api.patch(
     `/event-bookings/admin/vendors/${vendorId}/feature`,
@@ -1129,6 +1136,61 @@ export const reconcileVendorSettlement = async (settlementId) => {
   return response.data;
 };
 
+export const getWeeklyVendorSettlements = async (params = {}) => {
+  const response = await api.get("/admin/payments/weekly-vendor-settlements", {
+    params,
+  });
+  return response.data;
+};
+
+export const getVendorSettlementPreferences = async () => {
+  const response = await api.get(
+    "/admin/payments/vendor-settlement-preferences",
+  );
+  return response.data;
+};
+
+export const updateAdminVendorSettlementPreference = async (
+  vendorId,
+  frequency,
+  reason,
+) => {
+  const response = await api.patch(
+    `/admin/payments/vendor-settlement-preferences/${vendorId}`,
+    { frequency, reason },
+  );
+  return response.data;
+};
+
+export const generateWeeklyVendorSettlements = async () => {
+  const response = await api.post(
+    "/admin/payments/weekly-vendor-settlements/generate",
+  );
+  return response.data;
+};
+
+export const processWeeklyVendorSettlement = async (settlementId) => {
+  const response = await api.post(
+    `/admin/payments/weekly-vendor-settlements/${settlementId}/process`,
+  );
+  return response.data;
+};
+
+export const reconcileWeeklyVendorSettlement = async (settlementId) => {
+  const response = await api.post(
+    `/admin/payments/weekly-vendor-settlements/${settlementId}/reconcile`,
+  );
+  return response.data;
+};
+
+export const downloadWeeklyVendorSettlementReport = async (settlementId) => {
+  const response = await api.get(
+    `/admin/payments/weekly-vendor-settlements/${settlementId}/report`,
+    { responseType: "blob" },
+  );
+  return response.data;
+};
+
 /**
  * Get rider earnings
  * @param {Object} params - { riderId, status }
@@ -1179,9 +1241,15 @@ export const getRiderCashReport = async (params = {}) => {
   return response.data;
 };
 
-export const confirmRiderCashRemittance = async (remittanceId) => {
+export const confirmRiderCashRemittance = async (
+  remittanceId,
+  physicallyReceivedPaise,
+) => {
   const response = await api.post(
     `/admin/payments/rider-cash-remittances/${remittanceId}/confirm`,
+    physicallyReceivedPaise === undefined
+      ? {}
+      : { physicallyReceivedPaise },
   );
   return response.data;
 };
@@ -1249,5 +1317,64 @@ export const getFinancialConfiguration = async () => {
 
 export const updateFinancialConfiguration = async (data) => {
   const response = await api.put("/admin/financial-config", data);
+  return response.data;
+};
+
+export const getPlatformConfiguration = async () => {
+  const response = await api.get("/platform/admin");
+  return response.data;
+};
+
+export const updatePlatformConfiguration = async (data) => {
+  const response = await api.put("/platform/admin", data);
+  return response.data;
+};
+
+export const getRegistrationFeeConfiguration = async () => {
+  const response = await api.get("/admin/registration-fees/configuration");
+  return response.data;
+};
+
+export const updateRegistrationFeeConfiguration = async (data) => {
+  const response = await api.put("/admin/registration-fees/configuration", data);
+  return response.data;
+};
+
+export const getRegistrationFeePayments = async (params = {}) => {
+  const response = await api.get("/admin/registration-fees/payments", { params });
+  return response.data;
+};
+
+export const getVendorRegistrationFeeStatus = async (vendorId) => {
+  const response = await api.get(`/admin/registration-fees/vendors/${vendorId}/status`);
+  return response.data;
+};
+
+export const setVendorRegistrationFeeExemption = async (
+  vendorId,
+  exempt,
+  reason,
+) => {
+  const response = await api.patch(
+    `/admin/registration-fees/vendors/${vendorId}/exemption`,
+    { exempt, reason },
+  );
+  return response.data;
+};
+
+export const getVendorServiceAreaRequests = async (params = {}) => {
+  const response = await api.get("/admin/service-area-requests", { params });
+  return response.data;
+};
+
+export const reviewVendorServiceAreaRequest = async (
+  requestId,
+  status,
+  rejectionReason,
+) => {
+  const response = await api.patch(
+    `/admin/service-area-requests/${requestId}/review`,
+    { status, rejectionReason },
+  );
   return response.data;
 };

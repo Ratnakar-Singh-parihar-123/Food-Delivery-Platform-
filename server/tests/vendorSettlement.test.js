@@ -5,6 +5,7 @@ import Order from "../models/order.js";
 import Payment from "../models/payment.js";
 import Vendor from "../models/vendor.js";
 import VendorSettlement from "../models/VendorSettlement.js";
+import FinancialConfiguration from "../models/FinancialConfiguration.js";
 import { assessRouteLinkedAccount } from "../services/razorpayRouteService.js";
 import {
   confirmVendorTransferFromProvider,
@@ -334,6 +335,11 @@ const testPaymentBoundTransfer = async () => {
 };
 
 try {
+  replace(FinancialConfiguration, "findOne", () => ({
+    sort: () => ({
+      lean: async () => null,
+    }),
+  }));
   testAccountAssessment();
   await testUnverifiedVendorIsHeld();
   await testTransferLifecycleIsIdempotent();

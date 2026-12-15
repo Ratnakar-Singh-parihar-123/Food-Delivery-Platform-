@@ -39,7 +39,7 @@ export default function RiderRejectedScreen({ navigation, route }) {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [opacity, scale]);
 
   return (
     <SafeAreaView style={styles.safeArea}>

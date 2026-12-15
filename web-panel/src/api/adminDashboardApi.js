@@ -8,8 +8,10 @@ export const getDashboardStats = async () => {
 
 // ─── ORDERS OVERVIEW (chart data) ──────────────────────
 export const getOrdersOverview = async (period = "today") => {
+  const backendPeriod =
+    period === "week" ? "7days" : period === "month" ? "30days" : "today";
   const { data } = await axios.get("/admin/dashboard/orders/overview", {
-    params: { period },
+    params: { period: backendPeriod },
   });
   return data;
 };

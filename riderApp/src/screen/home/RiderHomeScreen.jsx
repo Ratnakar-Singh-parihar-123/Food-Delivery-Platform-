@@ -15,7 +15,6 @@ import {
   Platform,
   Dimensions,
   Modal,
-  FlatList,
   Vibration,
   Image,
   Linking,
@@ -35,6 +34,7 @@ import {
   riderAcceptOrder,
   riderRejectOrder,
   getToken,
+  getRiderEarnings,
 } from '../../api/riderApi';
 
 const { width } = Dimensions.get('window');
@@ -114,48 +114,28 @@ const STATUS_CONFIG = {
   },
 };
 
-const bannerData = [
-  {
-    id: '1',
-    title: '🚀 High Demand Zone!',
-    subtitle: 'Earn up to 20% extra bonus per delivery',
-    image: 'https://picsum.photos/seed/offer1/600/200',
-    bgColor: '#FFF3EB',
-  },
-  {
-    id: '2',
-    title: '🏆 Top Rider Rewards',
-    subtitle: 'Complete 15 rides today to unlock bonus',
-    image: 'https://picsum.photos/seed/offer2/600/200',
-    bgColor: '#E0F2FE',
-  },
-  {
-    id: '3',
-    title: '📢 Safety First',
-    subtitle: 'Wear your helmet and follow speed limits',
-    image: 'https://picsum.photos/seed/offer3/600/200',
-    bgColor: '#FCE4EC',
-  },
-];
 
-export default function RiderHomeScreen({ navigation }) {
+export default function RiderHomeScreen({ navigation, route }) {
   // ─── State ──────────────────────────────────────────────
   const [profile, setProfile] = useState(null);
   const [isOnline, setIsOnline] = useState(false);
   const [nearbyOrders, setNearbyOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [location, setLocation] = useState(null);
+  const [locationStatus, setLocationStatus] = useState('loading');
+  const [networkError, setNetworkError] = useState('');
   const [address, setAddress] = useState('Fetching location...');
   const [addressLoading, setAddressLoading] = useState(false);
   const [todayStats, setTodayStats] = useState({
     deliveries: 0,
-    earnings: 0,
+    earnings: null,
     rating: 0,
   });
 
   const [newOrder, setNewOrder] = useState(null);
   const [showOrderPopup, setShowOrderPopup] = useState(false);
+  const [orderCountdown, setOrderCountdown] = useState(30);
+  const orderCountdownRef = useRef(30);
 
   // ─── Animations & Refs ────────────────────────────────────
   const topSlide = useRef(new Animated.Value(-500)).current;
@@ -167,6 +147,7 @@ export default function RiderHomeScreen({ navigation }) {
   const vibrationIntervalRef = useRef(null);
   const socketRef = useRef(null);
   const pollIntervalRef = useRef(null);
+  const countdownIntervalRef = useRef(null);
 
   // ─── Helper: Sort by latest createdAt and limit ──────
   const sortAndLimitOrders = useCallback(orders => {
@@ -257,34 +238,28 @@ export default function RiderHomeScreen({ navigation }) {
     const hasPermission = await requestLocationPermission();
     if (!hasPermission) {
       setAddress('Location permission denied');
-      const mock = { latitude: 28.6139, longitude: 77.209 };
-      setLocation(mock);
-      updateRiderLocation(mock).catch(() => {});
+      setLocationStatus('permission_denied');
       return;
     }
     const isGeolocationAvailable =
       Geolocation && typeof Geolocation.getCurrentPosition === 'function';
     if (!isGeolocationAvailable) {
-      const mock = { latitude: 28.6139, longitude: 77.209 };
-      setLocation(mock);
-      const addr = await reverseGeocode(mock.latitude, mock.longitude);
-      setAddress(addr);
-      updateRiderLocation(mock).catch(() => {});
+      setAddress('Location unavailable');
+      setLocationStatus('error');
       return;
     }
     Geolocation.getCurrentPosition(
       async pos => {
         const { latitude, longitude } = pos.coords;
-        setLocation({ latitude, longitude });
+        setLocationStatus('ready');
         const addr = await reverseGeocode(latitude, longitude);
         setAddress(addr);
         updateRiderLocation({ latitude, longitude }).catch(() => {});
       },
-      async () => {
-        const mock = { latitude: 28.6139, longitude: 77.209 };
-        setLocation(mock);
-        setAddress('Unable to fetch live address');
-        updateRiderLocation(mock).catch(() => {});
+      error => {
+        const gpsDisabled = error?.code === 2;
+        setLocationStatus(gpsDisabled ? 'gps_disabled' : 'error');
+        setAddress(gpsDisabled ? 'Device location is turned off' : 'Unable to fetch live location');
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
     );
@@ -297,6 +272,7 @@ export default function RiderHomeScreen({ navigation }) {
       const profileRes = await getRiderProfile();
       setProfile(profileRes.data.rider);
       setIsOnline(profileRes.data.rider.isOnline || false);
+      setNetworkError('');
 
       const ordersRes = await getNearbyOrders();
       const orders = ordersRes.data.orders || [];
@@ -304,13 +280,30 @@ export default function RiderHomeScreen({ navigation }) {
       setNearbyOrders(sortedLimited);
       sortedLimited.forEach(o => previousOrderIds.current.add(o._id));
 
-      setTodayStats({
-        deliveries: 8,
-        earnings: 640,
-        rating: 4.9,
-      });
+      try {
+        const earningsRes = await getRiderEarnings();
+        const todayEarnings = earningsRes.data?.today;
+        setTodayStats({
+          deliveries: Number(earningsRes.data?.deliveries || 0),
+          earnings: todayEarnings == null || !Number.isFinite(Number(todayEarnings))
+            ? null
+            : Number(todayEarnings),
+          rating: Number(
+            earningsRes.data?.rating ||
+              profileRes.data?.rider?.rating?.average ||
+              0,
+          ),
+        });
+      } catch {
+        setTodayStats({
+          deliveries: Number(profileRes.data?.rider?.stats?.completedDeliveries || 0),
+          earnings: null,
+          rating: Number(profileRes.data?.rider?.rating?.average || 0),
+        });
+      }
     } catch (error) {
       console.error('Fetch Home Error:', error);
+      setNetworkError(error.response?.data?.message || 'We could not load your latest rider data.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -321,6 +314,8 @@ export default function RiderHomeScreen({ navigation }) {
   const triggerNewOrderPopup = order => {
     setNewOrder(order);
     setShowOrderPopup(true);
+    orderCountdownRef.current = 30;
+    setOrderCountdown(orderCountdownRef.current);
     playRingtone();
     topSlide.setValue(-500);
     Animated.timing(topSlide, {
@@ -329,10 +324,20 @@ export default function RiderHomeScreen({ navigation }) {
       easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
+    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+    countdownIntervalRef.current = setInterval(() => {
+      orderCountdownRef.current -= 1;
+      setOrderCountdown(Math.max(orderCountdownRef.current, 0));
+      if (orderCountdownRef.current <= 0) closePopup();
+    }, 1000);
   };
 
   const closePopup = () => {
     stopRingtone();
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
     Animated.timing(topSlide, {
       toValue: -500,
       duration: 250,
@@ -390,7 +395,7 @@ export default function RiderHomeScreen({ navigation }) {
 
     let active = true;
     if (isOnline) {
-      void (async () => {
+      (async () => {
         const token = await getToken();
         if (!active || !token) return;
 
@@ -427,12 +432,14 @@ export default function RiderHomeScreen({ navigation }) {
     return () => {
       active = false;
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
       stopRingtone();
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOnline]);
 
   const onRefresh = async () => {
@@ -440,6 +447,11 @@ export default function RiderHomeScreen({ navigation }) {
     await fetchData();
     getCurrentLocation();
   };
+
+  useEffect(() => {
+    if (route?.params?.retryLocation) getCurrentLocation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.retryLocation]);
 
   // ─── Order Actions ───────────────────────────────────────
   const handleToggleOnline = async () => {
@@ -486,30 +498,10 @@ export default function RiderHomeScreen({ navigation }) {
 
   const getGreeting = () => {
     const hour = new Date().getHours();
-    if (hour < 12) return 'Good Morning ☀️';
-    if (hour < 17) return 'Good Afternoon 🌤️';
-    return 'Good Evening 🌙';
+    if (hour < 12) return 'Good Morning';
+    if (hour < 17) return 'Good Afternoon';
+    return 'Good Evening';
   };
-
-  // ─── Render Banner ──────────────────────────────────────
-  const renderBannerItem = ({ item }) => (
-    <View style={[styles.bannerCard, { backgroundColor: item.bgColor }]}>
-      <Image
-        source={{ uri: item.image }}
-        style={styles.bannerImage}
-        resizeMode="cover"
-      />
-      <LinearGradient
-        colors={['transparent', 'rgba(15, 23, 42, 0.75)']}
-        style={styles.bannerOverlay}
-      >
-        <View style={styles.bannerContent}>
-          <Text style={styles.bannerTitle}>{item.title}</Text>
-          <Text style={styles.bannerSubtitle}>{item.subtitle}</Text>
-        </View>
-      </LinearGradient>
-    </View>
-  );
 
   // ─── Render Order Card ──────────────────────────────────
   const renderOrderCard = order => {
@@ -530,7 +522,7 @@ export default function RiderHomeScreen({ navigation }) {
     const totalItems = order.items?.length || 0;
     const distance = order.distance
       ? `${order.distance.toFixed(1)} km`
-      : '1.5 km';
+      : 'Distance unavailable';
 
     return (
       <Pressable
@@ -727,6 +719,16 @@ export default function RiderHomeScreen({ navigation }) {
                   ? 'Fetching your current location...'
                   : address || 'Location not available'}
               </Text>
+              {locationStatus !== 'ready' && locationStatus !== 'loading' && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('RiderLocationAccess', { reason: locationStatus })}
+                  style={styles.locationFix}
+                >
+                  <Text style={styles.locationFixText}>Fix location access</Text>
+                  <Ionicons name="chevron-forward" size={14} color={COLORS.primaryDark} />
+                </Pressable>
+              )}
             </View>
 
             {/* Refresh */}
@@ -748,20 +750,6 @@ export default function RiderHomeScreen({ navigation }) {
             </Pressable>
           </View>
 
-          {/* Banners */}
-          <View style={styles.bannerContainer}>
-            <FlatList
-              data={bannerData}
-              renderItem={renderBannerItem}
-              keyExtractor={item => item.id}
-              horizontal
-              pagingEnabled
-              showsHorizontalScrollIndicator={false}
-              snapToInterval={CARD_WIDTH + 10}
-              decelerationRate="fast"
-            />
-          </View>
-
           {/* Stats */}
           <View style={styles.statsRow}>
             <LinearGradient
@@ -781,7 +769,9 @@ export default function RiderHomeScreen({ navigation }) {
                 size={24}
                 color={COLORS.success}
               />
-              <Text style={styles.statValue}>₹{todayStats.earnings}</Text>
+              <Text style={styles.statValue}>
+                {todayStats.earnings == null ? '—' : `₹${todayStats.earnings}`}
+              </Text>
               <Text style={styles.statLabel}>Earnings</Text>
             </LinearGradient>
             <LinearGradient
@@ -802,7 +792,19 @@ export default function RiderHomeScreen({ navigation }) {
             </Pressable>
           </View>
 
-          {nearbyOrders.length === 0 ? (
+          {networkError && nearbyOrders.length === 0 ? (
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons name="cloud-offline-outline" size={38} color={COLORS.danger} />
+              </View>
+              <Text style={styles.emptyText}>Connection issue</Text>
+              <Text style={styles.emptySubtext}>{networkError}</Text>
+              <Pressable onPress={onRefresh} style={styles.retryButton} accessibilityRole="button">
+                <Ionicons name="refresh-outline" size={16} color="#FFF" />
+                <Text style={styles.retryButtonText}>Try again</Text>
+              </Pressable>
+            </View>
+          ) : nearbyOrders.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={styles.emptyIconCircle}>
                 <Ionicons
@@ -850,6 +852,10 @@ export default function RiderHomeScreen({ navigation }) {
                     <Ionicons name="flash" size={14} color="#FFF" />
                     <Text style={styles.modalAlertText}>NEW ORDER</Text>
                   </LinearGradient>
+                    <View style={styles.modalCountdown}>
+                      <Ionicons name="time-outline" size={14} color={COLORS.danger} />
+                      <Text style={styles.modalCountdownText}>{orderCountdown}s</Text>
+                    </View>
                   <Pressable onPress={closePopup} style={styles.modalCloseBtn}>
                     <Ionicons name="close" size={22} color={COLORS.title} />
                   </Pressable>
@@ -926,8 +932,7 @@ export default function RiderHomeScreen({ navigation }) {
                       <Text style={styles.modalMetaText}>
                         {newOrder.distance
                           ? `${newOrder.distance.toFixed(1)} km`
-                          : '1.8 km'}{' '}
-                        away
+                          : 'Distance unavailable'}
                       </Text>
                     </View>
                     <View style={styles.modalMetaChip}>
@@ -1146,6 +1151,8 @@ const styles = StyleSheet.create({
     color: COLORS.title,
     lineHeight: 18,
   },
+  locationFix: { flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: 'flex-start', marginTop: 6 },
+  locationFixText: { color: COLORS.primaryDark, fontSize: 11, fontWeight: '900' },
   refreshLocation: {
     width: 38,
     height: 38,
@@ -1257,6 +1264,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 20,
   },
+  retryButton: { height: 40, marginTop: 14, paddingHorizontal: 16, borderRadius: 12, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  retryButtonText: { color: '#FFF', fontSize: 12, fontWeight: '900' },
 
   /* ─── Order Card ─────────────────────────────────────── */
   orderCard: {
@@ -1442,6 +1451,18 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#FFF',
     letterSpacing: 0.8,
+  },
+  modalCountdown: {
+    marginLeft: 'auto',
+    marginRight: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  modalCountdownText: {
+    color: COLORS.danger,
+    fontSize: 12,
+    fontWeight: '900',
   },
   modalCloseBtn: {
     width: 32,

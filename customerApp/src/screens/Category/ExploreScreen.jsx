@@ -7,6 +7,7 @@ import {
   Pressable,
   ActivityIndicator,
   Animated,
+  Alert,
   StatusBar,
   TouchableOpacity,
   useWindowDimensions,
@@ -21,6 +22,7 @@ import { useVegFilter } from '../../context/VegFilterContext';
 import EmptyState from '../../components/EmptyState';
 import FloatingCartBar from '../FloatingCartBar';
 import ImageWithFallback from '../../components/common/ImageWithFallback';
+import { getVendorDetailParams } from '../../utils/vendorNavigation';
 
 export const BASE_URL = API_BASE.replace(/\/api\/2026\/?$/, '');
 
@@ -163,7 +165,15 @@ export default function ExploreScreen({ navigation }) {
 
     const onPress = () => {
       if (isVendor) {
-        navigation.navigate('VendorDetail', { vendorId: item._id });
+        const params = getVendorDetailParams(item);
+        if (!params) {
+          Alert.alert(
+            'Restaurant unavailable',
+            'This listing does not contain a valid restaurant ID. Refresh and try again.',
+          );
+          return;
+        }
+        navigation.navigate('VendorDetail', params);
       } else {
         const vendorId = item.vendorId?._id || item.vendorId;
         navigation.navigate('ItemDetail', { item, vendorId });

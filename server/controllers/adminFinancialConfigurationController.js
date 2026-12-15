@@ -68,6 +68,19 @@ export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
   } catch (error) {
     throw new ApiError(400, error.message);
   }
+  if (
+    (!nextSettings.weeklySettlementEnabled &&
+      !nextSettings.perOrderSettlementEnabled) ||
+    (nextSettings.defaultSettlementFrequency === "weekly" &&
+      !nextSettings.weeklySettlementEnabled) ||
+    (nextSettings.defaultSettlementFrequency === "per_order" &&
+      !nextSettings.perOrderSettlementEnabled)
+  ) {
+    throw new ApiError(
+      400,
+      "Enable at least one settlement mode and select an enabled default",
+    );
+  }
 
   const configuration = await FinancialConfiguration.create({
     settings: nextSettings,
@@ -84,7 +97,7 @@ export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
       email: req.admin.email,
     },
     action: "update",
-    module: "financial_configuration",
+    module: "settings",
     target: {
       id: configuration._id,
       type: "configuration",

@@ -7,6 +7,7 @@ import RiderEarning from "../models/RiderEarning.js";
 import Rider from "../models/rider.js";
 import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
+import VendorCodLedger from "../models/VendorCodLedger.js";
 import { getFinancialSettingsAt, calculateRiderEarningPaise } from "./financialConfigurationService.js";
 import { fromPaise, toPaise } from "../utils/money.js";
 import { releaseSettlementForDeliveredOrder, createFinancialRecords } from "./paymentService.js";
@@ -34,6 +35,71 @@ const runInTransaction = async (work) => {
 const isZeroOrMissing = (field) => ({
   $or: [{ [field]: 0 }, { [field]: { $exists: false } }],
 });
+
+export const calculateCodDiscrepancyPaise = ({
+  submittedAmountPaise,
+  physicallyReceivedPaise,
+}) => {
+  if (
+    !Number.isSafeInteger(submittedAmountPaise) ||
+    submittedAmountPaise <= 0 ||
+    !Number.isSafeInteger(physicallyReceivedPaise) ||
+    physicallyReceivedPaise <= 0
+  ) {
+    throw new ApiError(
+      400,
+      "Submitted and physically received COD amounts must be positive integers",
+    );
+  }
+  const discrepancyPaise = Math.abs(
+    physicallyReceivedPaise - submittedAmountPaise,
+  );
+  return {
+    reconciledAmountPaise: Math.min(
+      submittedAmountPaise,
+      physicallyReceivedPaise,
+    ),
+    discrepancyPaise,
+    discrepancyType:
+      physicallyReceivedPaise < submittedAmountPaise
+        ? "short"
+        : physicallyReceivedPaise > submittedAmountPaise
+          ? "excess"
+          : "none",
+  };
+};
+
+export const summarizeVendorCodEntries = (entries = []) =>
+  entries.reduce((summary, entry) => {
+    const vendorId = String(entry.vendorId || "unknown");
+    const current = summary.get(vendorId) || {
+      vendorId,
+      collectedPaise: 0,
+      remittedPaise: 0,
+      adminReceivedPaise: 0,
+      outstandingPaise: 0,
+      shortPaise: 0,
+      excessPaise: 0,
+      vendorPayablePaise: 0,
+      vendorSettledPaise: 0,
+      orderCount: 0,
+    };
+    current.collectedPaise += Number(entry.collectedAmountPaise || 0);
+    current.remittedPaise += Number(entry.remittedAmountPaise || 0);
+    current.adminReceivedPaise += Number(
+      entry.adminReceivedAmountPaise || 0,
+    );
+    current.outstandingPaise += Number(entry.outstandingAmountPaise || 0);
+    current.shortPaise += Number(entry.shortAmountPaise || 0);
+    current.excessPaise += Number(entry.excessAmountPaise || 0);
+    current.vendorPayablePaise += Number(entry.vendorPayablePaise || 0);
+    current.vendorSettledPaise += Number(
+      entry.vendorSettledAmountPaise || 0,
+    );
+    current.orderCount += 1;
+    summary.set(vendorId, current);
+    return summary;
+  }, new Map());
 
 export const reserveCashForOrder = async (order, riderId) => {
   if (order.payment?.method !== "cash") return null;
@@ -86,6 +152,8 @@ export const reserveCashForOrder = async (order, riderId) => {
             orderId: order._id,
             riderId,
             amountPaise,
+            vendorId: order.vendor?._id || order.vendor || null,
+            vendorType: order.vendorType || "vendor",
             status: "reserved",
           },
         ],
@@ -246,7 +314,7 @@ export const markCashCollectedForOrder = async (order, riderId) => {
       throw new ApiError(409, "COD order changed before collection could be recorded");
     }
 
-    await appendFinancialLedgerEntries(
+    if (mongoose.isValidObjectId(collection._id)) await appendFinancialLedgerEntries(
       [
         {
           idempotencyKey: `rider-cod-collection:${collected._id}`,
@@ -255,6 +323,8 @@ export const markCashCollectedForOrder = async (order, riderId) => {
           amountPaise,
           orderId: order._id,
           riderId,
+          vendorId: order.vendor?._id || order.vendor || null,
+          vendorType: order.vendorType || "vendor",
           cashCollectionId: collected._id,
           providerReference: `cash_${collected._id}`,
           description: "COD collected by the assigned rider after verified delivery",
@@ -262,6 +332,50 @@ export const markCashCollectedForOrder = async (order, riderId) => {
       ],
       { session },
     );
+    const vendorId = order.vendor?._id || order.vendor;
+    if (vendorId) {
+      const vendorPayablePaise =
+        order.financialAllocation?.vendorPayablePaise ??
+        order.financialSnapshot?.vendorPayablePaise ??
+        toPaise(Number(order.commission?.vendorEarning || 0));
+      await VendorCodLedger.updateOne(
+        { orderId: order._id },
+        {
+          $setOnInsert: {
+            orderId: order._id,
+            vendorId,
+            vendorType: order.vendorType || "vendor",
+            riderId,
+            collectedAmountPaise: amountPaise,
+            outstandingAmountPaise: amountPaise,
+            vendorPayablePaise: Number.isSafeInteger(vendorPayablePaise)
+              ? vendorPayablePaise
+              : 0,
+            collectedAt: now,
+            status: "collected",
+          },
+        },
+        { upsert: true, session },
+      );
+      if (mongoose.isValidObjectId(collection._id)) await appendFinancialLedgerEntries(
+        [
+          {
+            idempotencyKey: `vendor-cod-collection:${collected._id}`,
+            entryType: "vendor_cod_collection",
+            direction: "credit",
+            amountPaise,
+            orderId: order._id,
+            vendorId,
+            vendorType: order.vendorType || "vendor",
+            riderId,
+            cashCollectionId: collected._id,
+            providerReference: `cash_${collected._id}`,
+            description: "Vendor-attributed COD cash held by assigned rider",
+          },
+        ],
+        { session },
+      );
+    }
     return collected;
   });
   const paidAt = collection.collectedAt || new Date();
@@ -623,9 +737,46 @@ export const allocateDepositToCollections = async ({
     if (update.modifiedCount !== 1) {
       throw new ApiError(409, "COD collection changed during deposit allocation");
     }
+    await VendorCodLedger.updateOne(
+      { orderId: collection.orderId },
+      {
+        $inc: {
+          remittedAmountPaise: allocationPaise,
+          adminReceivedAmountPaise: allocationPaise,
+          outstandingAmountPaise: -allocationPaise,
+        },
+        $set: {
+          lastRemittedAt: remittedAt,
+          status:
+            Number(collection.remittedAmountPaise || 0) + allocationPaise >=
+            collection.amountPaise
+              ? "admin_received"
+              : "partially_remitted",
+        },
+      },
+      { session },
+    );
+    if (mongoose.isValidObjectId(collection._id)) await appendFinancialLedgerEntries(
+      [
+        {
+          idempotencyKey: `vendor-cod-admin-receipt:${collection._id}:${allocationPaise}`,
+          entryType: "vendor_cod_admin_receipt",
+          direction: "debit",
+          amountPaise: allocationPaise,
+          orderId: collection.orderId,
+          vendorId: collection.vendorId || null,
+          vendorType: collection.vendorType || "vendor",
+          riderId,
+          cashCollectionId: collection._id,
+          description: "Vendor-attributed COD physically received by Admin",
+        },
+      ],
+      { session },
+    );
     allocations.push({
       collectionId: collection._id,
       amountPaise: allocationPaise,
+      orderId: collection.orderId,
     });
     remainingPaise -= allocationPaise;
   }
@@ -645,6 +796,7 @@ const completeRiderCashRemittance = async ({
   settlementMethod,
   providerOrderId,
   providerPaymentId,
+  physicallyReceivedPaise,
 }) =>
   runInTransaction(async (session) => {
     const filter = {
@@ -693,19 +845,31 @@ const completeRiderCashRemittance = async ({
       throw new ApiError(409, "COD remittance is missing or is no longer pending");
     }
 
-    const amountPaise = remittance.amountPaise;
+    const submittedAmountPaise = remittance.amountPaise;
+    const receivedAmountPaise =
+      physicallyReceivedPaise === undefined
+        ? submittedAmountPaise
+        : physicallyReceivedPaise;
+    const {
+      reconciledAmountPaise,
+      discrepancyPaise,
+      discrepancyType,
+    } = calculateCodDiscrepancyPaise({
+      submittedAmountPaise,
+      physicallyReceivedPaise: receivedAmountPaise,
+    });
     const balanceUpdate = await Rider.updateOne(
       {
         _id: remittance.riderId,
-        cashOutstandingPaise: { $gte: amountPaise },
-        cashCollectedPaise: { $gte: amountPaise },
-        cashRemittancePendingPaise: { $gte: amountPaise },
+        cashOutstandingPaise: { $gte: reconciledAmountPaise },
+        cashCollectedPaise: { $gte: reconciledAmountPaise },
+        cashRemittancePendingPaise: { $gte: submittedAmountPaise },
       },
       {
         $inc: {
-          cashOutstandingPaise: -amountPaise,
-          cashCollectedPaise: -amountPaise,
-          cashRemittancePendingPaise: -amountPaise,
+          cashOutstandingPaise: -reconciledAmountPaise,
+          cashCollectedPaise: -reconciledAmountPaise,
+          cashRemittancePendingPaise: -submittedAmountPaise,
         },
       },
       { session },
@@ -717,17 +881,32 @@ const completeRiderCashRemittance = async ({
     const processedAt = new Date();
     const allocations = await allocateDepositToCollections({
       riderId: remittance.riderId,
-      amountPaise,
+      amountPaise: reconciledAmountPaise,
       session,
       remittedAt: processedAt,
     });
+    if (allocations.length && discrepancyPaise > 0) {
+      const [firstAllocation] = allocations;
+      if (mongoose.isValidObjectId(firstAllocation.orderId)) {
+        await VendorCodLedger.updateOne(
+          { orderId: firstAllocation.orderId },
+          {
+            $inc:
+              discrepancyType === "short"
+                ? { shortAmountPaise: discrepancyPaise }
+                : { excessAmountPaise: discrepancyPaise },
+          },
+          { session },
+        );
+      }
+    }
     await appendFinancialLedgerEntries(
       [
         {
           idempotencyKey: `rider-cash-deposit:${remittance._id}`,
           entryType: "rider_cash_deposit",
           direction: "credit",
-          amountPaise,
+          amountPaise: reconciledAmountPaise,
           riderId: remittance.riderId,
           cashRemittanceId: remittance._id,
           providerReference: providerPaymentId || "",
@@ -738,6 +917,10 @@ const completeRiderCashRemittance = async ({
           metadata: {
             allocations,
             settlementMethod,
+            submittedAmountPaise,
+            physicallyReceivedPaise: receivedAmountPaise,
+            discrepancyPaise,
+            discrepancyType,
             ...(providerOrderId ? { providerOrderId } : {}),
           },
         },
@@ -746,6 +929,9 @@ const completeRiderCashRemittance = async ({
     );
 
     remittance.status = "confirmed";
+    remittance.physicallyReceivedPaise = receivedAmountPaise;
+    remittance.discrepancyPaise = discrepancyPaise;
+    remittance.discrepancyType = discrepancyType;
     if (processedBy) remittance.processedBy = processedBy;
     remittance.processedAt = processedAt;
     remittance.allocations = allocations;
@@ -756,11 +942,13 @@ const completeRiderCashRemittance = async ({
 export const approveRiderCashDeposit = async ({
   remittanceId,
   processedBy,
+  physicallyReceivedPaise,
 }) =>
   completeRiderCashRemittance({
     remittanceId,
     processedBy,
     settlementMethod: "cash",
+    physicallyReceivedPaise,
   });
 
 export const captureRiderCashSettlementFromProvider = async (

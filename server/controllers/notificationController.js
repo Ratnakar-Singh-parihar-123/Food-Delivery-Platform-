@@ -3,10 +3,48 @@ import Notification from "../models/notification.js";
 import NotificationRead from "../models/notificationRead.js";
 
 import Order from "../models/order.js";
+import Customer from "../models/customer.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 
 import { ApiError } from "../utils/ApiError.js";
+
+const validatePushToken = (value) => {
+  if (
+    typeof value !== "string" ||
+    value.length < 20 ||
+    value.length > 4096 ||
+    value.trim() !== value ||
+    /[\s\u0000-\u001f\u007f]/.test(value)
+  ) {
+    throw new ApiError(400, "A valid push token is required");
+  }
+  return value;
+};
+
+export const registerCustomerPushToken = asyncHandler(async (req, res) => {
+  const token = validatePushToken(req.body?.token);
+  const customerId = req.customer?._id;
+  if (!customerId) throw new ApiError(401, "Customer authentication required");
+
+  await Customer.updateOne(
+    { _id: customerId, isActive: true, isBlocked: { $ne: true } },
+    { $addToSet: { pushTokens: token } },
+  );
+  res.status(200).json({ success: true, message: "Push token registered" });
+});
+
+export const removeCustomerPushToken = asyncHandler(async (req, res) => {
+  const token = validatePushToken(req.body?.token);
+  const customerId = req.customer?._id;
+  if (!customerId) throw new ApiError(401, "Customer authentication required");
+
+  await Customer.updateOne(
+    { _id: customerId },
+    { $pull: { pushTokens: token } },
+  );
+  res.status(200).json({ success: true, message: "Push token removed" });
+});
 
 /* =====================================================
    GET MY NOTIFICATIONS

@@ -98,6 +98,18 @@ function parseAmount(value) {
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
 }
 
+function extractPreparationTime(line) {
+  const match =
+    /(?:prep(?:aration)?\s*time|making\s*time|ready\s*in)\s*[:\-]?\s*(\d{1,4})\s*(?:min(?:ute)?s?)/i.exec(
+      line,
+    );
+  if (!match) return { value: null, text: "" };
+  const value = Number(match[1]);
+  return value >= 1 && value <= 1440
+    ? { value, text: match[0] }
+    : { value: null, text: "" };
+}
+
 function extractPrice(line) {
   const variantPattern =
     /\b(small|regular|medium|large|half|full|mini|family)\s*[:\-]?\s*(?:₹|INR|Rs\.?)?\s*([\d][\d,]*(?:\.\d{1,2})?)/gi;
@@ -202,7 +214,7 @@ function extractFoodMarker(name) {
   return { name: cleaned, isVeg };
 }
 
-export function parseMenuPages(pages, categories = []) {
+export function parseMenuPages(pages, categories = [], onSkipped = () => {}) {
   const items = [];
   for (const page of pages) {
     let sectionName = "";
@@ -213,13 +225,97 @@ export function parseMenuPages(pages, categories = []) {
       .filter(Boolean);
 
     for (const [lineIndex, line] of lines.entries()) {
+      const labeledName = /^(?:item\s*)?name\s*:\s*(.+)$/i.exec(line);
+      if (labeledName) {
+        const marker = extractFoodMarker(labeledName[1]);
+        if (marker.name.length < 2) {
+          onSkipped({ pageNumber: page.pageNumber, line });
+          previousItem = null;
+          continue;
+        }
+        const confidence = itemConfidence(page.source, false, page.confidence);
+        const categorySuggestion = suggestMenuCategory(sectionName, categories);
+        previousItem = {
+          name: marker.name,
+          description: "",
+          price: null,
+          categoryText: sectionName,
+          categoryId: categorySuggestion?.id || null,
+          categoryKind: categorySuggestion?.kind || null,
+          categoryConfidence: categorySuggestion?.confidence || 0,
+          confidence,
+          reviewStatus: "missing_price",
+          preparationTime: null,
+          isVeg: marker.isVeg,
+          variants: [],
+          addOns: [],
+          pageNumber: page.pageNumber,
+          documentIndex: page.documentIndex || 0,
+          approved: false,
+          imported: false,
+        };
+        if (items.length >= 500) {
+          throw new Error("Menu extraction is limited to 500 item candidates per upload.");
+        }
+        items.push(previousItem);
+        continue;
+      }
+
+      const labeledDescription = /^(?:description|details)\s*:\s*(.*)$/i.exec(line);
+      if (labeledDescription) {
+        if (previousItem) {
+          previousItem.description = [
+            previousItem.description,
+            labeledDescription[1].trim(),
+          ]
+            .filter(Boolean)
+            .join(" ")
+            .slice(0, 500);
+        } else {
+          onSkipped({ pageNumber: page.pageNumber, line });
+        }
+        continue;
+      }
+
+      const labeledPrice = /^price\s*:\s*(.+)$/i.exec(line);
+      if (labeledPrice) {
+        if (previousItem) {
+          const amount = /(?:₹|INR|Rs\.?)?\s*([\d][\d,]*(?:\.\d{1,2})?)/i.exec(
+            labeledPrice[1],
+          );
+          const price = amount ? parseAmount(amount[1]) : null;
+          if (price !== null) {
+            previousItem.price = price;
+            previousItem.reviewStatus =
+              previousItem.confidence < 0.7 ? "low_confidence" : "needs_review";
+          } else {
+            onSkipped({ pageNumber: page.pageNumber, line });
+          }
+        } else {
+          onSkipped({ pageNumber: page.pageNumber, line });
+        }
+        continue;
+      }
+
       if (isHeading(line, categories, lines[lineIndex + 1])) {
         sectionName = line.replace(/:$/, "").trim();
         previousItem = null;
         continue;
       }
 
-      const extracted = extractPrice(line);
+      const preparation = extractPreparationTime(line);
+      if (
+        preparation.value !== null &&
+        previousItem &&
+        /^(?:prep(?:aration)?\s*time|making\s*time|ready\s*in)\b/i.test(line)
+      ) {
+        previousItem.preparationTime = preparation.value;
+        continue;
+      }
+      const itemLine = preparation.text
+        ? line.replace(preparation.text, "").trim()
+        : line;
+      const extracted = extractPrice(itemLine);
       if (extracted.price === null && previousItem && isDescriptionLine(line)) {
         previousItem.description = [previousItem.description, line]
           .filter(Boolean)
@@ -245,11 +341,17 @@ export function parseMenuPages(pages, categories = []) {
       const nameAndDescription = rawName.split(/\s+[|]\s+/);
       if (nameAndDescription.length > 1) {
         rawName = nameAndDescription.shift();
-        description = nameAndDescription.join(" | ").slice(0, 500);
+        description = nameAndDescription
+          .join(" | ")
+          .replace(/^description\s*:\s*/i, "")
+          .replace(/\s*\|\s*price\s*:\s*$/i, "")
+          .slice(0, 500);
       }
+      rawName = rawName.replace(/^(?:item\s*)?name\s*:\s*/i, "");
       const marker = extractFoodMarker(rawName);
       const name = marker.name;
       if (name.length < 2) {
+        onSkipped({ pageNumber: page.pageNumber, line });
         previousItem = null;
         continue;
       }
@@ -277,6 +379,7 @@ export function parseMenuPages(pages, categories = []) {
         categoryConfidence: categorySuggestion?.confidence || 0,
         confidence,
         reviewStatus,
+        preparationTime: preparation.value,
         isVeg: marker.isVeg,
         variants: extracted.variants,
         addOns: [],

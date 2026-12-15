@@ -107,7 +107,7 @@ export const getRiderEarnings = asyncHandler(async (req, res) => {
         remittancePendingPaise: Number(rider?.cashRemittancePendingPaise || 0),
         collectedTodayPaise: Number(collectedToday[0]?.amountPaise || 0),
         availableForDepositPaise: Math.max(
-          Number(rider?.cashCollectedPaise || 0) -
+          Number(rider?.cashOutstandingPaise || 0) -
             Number(rider?.cashRemittancePendingPaise || 0),
           0,
         ),

@@ -14,6 +14,12 @@ jest.mock('../src/api/notificationsApi', () => ({
 
 jest.mock('../src/utils/authStorage', () => ({
   getCustomerToken: jest.fn(),
+  subscribeToCustomerSession: jest.fn(() => jest.fn()),
+}));
+
+jest.mock('../src/services/firebaseMessaging', () => ({
+  initializeCustomerMessaging: jest.fn().mockResolvedValue(jest.fn()),
+  refreshCustomerPushTokenRegistration: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('../src/services/socket', () => ({

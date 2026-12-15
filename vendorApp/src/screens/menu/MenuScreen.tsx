@@ -1,8 +1,9 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {Image, FlatList, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
+import {useFocusEffect} from '@react-navigation/native';
 import {useAuth} from '../../auth/AuthContext';
-import {vendorMenuApi} from '../../api/vendorApi';
+import {vendorImportApi, vendorMenuApi} from '../../api/vendorApi';
 import StateView from '../common/StateView';
 import {filterVendorMenuItems, getMenuCategoryReference} from '../../utils/menuPresentation';
 import {resolveOrderItemImage} from '../../utils/orderPresentation';
@@ -36,6 +37,8 @@ function MenuItemPhoto({uri}: {uri: string | null}) {
 export default function MenuScreen({navigation}: any) {
   const {vendor} = useAuth();
   const [items, setItems] = useState<any[]>([]);
+  const [importDrafts, setImportDrafts] = useState<any[]>([]);
+  const [draftError, setDraftError] = useState('');
   const [search, setSearch] = useState('');
   const [availability, setAvailability] = useState<'all' | 'available' | 'unavailable'>('all');
   const [categoryId, setCategoryId] = useState('');
@@ -54,6 +57,28 @@ export default function MenuScreen({navigation}: any) {
     try {
       const result = await vendorMenuApi.list(vendorId);
       setItems(result?.items || result?.menuItems || (Array.isArray(result) ? result : []));
+      try {
+        const importResult = await vendorImportApi.history();
+        const imports = importResult?.imports || importResult || [];
+        setImportDrafts(
+          (Array.isArray(imports) ? imports : []).flatMap((job: any) =>
+            (job.items || [])
+              .filter((item: any) =>
+                !item.imported &&
+                Boolean(item.name?.trim()) &&
+                (!(Number(item.price) > 0) || !item.categoryId),
+              )
+              .map((item: any) => ({
+                ...item,
+                importId: job._id,
+                importStatus: job.status,
+              })),
+          ),
+        );
+        setDraftError('');
+      } catch (draftLoadError: any) {
+        setDraftError(draftLoadError?.message || 'Saved import drafts are unavailable.');
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load menu');
     } finally {
@@ -62,7 +87,7 @@ export default function MenuScreen({navigation}: any) {
     }
   }, [vendorId]);
 
-  useEffect(() => {load();}, [load]);
+  useFocusEffect(useCallback(() => {load();}, [load]));
   if (loading) {
     return (
       <View style={styles.page}>
@@ -76,6 +101,7 @@ export default function MenuScreen({navigation}: any) {
   if (error) return <StateView title="Menu unavailable" message={error} onAction={load} />;
 
   const visible = filterVendorMenuItems(items, {search, availability, categoryId});
+  const visibleImportDrafts = importDrafts.slice(0, 5);
   const categoryOptions = Array.from(new Map(
     items
       .map(getMenuCategoryReference)
@@ -85,59 +111,90 @@ export default function MenuScreen({navigation}: any) {
 
   return (
     <View style={styles.page}>
-      <ScreenHeader
-        title="Menu"
-        subtitle="Manage items, availability and categories"
-        icon="fast-food-outline"
-        right={
-          <IconButton
-            icon="add"
-            color={colors.brand}
-            label="Add menu item"
-            onPress={() => navigation.navigate('MenuEdit', {vendorId})}
-          />
-        }
-      />
-      <AppInput
-        icon="search-outline"
-        value={search}
-        onChangeText={setSearch}
-        placeholder="Search menu items"
-        containerStyle={styles.search}
-      />
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-        {([
-          {value: 'all', label: 'All items'},
-          {value: 'available', label: 'Available'},
-          {value: 'unavailable', label: 'Unavailable'},
-        ] as const).map(option => (
-          <TouchableOpacity key={option.value} style={[styles.filterChip, availability === option.value && styles.filterChipActive]} onPress={() => setAvailability(option.value)}>
-            <Text style={[styles.filterText, availability === option.value && styles.filterTextActive]}>{option.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-      {categoryOptions.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-          {[{id: '', name: 'All categories'}, ...categoryOptions].map(category => (
-            <TouchableOpacity key={category.id || 'all'} style={[styles.filterChip, categoryId === category.id && styles.filterChipActive]} onPress={() => setCategoryId(category.id)}>
-              <Text style={[styles.filterText, categoryId === category.id && styles.filterTextActive]}>{category.name}</Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      )}
-      <TouchableOpacity style={styles.categoriesButton} onPress={() => navigation.navigate('CategoryManagement')} accessibilityRole="button">
-        <Icon name="albums-outline" size={18} color={colors.textSecondary} />
-        <Text style={styles.categoriesText}>Manage categories</Text>
-        <Icon name="chevron-forward" size={18} color={colors.textTertiary} />
-      </TouchableOpacity>
-      <TouchableOpacity style={styles.importButton} onPress={() => navigation.navigate('MenuImport')} accessibilityRole="button">
-        <Icon name="document-text-outline" size={18} color={colors.brand} />
-        <Text style={styles.importText}>Smart Menu Import</Text>
-      </TouchableOpacity>
       <FlatList
         data={visible}
         keyExtractor={item => item._id}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {setRefreshing(true); load();}} />}
+        ListHeaderComponent={
+          <>
+            <ScreenHeader
+              title="Menu"
+              subtitle="Manage items, availability and categories"
+              icon="fast-food-outline"
+              right={
+                <IconButton
+                  icon="add"
+                  color={colors.brand}
+                  label="Add menu item"
+                  onPress={() => navigation.navigate('MenuEdit', {vendorId})}
+                />
+              }
+            />
+            <AppInput
+              icon="search-outline"
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Search menu items"
+              containerStyle={styles.search}
+            />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+              {([
+                {value: 'all', label: 'All items'},
+                {value: 'available', label: 'Available'},
+                {value: 'unavailable', label: 'Unavailable'},
+              ] as const).map(option => (
+                <TouchableOpacity key={option.value} style={[styles.filterChip, availability === option.value && styles.filterChipActive]} onPress={() => setAvailability(option.value)}>
+                  <Text style={[styles.filterText, availability === option.value && styles.filterTextActive]}>{option.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            {categoryOptions.length > 0 && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+                {[{id: '', name: 'All categories'}, ...categoryOptions].map(category => (
+                  <TouchableOpacity key={category.id || 'all'} style={[styles.filterChip, categoryId === category.id && styles.filterChipActive]} onPress={() => setCategoryId(category.id)}>
+                    <Text style={[styles.filterText, categoryId === category.id && styles.filterTextActive]}>{category.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+            <TouchableOpacity style={styles.categoriesButton} onPress={() => navigation.navigate('CategoryManagement')} accessibilityRole="button">
+              <Icon name="albums-outline" size={18} color={colors.textSecondary} />
+              <Text style={styles.categoriesText}>Manage categories</Text>
+              <Icon name="chevron-forward" size={18} color={colors.textTertiary} />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.importButton} onPress={() => navigation.navigate('MenuImport')} accessibilityRole="button">
+              <Icon name="document-text-outline" size={18} color={colors.brand} />
+              <Text style={styles.importText}>Smart Menu Import</Text>
+            </TouchableOpacity>
+            {!!draftError && <Text style={styles.draftError}>{draftError}</Text>}
+            {!!importDrafts.length && (
+              <View style={styles.draftsSection}>
+                <Text style={styles.draftsTitle}>Incomplete menu drafts ({importDrafts.length})</Text>
+                <Text style={styles.draftsHint}>Saved privately for review; they are not available to customers.</Text>
+                {visibleImportDrafts.map(draft => (
+                  <TouchableOpacity
+                    key={`${draft.importId}-${draft._id}`}
+                    style={styles.draftRow}
+                    onPress={() => navigation.navigate('MenuImportDetail', {importId: draft.importId})}
+                    accessibilityRole="button">
+                    <View style={styles.draftCopy}>
+                      <Text style={styles.draftName} numberOfLines={1}>{draft.name}</Text>
+                      <Text style={styles.draftMeta}>
+                        {Number(draft.price) > 0 ? `₹${Number(draft.price).toLocaleString('en-IN')}` : 'Price needed'}
+                        {!draft.categoryId ? ' · Category needed' : ''}
+                        {!draft.preparationTime ? ' · Making time not set (optional)' : ''}
+                      </Text>
+                    </View>
+                    <Text style={styles.draftAction}>Review ›</Text>
+                  </TouchableOpacity>
+                ))}
+                {importDrafts.length > visibleImportDrafts.length && (
+                  <Text style={styles.draftsHint}>Open Smart Menu Import to review the remaining drafts.</Text>
+                )}
+              </View>
+            )}
+          </>
+        }
         renderItem={({item}) => (
           <TouchableOpacity style={styles.row} onPress={() => navigation.navigate('MenuEdit', {vendorId, item})} accessibilityRole="button">
             <MenuItemPhoto uri={resolveOrderItemImage(item)} />
@@ -174,6 +231,15 @@ const styles = StyleSheet.create({
   categoriesText: {color: colors.text, flex: 1, fontWeight: '800'},
   importButton: {alignItems: 'center', backgroundColor: colors.brandSoft, borderColor: colors.brandSoft, borderRadius: radii.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'center', marginBottom: spacing.sm, minHeight: 48},
   importText: {color: colors.brand, fontWeight: '800', marginLeft: spacing.xs},
+  draftsSection: {backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg, borderWidth: 1, marginBottom: spacing.md, padding: spacing.sm},
+  draftsTitle: {color: colors.text, fontSize: 14, fontWeight: '900'},
+  draftsHint: {color: colors.textSecondary, fontSize: 11, lineHeight: 16, marginTop: spacing.xxs},
+  draftRow: {alignItems: 'center', borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm, paddingTop: spacing.sm},
+  draftCopy: {flex: 1, minWidth: 0},
+  draftName: {color: colors.text, fontSize: 13, fontWeight: '800'},
+  draftMeta: {color: colors.textSecondary, fontSize: 10, lineHeight: 15, marginTop: spacing.xxs},
+  draftAction: {color: colors.brand, fontSize: 11, fontWeight: '800'},
+  draftError: {color: colors.danger, fontSize: 11, marginBottom: spacing.sm},
   row: {alignItems: 'center', backgroundColor: colors.surface, borderColor: colors.line, borderRadius: radii.lg, borderWidth: 1, flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.sm, padding: spacing.sm},
   itemImage: {backgroundColor: colors.surfaceMuted, borderRadius: radii.md, height: 70, width: 70},
   imageFallback: {alignItems: 'center', justifyContent: 'center'},

@@ -132,7 +132,43 @@ try {
     "",
   );
   assert.equal(galleryVendor.gallery[0].moderationStatus, "pending");
+  assert.match(galleryVendor.gallery[0].contentHash, /^[a-f0-9]{64}$/);
   assert.equal(response.body.data.vendor.gallery[1].category, "food");
+
+  const duplicateFile = await makeImageFile(
+    "duplicate.jpg",
+    Buffer.from([0xff, 0xd8, 0xff, 0x00]),
+  );
+  await new Promise((resolve, reject) => {
+    updateVendorGallery(
+      {
+        vendor: { _id: galleryVendor._id },
+        files: [duplicateFile],
+        body: {
+          gallery: JSON.stringify([
+            {
+              uploadIndex: 0,
+              category: "cover",
+              altText: "Duplicate restaurant exterior",
+              isCover: true,
+            },
+          ]),
+        },
+      },
+      {
+        status(code) {
+          reject(new Error(`Unexpected status ${code}`));
+        },
+        json(body) {
+          reject(new Error(`Unexpected success: ${JSON.stringify(body)}`));
+        },
+      },
+      (error) => {
+        assert.equal(error.statusCode, 409);
+        resolve();
+      },
+    );
+  });
 } finally {
   Vendor.findById = originalFindById;
   await fs.rm(uploadedDirectory, { recursive: true, force: true });

@@ -19,7 +19,136 @@ import { maskBankAccountNumber } from "../services/bankAccountEncryption.js";
 import { resolveVendorRegistrationDocumentPath } from "../utils/vendorRegistrationDocuments.js";
 import { validateCoordinates } from "../utils/geoUtils.js";
 import axios from "axios";
+import { getVendorRegistrationFeeStatus } from "../services/registrationFeeService.js";
+import { getEffectiveCodStatus, getEffectiveSettlementPreference } from "../services/vendorOperationsService.js";
 // ... (existing imports and code remain unchanged)
+
+export const getVendorOperationsControl = asyncHandler(async (req, res) => {
+  const vendor = await Vendor.findById(req.params.vendorId);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+  const [cod, settlement] = await Promise.all([
+    getEffectiveCodStatus(vendor),
+    getEffectiveSettlementPreference(vendor),
+  ]);
+  res.status(200).json({
+    success: true,
+    data: {
+      cod,
+      settlement,
+      availability: {
+        isOnline: vendor.isOnline,
+        acceptingOrders: vendor.acceptingOrders,
+        restriction: vendor.availabilityRestriction || null,
+        history: vendor.availabilityHistory || [],
+      },
+    },
+  });
+});
+
+export const updateVendorOperationsControl = asyncHandler(async (req, res) => {
+  const vendor = await Vendor.findById(req.params.vendorId);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+  const { codOverride, codOverrideReason, settlementPreference, settlementPreferenceStatus,
+    availability, reason } = req.body;
+  const before = {
+    codOverride: vendor.codOverride,
+    settlementPreference: vendor.settlementPreference,
+    settlementPreferenceEffectiveAt: vendor.settlementPreferenceEffectiveAt || null,
+    settlementPreferenceStatus: vendor.settlementPreferenceStatus,
+    availabilityRestriction: vendor.availabilityRestriction,
+  };
+
+  if (codOverride !== undefined) {
+    if (!["inherit", "enabled", "disabled"].includes(codOverride)) {
+      throw new ApiError(400, "codOverride must be inherit, enabled or disabled");
+    }
+    vendor.codOverride = codOverride;
+    vendor.codOverrideReason = codOverrideReason?.trim() || "";
+  }
+  if (settlementPreference !== undefined) {
+    if (!["inherit", "weekly", "per_order"].includes(settlementPreference)) {
+      throw new ApiError(400, "settlementPreference must be inherit, weekly or per_order");
+    }
+    if (typeof reason !== "string" || reason.trim().length < 3) {
+      throw new ApiError(400, "A reason is required for settlement preference changes");
+    }
+    const effective = await getEffectiveSettlementPreference({
+      ...vendor.toObject(),
+      settlementPreference,
+    });
+    if (
+      settlementPreference !== "inherit" &&
+      !effective.options[settlementPreference === "weekly" ? "weekly" : "perOrder"]
+    ) {
+      throw new ApiError(409, `The ${settlementPreference} settlement option is disabled globally`);
+    }
+    if (vendor.settlementPreference !== settlementPreference) {
+      vendor.settlementPreferenceEffectiveAt = new Date();
+    }
+    vendor.settlementPreference = settlementPreference;
+  }
+  if (settlementPreferenceStatus !== undefined) {
+    if (!["active", "pending", "restricted"].includes(settlementPreferenceStatus)) {
+      throw new ApiError(400, "Invalid settlementPreferenceStatus");
+    }
+    vendor.settlementPreferenceStatus = settlementPreferenceStatus;
+  }
+  if (availability !== undefined) {
+    if (!["open", "closed", "paused", "admin_restricted"].includes(availability.status)) {
+      throw new ApiError(400, "Invalid availability status");
+    }
+    if (!reason || reason.trim().length < 3) {
+      throw new ApiError(400, "A reason is required for availability changes");
+    }
+    const now = new Date();
+    if (availability.status === "open") {
+      vendor.isOnline = true;
+      vendor.acceptingOrders = true;
+      vendor.availabilityRestriction = { restricted: false, reason: "", pausedUntil: null, restrictedBy: null, updatedAt: now };
+    } else if (availability.status === "closed") {
+      vendor.isOnline = false;
+      vendor.acceptingOrders = false;
+      vendor.availabilityRestriction = { restricted: false, reason: "", pausedUntil: null, restrictedBy: null, updatedAt: now };
+    } else if (availability.status === "paused") {
+      const pausedUntil = availability.pausedUntil ? new Date(availability.pausedUntil) : null;
+      if (!pausedUntil || pausedUntil <= now) throw new ApiError(400, "pausedUntil must be a future date");
+      vendor.acceptingOrders = false;
+      vendor.availabilityRestriction = { restricted: false, reason: reason.trim(), pausedUntil, restrictedBy: req.admin._id, updatedAt: now };
+    } else {
+      const pausedUntil = availability.pausedUntil ? new Date(availability.pausedUntil) : null;
+      vendor.isOnline = false;
+      vendor.acceptingOrders = false;
+      vendor.availabilityRestriction = { restricted: true, reason: reason.trim(), pausedUntil, restrictedBy: req.admin._id, updatedAt: now };
+    }
+    vendor.availabilityHistory = [
+      ...(vendor.availabilityHistory || []).slice(-99),
+      { status: availability.status, reason: reason.trim(), changedByType: "admin", changedBy: req.admin._id, pausedUntil: availability.pausedUntil ? new Date(availability.pausedUntil) : null, createdAt: now },
+    ];
+  }
+  await vendor.save();
+  await createAuditLog({
+    actor: { id: req.admin._id, type: "admin", name: `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim(), email: req.admin.email },
+    action: "update",
+    module: "settings",
+    target: { id: vendor._id, type: "vendor", name: vendor.businessName },
+    description: req.body.reason || "Updated vendor operations control",
+    before,
+    after: { codOverride: vendor.codOverride, settlementPreference: vendor.settlementPreference, settlementPreferenceEffectiveAt: vendor.settlementPreferenceEffectiveAt, settlementPreferenceStatus: vendor.settlementPreferenceStatus, availabilityRestriction: vendor.availabilityRestriction },
+    req,
+  });
+  res.status(200).json({ success: true, data: await getVendorOperationsControlData(vendor) });
+});
+
+const getVendorOperationsControlData = async (vendor) => ({
+  cod: await getEffectiveCodStatus(vendor),
+  settlement: await getEffectiveSettlementPreference(vendor),
+  availability: {
+    isOnline: vendor.isOnline,
+    acceptingOrders: vendor.acceptingOrders,
+    restriction: vendor.availabilityRestriction || null,
+    history: vendor.availabilityHistory || [],
+  },
+});
 
 const getApprovalEntity = (req) => {
   const entityType = req.query.entityType || "vendor";
@@ -1088,6 +1217,21 @@ export const approveVendor = asyncHandler(async (req, res) => {
     const record = await Vendor.findById(req.params.vendorId);
     if (!record) {
       throw new ApiError(404, "Vendor not found");
+    }
+
+    if (record.registrationFeeStatus === "pending") {
+      const registrationFeeStatus =
+        await getVendorRegistrationFeeStatus(record);
+      if (
+        record.approvalStatus !== "approved" &&
+        registrationFeeStatus.required &&
+        registrationFeeStatus.status !== "verified"
+      ) {
+        throw new ApiError(
+          409,
+          "Vendor registration fee is pending or not verified",
+        );
+      }
     }
 
     const approvalChanged = record.approvalStatus !== "approved";

@@ -48,6 +48,17 @@ export const DEFAULT_FINANCIAL_SETTINGS = Object.freeze({
   minimumOrderPaise: 0,
   vendorAcceptanceTimeoutMinutes: 10,
   settlementFrequency: "weekly",
+  codEnabled: true,
+  codMaximumOrderPaise: 0,
+  codRequireServiceArea: true,
+  weeklySettlementEnabled: true,
+  perOrderSettlementEnabled: true,
+  defaultSettlementFrequency: "weekly",
+  weeklySettlementDay: 1,
+  settlementCutoffHour: 18,
+  settlementCutoffMinute: 0,
+  settlementTimezone: "UTC",
+  minimumVendorPayoutPaise: 0,
   cancellationRefundBeforeAcceptance: true,
 });
 
@@ -89,6 +100,11 @@ export const validateFinancialSettings = (settings) => {
     "deliveryMinimumFeePaise",
     "minimumOrderPaise",
     "vendorAcceptanceTimeoutMinutes",
+    "codMaximumOrderPaise",
+    "weeklySettlementDay",
+    "settlementCutoffHour",
+    "settlementCutoffMinute",
+    "minimumVendorPayoutPaise",
   ];
 
   for (const field of integerFields) {
@@ -144,7 +160,36 @@ export const validateFinancialSettings = (settings) => {
   if (typeof normalized.cancellationRefundBeforeAcceptance !== "boolean") {
     throw new Error("cancellationRefundBeforeAcceptance must be boolean");
   }
-
+  for (const field of ["codEnabled", "codRequireServiceArea", "weeklySettlementEnabled", "perOrderSettlementEnabled"]) {
+    if (typeof normalized[field] !== "boolean") {
+      throw new Error(`${field} must be boolean`);
+    }
+  }
+  if (!["weekly", "per_order"].includes(normalized.defaultSettlementFrequency)) {
+    throw new Error("defaultSettlementFrequency must be weekly or per_order");
+  }
+  if (normalized.weeklySettlementDay < 0 || normalized.weeklySettlementDay > 6) {
+    throw new Error("weeklySettlementDay must be between 0 and 6");
+  }
+  if (normalized.settlementCutoffHour < 0 || normalized.settlementCutoffHour > 23) {
+    throw new Error("settlementCutoffHour must be between 0 and 23");
+  }
+  if (normalized.settlementCutoffMinute > 59) {
+    throw new Error("settlementCutoffMinute must be between 0 and 59");
+  }
+  if (
+    typeof normalized.settlementTimezone !== "string" ||
+    !normalized.settlementTimezone.trim()
+  ) {
+    throw new Error("settlementTimezone must be a valid IANA timezone");
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: normalized.settlementTimezone,
+    }).format(new Date());
+  } catch {
+    throw new Error("settlementTimezone must be a valid IANA timezone");
+  }
   return normalized;
 };
 

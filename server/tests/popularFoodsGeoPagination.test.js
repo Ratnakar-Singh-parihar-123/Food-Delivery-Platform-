@@ -49,7 +49,19 @@ try {
   Vendor.find = () => {
     throw new Error("Nearby search must use the geospatial index");
   };
-  ServiceArea.find = () => ({ lean: async () => [] });
+  ServiceArea.find = () => ({
+    lean: async () => [
+      {
+        name: "Popular foods test zone",
+        isActive: true,
+        vendorId: "vendor-1",
+        location: { type: "Point", coordinates: [-122.2, 37.5] },
+        radius: 10000,
+        pinCodes: [],
+        localities: [],
+      },
+    ],
+  });
   PopularFood.find = filter => {
     capturedFilter = filter;
     const query = {

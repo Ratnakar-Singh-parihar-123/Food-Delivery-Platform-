@@ -221,6 +221,11 @@ const menuItems = [
     items: [
       { label: "Service Areas", path: "/admin/service/areas", icon: MapPin },
       {
+        label: "Service Area Requests",
+        path: "/admin/service-area-requests",
+        icon: MapPin,
+      },
+      {
         label: "Delivery & Fee Configuration",
         path: "/admin/financial-settings",
         icon: SettingsIcon,
@@ -231,6 +236,11 @@ const menuItems = [
     label: "Finance",
     items: [
       { label: "Payments", path: "/admin/payments", icon: CreditCard },
+      {
+        label: "Registration Fees",
+        path: "/admin/registration-fees",
+        icon: Receipt,
+      },
       { label: "Finance Centre", path: "/admin/finance", icon: BarChart3 },
       {
         label: "Receiving Accounts",
@@ -291,7 +301,6 @@ const menuItems = [
         path: "/admin/order/analytics",
         icon: BarChart3,
       },
-      { label: "Reports", path: "/admin/analytics/overview", icon: FileText },
     ],
   },
   {

@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { View, StyleSheet, FlatList, Image, Pressable, ActivityIndicator, RefreshControl, StatusBar, TouchableOpacity } from "react-native";
+import { Alert, View, StyleSheet, FlatList, Image, Pressable, ActivityIndicator, RefreshControl, StatusBar, TouchableOpacity } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import {
@@ -19,8 +19,13 @@ import { useAppTheme } from '../../theme/ThemeContext';
 import { useAppUI } from '../../context/AppUIContext';
 import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
+import {
+  ScalePressable,
+  StaggeredItem,
+} from '../../components/common/MotionPrimitives';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { SOCKET_BASE } from '../../config/api';
+import { getVendorDetailParams } from '../../utils/vendorNavigation';
 
 const PAGE_SIZE = 20;
 
@@ -229,16 +234,26 @@ export default function TiffinHousesListScreen({ navigation, route }) {
 
   const filteredData = useMemo(() => tiffinHouses, [tiffinHouses]);
 
-  const renderItem = ({ item }) => (
-    <Pressable
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-      onPress={() =>
-        navigation.navigate('VendorDetail', {
-          vendorId: item.id,
-          vendorType: 'tiffinHouse',
-        })
+  const renderItem = ({ item, index }) => {
+    const openDetails = () => {
+      const params = getVendorDetailParams(item, 'tiffinHouse');
+      if (!params) {
+        Alert.alert(
+          'Tiffin House unavailable',
+          'This listing does not contain a valid provider ID. Refresh the list and try again.',
+        );
+        return;
       }
-    >
+      navigation.navigate('VendorDetail', params);
+    };
+
+    return (
+      <StaggeredItem index={index} stepMs={45} distance={14}>
+        <ScalePressable
+          scaleTo={0.975}
+          style={styles.card}
+          onPress={openDetails}
+        >
       <View style={styles.imageWrap}>
         <TiffinHouseImage uri={item.image} styles={styles} color={COLORS.primary} />
         <View style={styles.homelyBadge}>
@@ -297,8 +312,10 @@ export default function TiffinHousesListScreen({ navigation, route }) {
           </View>
         </View>
       </View>
-    </Pressable>
-  );
+        </ScalePressable>
+      </StaggeredItem>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import FinancialLedger from "../models/FinancialLedger.js";
 import Order from "../models/order.js";
 import Payment from "../models/payment.js";
@@ -10,6 +11,25 @@ import { fetchRouteLinkedAccount } from "./razorpayRouteService.js";
 import { getRazorpayClient, isRazorpayRouteEnabled } from "./razorpayClient.js";
 import { toPaise } from "../utils/money.js";
 import { ApiError } from "../utils/ApiError.js";
+import VendorCodLedger from "../models/VendorCodLedger.js";
+import { getFinancialSettingsAt } from "./financialConfigurationService.js";
+
+const syncVendorCodSettlementStatus = async (
+  orderId,
+  settlementStatus,
+  settledAmountPaise = 0,
+) => {
+  if (!mongoose.isValidObjectId(orderId)) return;
+  await VendorCodLedger.updateOne(
+    { orderId },
+    {
+      $set: { settlementStatus },
+      ...(settledAmountPaise > 0
+        ? { $inc: { vendorSettledAmountPaise: settledAmountPaise } }
+        : {}),
+    },
+  );
+};
 
 const ROUTE_ACCOUNT_COOLING_PERIOD_MS = 24 * 60 * 60 * 1000;
 
@@ -26,6 +46,9 @@ async function holdSettlement(settlementId, holdCode, reason) {
     },
     { new: true },
   );
+  if (settlement) {
+    await syncVendorCodSettlementStatus(settlement.orderId, "held");
+  }
   return settlement || VendorSettlement.findById(settlementId);
 }
 
@@ -113,12 +136,36 @@ export async function initiateVendorSettlement({
 }) {
   const candidate = await VendorSettlement.findById(settlementId);
   if (!candidate) throw new ApiError(404, "Settlement not found.");
+  if (
+    candidate.settlementFrequency === "weekly" ||
+    candidate.weeklySettlementId
+  ) {
+    throw new ApiError(
+      409,
+      "Weekly-preference orders can only be paid through their weekly settlement.",
+    );
+  }
   if (!["eligible", "failed", "held"].includes(candidate.status)) {
     throw new ApiError(409, "Settlement is not eligible for processing.");
   }
   const order = await Order.findById(candidate.orderId).select("status");
   if (order?.status !== "delivered") {
     throw new ApiError(409, "Settlement cannot be processed before delivery.");
+  }
+  const financial = await getFinancialSettingsAt();
+  const amountPaise =
+    candidate.netPayablePaise ?? toPaise(candidate.netPayable || 0);
+  if (
+    Number.isSafeInteger(amountPaise) &&
+    amountPaise > 0 &&
+    amountPaise < Number(financial.settings.minimumVendorPayoutPaise || 0)
+  ) {
+    const settlement = await holdSettlement(
+      settlementId,
+      "minimum_payout_threshold",
+      "Net payable amount is below the configured minimum payout threshold.",
+    );
+    return { settlement, transfer: null, initiated: false };
   }
   if (!routeEnabled) {
     const settlement = await holdSettlement(
@@ -224,13 +271,13 @@ export async function initiateVendorSettlement({
     return { settlement, transfer: null, initiated: false };
   }
   const allocation = getAllocation(payment, candidate);
-  const amountPaise =
+  const candidateAmountPaise =
     candidate.netPayablePaise ?? toPaise(candidate.netPayable || 0);
   if (
     !allocation ||
-    !Number.isSafeInteger(amountPaise) ||
-    amountPaise <= 0 ||
-    amountPaise > Number(allocation.vendorPayablePaise || 0)
+    !Number.isSafeInteger(candidateAmountPaise) ||
+    candidateAmountPaise <= 0 ||
+    candidateAmountPaise > Number(allocation.vendorPayablePaise || 0)
   ) {
     const settlement = await holdSettlement(
       settlementId,
@@ -256,7 +303,7 @@ export async function initiateVendorSettlement({
     return { settlement, transfer: null, initiated: false };
   }
   const availablePaise = payment.amountPaise - payment.gatewayFeePaise;
-  if (amountPaise >= payment.amountPaise || amountPaise > availablePaise) {
+  if (candidateAmountPaise >= payment.amountPaise || candidateAmountPaise > availablePaise) {
     const settlement = await holdSettlement(
       settlementId,
       "payment_balance_insufficient",
@@ -295,7 +342,7 @@ export async function initiateVendorSettlement({
     }
     return total;
   }, 0);
-  if (alreadyCommittedPaise + amountPaise > availablePaise) {
+  if (alreadyCommittedPaise + candidateAmountPaise > availablePaise) {
     const settlement = await holdSettlement(
       settlementId,
       "payment_balance_insufficient",
@@ -327,7 +374,7 @@ export async function initiateVendorSettlement({
   claimed.attempts.push({
     attemptId,
     linkedAccountId: vendor.razorpayLinkedAccountId,
-    amountPaise,
+    amountPaise: candidateAmountPaise,
     status: "processing",
     createdAt: new Date(),
   });
@@ -336,6 +383,7 @@ export async function initiateVendorSettlement({
     { orderId: claimed.orderId },
     { $set: { settlementStatus: "processing", updatedAt: new Date() } },
   );
+  await syncVendorCodSettlementStatus(claimed.orderId, "processing");
 
   try {
     const result = await razorpay.payments.transfer(
@@ -344,7 +392,7 @@ export async function initiateVendorSettlement({
         transfers: [
           {
             account: vendor.razorpayLinkedAccountId,
-            amount: amountPaise,
+            amount: candidateAmountPaise,
             currency: "INR",
             notes: {
               settlement_id: String(claimed._id),
@@ -496,6 +544,11 @@ export async function confirmVendorTransferFromProvider(providerTransfer) {
     await FinancialLedger.updateOne(
       { orderId: settlement.orderId },
       { $set: { settlementStatus: "paid", updatedAt: now } },
+    );
+    await syncVendorCodSettlementStatus(
+      settlement.orderId,
+      "paid",
+      attempt.amountPaise,
     );
     return VendorSettlement.findById(settlement._id);
   }

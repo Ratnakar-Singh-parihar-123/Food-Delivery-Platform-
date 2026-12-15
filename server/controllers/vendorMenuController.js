@@ -99,6 +99,21 @@ export const addMenuItem = async (req, res) => {
         .status(400)
         .json({ success: false, message: "Valid price is required" });
     }
+    const parsedPreparationTime =
+      preparationTime === undefined || preparationTime === null || preparationTime === ""
+        ? null
+        : Number(preparationTime);
+    if (
+      parsedPreparationTime !== null &&
+      (!Number.isInteger(parsedPreparationTime) ||
+        parsedPreparationTime < 1 ||
+        parsedPreparationTime > 1440)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Preparation time must be between 1 and 1440 minutes.",
+      });
+    }
 
     // ─── Verify category belongs to vendor (or auto-assign active global category) ─────
     let category = null;
@@ -169,7 +184,7 @@ export const addMenuItem = async (req, res) => {
       description: description?.trim() || "",
       price: parseFloat(price),
       isAvailable: isAvailable !== undefined ? isAvailable : true,
-      preparationTime: preparationTime || 10,
+      preparationTime: parsedPreparationTime,
       sortOrder: sortOrder || 0,
       image: req.file ? `/uploads/vendors/menu/${req.file.filename}` : "",
     };
@@ -209,6 +224,24 @@ export const updateMenuItem = async (req, res) => {
     }
 
     const updates = { ...req.body };
+    if (updates.preparationTime !== undefined) {
+      if (updates.preparationTime === "" || updates.preparationTime === null) {
+        updates.preparationTime = null;
+      } else {
+        const preparationTime = Number(updates.preparationTime);
+        if (
+          !Number.isInteger(preparationTime) ||
+          preparationTime < 1 ||
+          preparationTime > 1440
+        ) {
+          return res.status(400).json({
+            success: false,
+            message: "Preparation time must be between 1 and 1440 minutes.",
+          });
+        }
+        updates.preparationTime = preparationTime;
+      }
+    }
     if (req.file) {
       updates.image = `/uploads/vendors/menu/${req.file.filename}`;
     }

@@ -18,6 +18,7 @@ import {
   approveEventBookingQuote,
   createEventBookingPaymentOrder,
   getMyEventBookings,
+  cancelEventBooking,
   verifyEventBookingPayment,
 } from '../api/customerApi';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -87,6 +88,40 @@ export default function MyEventBookingsScreen({ navigation }) {
   useEffect(() => {
     loadBookings();
   }, [loadBookings]);
+
+  const cancelBooking = booking => {
+    Alert.alert(
+      'Cancel event booking?',
+      'The vendor cancellation policy determines refund eligibility.',
+      [
+        {text: 'Keep booking', style: 'cancel'},
+        {
+          text: 'Request cancellation',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await cancelEventBooking(
+                booking._id,
+                'Cancelled from customer event bookings',
+              );
+              Alert.alert(
+                'Cancellation requested',
+                'Refund eligibility and status will appear on this booking.',
+              );
+              await loadBookings(true);
+            } catch (cancelError) {
+              Alert.alert(
+                'Unable to cancel',
+                cancelError?.response?.data?.message ||
+                  cancelError?.message ||
+                  'Please try again.',
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
 
   const payAdvance = async booking => {
     setActiveId(String(booking._id));
@@ -336,6 +371,26 @@ export default function MyEventBookingsScreen({ navigation }) {
                     <AppText style={styles.paidText}>Advance payment verified</AppText>
                   </View>
                 ) : null}
+                {['pending', 'quoted', 'awaiting_payment', 'confirmed'].includes(booking.status) && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => cancelBooking(booking)}
+                    style={styles.cancelButton}
+                  >
+                    <AppText style={styles.cancelButtonText}>Request cancellation</AppText>
+                  </Pressable>
+                )}
+                {!!booking.cancellation && (
+                  <View style={styles.cancellationBox}>
+                    <AppText style={styles.cancellationTitle}>Cancellation and refund</AppText>
+                    <AppText style={styles.cancellationText}>
+                      Refund eligibility: {money(booking.cancellation.eligibleRefundPaise)}
+                    </AppText>
+                    <AppText style={styles.cancellationText}>
+                      Refund status: {(booking.cancellation.refundStatus || 'not_requested').replaceAll('_', ' ')}
+                    </AppText>
+                  </View>
+                )}
               </View>
             );
           })}
@@ -440,6 +495,27 @@ const createStyles = colors =>
     },
     payButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
     disabled: { opacity: 0.6 },
+    cancelButton: {
+      alignItems: 'center',
+      borderColor: colors.danger || '#DC2626',
+      borderRadius: 12,
+      borderWidth: 1,
+      marginTop: 12,
+      paddingVertical: 11,
+    },
+    cancelButtonText: {
+      color: colors.danger || '#DC2626',
+      fontSize: 12,
+      fontWeight: '900',
+    },
+    cancellationBox: {
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 12,
+      marginTop: 12,
+      padding: 12,
+    },
+    cancellationTitle: {color: colors.title, fontSize: 12, fontWeight: '900'},
+    cancellationText: {color: colors.muted, fontSize: 11, marginTop: 5},
     paidLine: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 12 },
     paidText: { color: colors.success || '#16834A', fontSize: 11, fontWeight: '800' },
   });

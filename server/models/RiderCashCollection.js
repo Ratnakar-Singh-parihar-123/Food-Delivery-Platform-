@@ -14,6 +14,17 @@ const riderCashCollectionSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    vendorId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Vendor",
+      default: null,
+      index: true,
+    },
+    vendorType: {
+      type: String,
+      enum: ["vendor", "tiffinHouse"],
+      default: "vendor",
+    },
     amountPaise: { type: Number, min: 1, required: true },
     remittedAmountPaise: { type: Number, min: 0, default: 0 },
     status: {

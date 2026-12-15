@@ -9,6 +9,13 @@ const riderCashRemittanceSchema = new mongoose.Schema(
       index: true,
     },
     amountPaise: { type: Number, min: 1, required: true },
+    physicallyReceivedPaise: { type: Number, min: 0, default: null },
+    discrepancyPaise: { type: Number, min: 0, default: 0 },
+    discrepancyType: {
+      type: String,
+      enum: ["none", "short", "excess"],
+      default: "none",
+    },
     settlementMethod: {
       type: String,
       enum: ["cash", "razorpay"],

@@ -9,9 +9,17 @@ import React, {
 } from 'react';
 import { AppState } from 'react-native';
 import { getCustomerNotifications } from '../api/notificationsApi';
+import { useFeedback } from './FeedbackContext';
 import { socket } from '../services/socket';
-import { getCustomerToken } from '../utils/authStorage';
+import {
+  getCustomerToken,
+  subscribeToCustomerSession,
+} from '../utils/authStorage';
 import { normalizeCustomerNotification } from '../utils/notificationUtils';
+import {
+  initializeCustomerMessaging,
+  refreshCustomerPushTokenRegistration,
+} from '../services/firebaseMessaging';
 
 const NotificationBadgeContext = createContext(null);
 const NOTIFICATION_PAGE_SIZE = 100;
@@ -19,6 +27,7 @@ const NOTIFICATION_PAGE_SIZE = 100;
 const getNotificationPayload = response => response?.data || response;
 
 export function NotificationBadgeProvider({ children }) {
+  const { showInfo } = useFeedback();
   const [unreadCount, setUnreadCount] = useState(0);
   const unreadIds = useRef(new Set());
   const liveUnreadNotifications = useRef(new Map());
@@ -117,6 +126,38 @@ export function NotificationBadgeProvider({ children }) {
   }, []);
 
   useEffect(() => {
+    let activeSessionToken = null;
+    let messagingCleanup = null;
+    let sessionSequence = 0;
+    const syncMessagingSession = async token => {
+      if (token === activeSessionToken) return;
+      activeSessionToken = token;
+      const currentSequence = ++sessionSequence;
+      messagingCleanup?.();
+      messagingCleanup = null;
+      if (!token) return;
+      try {
+        const cleanup = await initializeCustomerMessaging(remoteMessage => {
+          refreshUnreadCount();
+          const title = remoteMessage?.notification?.title;
+          const message = remoteMessage?.notification?.body;
+          if (title || message) showInfo(title || 'FoodMitra', message || '');
+        });
+        if (currentSequence === sessionSequence) {
+          messagingCleanup = cleanup;
+        } else {
+          cleanup();
+        }
+      } catch (error) {
+        console.warn(
+          'Customer push notifications are unavailable:',
+          error?.code ||
+            (error?.message
+              ? `${error?.name || 'Error'}: ${String(error.message).slice(0, 120)}`
+              : error?.name || 'unknown error'),
+        );
+      }
+    };
     const handleNewNotification = payload => {
       const notification = normalizeCustomerNotification(payload);
       if (!notification) {
@@ -133,8 +174,17 @@ export function NotificationBadgeProvider({ children }) {
       refreshUnreadCount();
     };
     const handleAppStateChange = state => {
-      if (state === 'active') refreshUnreadCount();
+      if (state === 'active') {
+        refreshUnreadCount();
+        refreshCustomerPushTokenRegistration().catch(error => {
+          console.warn(
+            'Unable to refresh customer push registration:',
+            error?.code || error?.name || 'unknown error',
+          );
+        });
+      }
     };
+    const unsubscribeSession = subscribeToCustomerSession(syncMessagingSession);
 
     socket.on('notification:new', handleNewNotification);
     socket.on('connect', handleSocketConnect);
@@ -142,15 +192,24 @@ export function NotificationBadgeProvider({ children }) {
       'change',
       handleAppStateChange,
     );
+    getCustomerToken().then(syncMessagingSession).catch(error => {
+      console.warn(
+        'Unable to check customer messaging session:',
+        error?.message || 'storage error',
+      );
+    });
     refreshUnreadCount();
 
     return () => {
       requestSequence.current += 1;
+      sessionSequence += 1;
+      messagingCleanup?.();
+      unsubscribeSession();
       socket.off('notification:new', handleNewNotification);
       socket.off('connect', handleSocketConnect);
       appStateSubscription.remove();
     };
-  }, [refreshUnreadCount]);
+  }, [refreshUnreadCount, showInfo]);
 
   const value = useMemo(
     () => ({

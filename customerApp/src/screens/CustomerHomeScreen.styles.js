@@ -62,10 +62,89 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
     // ─── HEADER ──────────────────────────────────────────
     headerContainer: {
       paddingHorizontal: H_PAD,
-      paddingBottom: 12,
-      borderBottomLeftRadius: 22,
-      borderBottomRightRadius: 22,
+      paddingBottom: 18,
+      borderBottomLeftRadius: 28,
+      borderBottomRightRadius: 28,
       overflow: 'hidden',
+      position: 'relative',
+    },
+    heroOrbOne: {
+      position: 'absolute',
+      width: 210,
+      height: 210,
+      borderRadius: 105,
+      top: -65,
+      right: -55,
+      backgroundColor: isDark
+        ? 'rgba(255,138,50,0.10)'
+        : 'rgba(255,215,150,0.16)',
+    },
+    heroOrbTwo: {
+      position: 'absolute',
+      width: 150,
+      height: 150,
+      borderRadius: 75,
+      bottom: -45,
+      left: -35,
+      backgroundColor: isDark
+        ? 'rgba(255,107,0,0.08)'
+        : 'rgba(255,255,255,0.09)',
+    },
+    heroGreetingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 12,
+      marginBottom: 4,
+    },
+    heroGreetingText: {
+      fontSize: 20 * BASE,
+      fontWeight: '900',
+      color: '#FFFFFF',
+      letterSpacing: -0.45,
+    },
+    heroSubGreeting: {
+      fontSize: 12 * BASE,
+      fontWeight: '500',
+      color: 'rgba(255,255,255,0.82)',
+      marginTop: 2,
+    },
+    quickHubScroll: {
+      paddingHorizontal: H_PAD,
+      paddingTop: 14,
+      paddingBottom: 4,
+      gap: 10,
+    },
+    quickHubCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      borderRadius: 16,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      gap: 10,
+      ...softShadow(isDark, 1),
+    },
+    quickHubIconBox: {
+      width: 34,
+      height: 34,
+      borderRadius: 11,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    quickHubTitle: {
+      fontSize: 12.5 * BASE,
+      fontWeight: '800',
+      color: colors.title,
+      letterSpacing: -0.15,
+    },
+    quickHubSub: {
+      fontSize: 10.5 * BASE,
+      fontWeight: '500',
+      color: colors.muted,
+      marginTop: 1,
     },
     topHeaderRow: {
       flexDirection: 'row',

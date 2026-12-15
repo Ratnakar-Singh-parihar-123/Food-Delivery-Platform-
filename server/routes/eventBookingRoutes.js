@@ -19,6 +19,11 @@ import {
   protectVendor,
   requireApprovedVendor,
 } from "../middleware/vendorAuth.js";
+import {
+  requestEventCancellation,
+  processEventCancellationRefund,
+  requestEventCancellationByVendor,
+} from "../controllers/eventCancellationController.js";
 
 const router = express.Router();
 
@@ -26,6 +31,11 @@ router.get("/vendors/:vendorId/options", getPublicEventBookingOptions);
 
 router.post("/", protectCustomer, createCustomerEventBooking);
 router.get("/mine", protectCustomer, getCustomerEventBookings);
+router.patch(
+  "/:bookingId/cancel",
+  protectCustomer,
+  requestEventCancellation,
+);
 router.patch(
   "/:bookingId/quote/approve",
   protectCustomer,
@@ -75,6 +85,12 @@ router.patch(
   requireApprovedVendor,
   updateVendorEventBooking,
 );
+router.patch(
+  "/vendor/bookings/:bookingId/cancel",
+  protectVendor,
+  requireApprovedVendor,
+  requestEventCancellationByVendor,
+);
 
 router.get(
   "/admin",
@@ -93,6 +109,12 @@ router.patch(
   protectAdmin,
   requireAdminPermission("features:manage"),
   updateAdminEventBookingFeature,
+);
+router.post(
+  "/admin/:bookingId/refund/process",
+  protectAdmin,
+  requireAdminPermission("payments:manage"),
+  processEventCancellationRefund,
 );
 
 export default router;

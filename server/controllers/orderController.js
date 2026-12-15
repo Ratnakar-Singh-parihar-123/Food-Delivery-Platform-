@@ -13,6 +13,10 @@ import MenuItem from "../models/MenuItem.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import {
+  clearDevelopmentDeliveryOtp,
+  storeDevelopmentDeliveryOtp,
+} from "../utils/developmentOtp.js";
+import {
   calculateOrderFinancialSnapshot,
   getFinancialSettingsAt,
 } from "../services/financialConfigurationService.js";
@@ -47,6 +51,7 @@ import {
   isVendorServiceable,
   validateCoordinates,
 } from "../utils/geoUtils.js";
+import { getEffectiveCodStatus } from "../services/vendorOperationsService.js";
 
 // ─── Helper: Emit order update via socket to all parties ──
 // const emitOrderUpdate = (req, order) => {
@@ -284,10 +289,18 @@ export const placeOrder = asyncHandler(async (req, res) => {
   if (
     !vendor ||
     !vendor.isActive ||
+    vendor.isBlocked ||
     !vendor.isOnline ||
-    !vendor.acceptingOrders
+    !vendor.acceptingOrders ||
+    vendor.availabilityRestriction?.restricted
   ) {
     throw new ApiError(400, "Vendor is not available");
+  }
+  if (["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())) {
+    const cod = await getEffectiveCodStatus(vendor);
+    if (!cod.enabled) {
+      throw new ApiError(400, "Cash on delivery is not available for this vendor");
+    }
   }
   if (!vendor.address?.location?.coordinates) {
     throw new ApiError(400, "Vendor location not set");
@@ -378,6 +391,15 @@ export const placeOrder = asyncHandler(async (req, res) => {
     distanceKm: distance,
     serviceArea,
   });
+  if (["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())) {
+    const cod = await getEffectiveCodStatus(vendor);
+    if (
+      cod.maximumOrderPaise > 0 &&
+      Number(financials.grandTotalPaise || 0) > cod.maximumOrderPaise
+    ) {
+      throw new ApiError(400, "Order total exceeds the vendor COD limit");
+    }
+  }
   const acceptanceDeadlineAt = new Date(
     Date.now() +
       financialConfig.settings.vendorAcceptanceTimeoutMinutes * 60 * 1000,
@@ -1082,20 +1104,18 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
   const vendorId = req.user.id;
 
-  const order = await Order.findOne({ _id: orderId, vendor: vendorId });
+  let order = await Order.findOne({ _id: orderId, vendor: vendorId });
   if (!order) throw new ApiError(404, "Order not found");
   if (order.status !== "preparing") {
     throw new ApiError(400, "Order must be preparing before marking ready");
   }
 
   // ─── Generate Delivery OTP ──────────────────────────────
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const otp = String(crypto.randomInt(100000, 1000000));
   const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
+  const otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
   order.deliveryOTP = hashedOtp;
-  order.deliveryOTPExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 min
-
-  // 📱 Send OTP to customer (you can integrate SMS here)
-  console.log(`📱 Delivery OTP for Order ${order.orderNumber}: ${otp}`);
+  order.deliveryOTPExpires = otpExpiresAt;
 
   // ... बाकी code वैसा ही रहेगा (status update, rider assignment, etc.)
   await order.updateOrderStatus("ready_for_pickup");
@@ -1123,6 +1143,7 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
   }
 
   if (!order.parentOrderId) await order.save();
+  storeDevelopmentDeliveryOtp(order._id, otp, otpExpiresAt);
   emitOrderUpdate(req, order);
   if (assignedRider) {
     emitRiderAssignment(req, order, assignedRider);
@@ -1514,6 +1535,7 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
 
   if (!order.parentOrderId) await order.save();
   if (status === "delivered") {
+    clearDevelopmentDeliveryOtp(order._id);
     await recordRiderDeliveryEarning(order);
     await Rider.findByIdAndUpdate(riderId, {
       isAvailable: true,
@@ -2114,6 +2136,15 @@ export const createServiceArea = asyncHandler(async (req, res) => {
   if (latitude === undefined || longitude === undefined) {
     throw new ApiError(400, "Latitude and longitude are required");
   }
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  const radiusMetres = Number(radius ?? 5000);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new ApiError(400, "Latitude or longitude is invalid");
+  }
+  if (!Number.isSafeInteger(radiusMetres) || radiusMetres < 100 || radiusMetres > 50000) {
+    throw new ApiError(400, "radius must be between 100 and 50000 metres");
+  }
 
   const existing = await ServiceArea.findOne({
     name: { $regex: new RegExp(`^${name}$`, "i") },
@@ -2151,6 +2182,27 @@ export const updateServiceArea = asyncHandler(async (req, res) => {
 
   const area = await ServiceArea.findById(areaId);
   if (!area) throw new ApiError(404, "Service area not found");
+
+  if (updates.latitude !== undefined || updates.longitude !== undefined) {
+    const lat = Number(updates.latitude);
+    const lng = Number(updates.longitude);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      throw new ApiError(400, "Latitude or longitude is invalid");
+    }
+  }
+  if (updates.radius !== undefined) {
+    const radius = Number(updates.radius);
+    if (!Number.isSafeInteger(radius) || radius < 100 || radius > 50000) {
+      throw new ApiError(400, "radius must be between 100 and 50000 metres");
+    }
+  }
 
   if (updates.latitude !== undefined && updates.longitude !== undefined) {
     updates.location = {
@@ -2401,13 +2453,11 @@ export const vendorRespondOrder = asyncHandler(async (req, res) => {
     }
 
     // ─── ✅ Generate Delivery OTP ──────────────────────────────
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(crypto.randomInt(100000, 1000000));
     const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
+    const otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
     order.deliveryOTP = hashedOtp;
-    order.deliveryOTPExpires = new Date(Date.now() + 15 * 60 * 1000); // 15 min valid
-
-    // 📱 Log or send OTP to customer (SMS/notification integration)
-    console.log(`📱 Delivery OTP for Order ${order.orderNumber}: ${otp}`);
+    order.deliveryOTPExpires = otpExpiresAt;
 
     // ─── Mark order as ready ───────────────────────────────────
     await order.updateOrderStatus("ready_for_pickup");
@@ -2432,6 +2482,7 @@ export const vendorRespondOrder = asyncHandler(async (req, res) => {
     }
 
     if (!order.parentOrderId) await order.save();
+    storeDevelopmentDeliveryOtp(order._id, otp, otpExpiresAt);
     emitOrderUpdate(req, order);
     return res.json({
       success: true,
@@ -2487,6 +2538,7 @@ export const riderCompleteOrderWithOTP = asyncHandler(async (req, res) => {
     throw new ApiError(409, error.message);
   }
   await order.save();
+  clearDevelopmentDeliveryOtp(order._id);
   await recordRiderDeliveryEarning(order);
   await Rider.findByIdAndUpdate(riderId, {
     isAvailable: true,

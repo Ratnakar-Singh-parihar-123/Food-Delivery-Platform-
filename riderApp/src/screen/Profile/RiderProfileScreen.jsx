@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { getRiderProfile, clearToken } from '../../api/riderApi';
+import { RiderConfirmModal } from '../../components/RiderUI';
 
 const COLORS = {
   primary: '#FF6B35',
@@ -54,8 +55,7 @@ const MENU_GROUPS = [
         icon: 'document-text-outline',
         iconBg: '#EDE9FE',
         iconColor: '#7C3AED',
-        screen: 'RiderBankDetails',
-        screenParams: { tab: 'documents' },
+        screen: 'RiderDocuments',
       },
       {
         key: 'bank',
@@ -81,6 +81,24 @@ const MENU_GROUPS = [
         iconColor: '#D97706',
         screen: 'RiderSettings',
       },
+      {
+        key: 'notifications',
+        label: 'Notifications',
+        subLabel: 'Delivery and account alerts',
+        icon: 'notifications-outline',
+        iconBg: '#DBEAFE',
+        iconColor: '#2563EB',
+        screen: 'RiderNotifications',
+      },
+      {
+        key: 'support',
+        label: 'Help & Support',
+        subLabel: 'FAQs and issue reporting',
+        icon: 'headset-outline',
+        iconBg: '#EDE9FE',
+        iconColor: '#7C3AED',
+        screen: 'RiderSupport',
+      },
     ],
   },
 ];
@@ -89,6 +107,8 @@ export default function RiderProfileScreen({ navigation }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [logoutVisible, setLogoutVisible] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
 
   const fetchProfile = useCallback(async () => {
     try {
@@ -120,18 +140,18 @@ export default function RiderProfileScreen({ navigation }) {
     }`.toUpperCase();
   };
 
-  const handleLogout = async () => {
-    Alert.alert('Logout', 'Are you sure you want to log out of your account?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Logout',
-        style: 'destructive',
-        onPress: async () => {
-          await clearToken();
-          navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
-        },
-      },
-    ]);
+  const handleLogout = () => setLogoutVisible(true);
+
+  const confirmLogout = async () => {
+    try {
+      setLogoutBusy(true);
+      await clearToken();
+      navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
+    } catch (error) {
+      console.error('Logout error:', error);
+      setLogoutBusy(false);
+      Alert.alert('Could not log out', 'Please try again.');
+    }
   };
 
   if (loading && !refreshing) {
@@ -193,10 +213,10 @@ export default function RiderProfileScreen({ navigation }) {
               {profile?.firstName} {profile?.lastName}
             </Text>
             <Text style={styles.phone}>
-              {profile?.phone || '+91 9876543210'}
+              {profile?.phone || 'Phone not added'}
             </Text>
             <Text style={styles.email}>
-              {profile?.email || 'rider@partner.com'}
+              {profile?.email || 'Email not added'}
             </Text>
           </View>
         </LinearGradient>
@@ -208,7 +228,7 @@ export default function RiderProfileScreen({ navigation }) {
               <Ionicons name="bicycle-outline" size={18} color="#0284C7" />
             </View>
             <Text style={styles.statValue}>
-              {profile?.stats?.completedDeliveries || 0}
+              {profile?.stats?.completedDeliveries ?? '—'}
             </Text>
             <Text style={styles.statLabel}>Deliveries</Text>
           </View>
@@ -220,7 +240,7 @@ export default function RiderProfileScreen({ navigation }) {
               <Ionicons name="wallet-outline" size={18} color="#16A34A" />
             </View>
             <Text style={styles.statValue}>
-              ₹{profile?.earnings?.total || 0}
+              {profile?.earnings?.total != null ? `₹${profile.earnings.total}` : '—'}
             </Text>
             <Text style={styles.statLabel}>Earnings</Text>
           </View>
@@ -232,7 +252,7 @@ export default function RiderProfileScreen({ navigation }) {
               <Ionicons name="star-outline" size={18} color="#D97706" />
             </View>
             <Text style={styles.statValue}>
-              {profile?.rating?.average || '0.0'}
+              {profile?.rating?.average ?? '—'}
             </Text>
             <Text style={styles.statLabel}>Rating</Text>
           </View>
@@ -304,6 +324,16 @@ export default function RiderProfileScreen({ navigation }) {
         <Text style={styles.versionText}>App Version 2.4.0 (Rider Build)</Text>
         <View style={{ height: 40 }} />
       </ScrollView>
+      <RiderConfirmModal
+        visible={logoutVisible}
+        title="Log out of FoodMitra?"
+        message="You can sign back in anytime with your registered mobile number."
+        confirmLabel="Log out"
+        destructive
+        busy={logoutBusy}
+        onCancel={() => setLogoutVisible(false)}
+        onConfirm={confirmLogout}
+      />
     </SafeAreaView>
   );
 }

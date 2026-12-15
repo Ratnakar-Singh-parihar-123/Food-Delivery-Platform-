@@ -1,11 +1,14 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, FlatList, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Alert, FlatList, Image, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Asset} from 'react-native-image-picker';
 import {vendorCatalogApi, vendorImportApi} from '../../api/vendorApi';
+import {ImagePickerSheet} from '../../components/ImagePickerSheet';
 import StateView from '../common/StateView';
 import {AppButton} from '../../components/ui/AppButton';
 import {ScreenHeader} from '../../components/ui/ScreenHeader';
 import {Surface} from '../../components/ui/Surface';
 import {Skeleton} from '../../components/ui/Skeleton';
+import {resolveOrderItemImage} from '../../utils/orderPresentation';
 import {colors, radii, spacing} from '../../theme/tokens';
 
 type ItemDraft = {
@@ -16,6 +19,7 @@ type ItemDraft = {
   categoryKind: 'vendor' | 'global' | '';
   selected: boolean;
   isVeg: boolean | null;
+  preparationTime: string;
   variants: Array<{name: string; price: string}>;
   addOns: Array<{name: string; price: string}>;
 };
@@ -28,9 +32,25 @@ const draftFor = (item: any): ItemDraft => ({
   categoryKind: item.categoryKind || '',
   selected: Boolean(item.selected),
   isVeg: typeof item.isVeg === 'boolean' ? item.isVeg : null,
+  preparationTime: item.preparationTime === null || item.preparationTime === undefined ? '' : String(item.preparationTime),
   variants: (item.variants || []).map((entry: any) => ({name: entry.name || '', price: String(entry.price ?? '')})),
   addOns: (item.addOns || []).map((entry: any) => ({name: entry.name || '', price: String(entry.price ?? '')})),
 });
+
+function ItemImagePreview({uri}: {uri: string | null}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => setFailed(false), [uri]);
+
+  if (!uri || failed) {
+    return (
+      <View style={[styles.itemImage, styles.imagePlaceholder]}>
+        <Text style={styles.imagePlaceholderText}>Add item image</Text>
+      </View>
+    );
+  }
+  return <Image source={{uri}} style={styles.itemImage} resizeMode="cover" onError={() => setFailed(true)} />;
+}
 
 export default function ImportDetailScreen({route, navigation}: any) {
   const {importId} = route.params;
@@ -44,6 +64,8 @@ export default function ImportDetailScreen({route, navigation}: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [imagePickerItemId, setImagePickerItemId] = useState<string | null>(null);
+  const [imageUploadProgress, setImageUploadProgress] = useState(0);
 
   const load = useCallback(async () => {
     setError('');
@@ -101,6 +123,15 @@ export default function ImportDetailScreen({route, navigation}: any) {
       Alert.alert('Category required', 'Select a FoodMitra category before approving this item.');
       return;
     }
+    if (
+      draft.preparationTime &&
+      (!Number.isInteger(Number(draft.preparationTime)) ||
+        Number(draft.preparationTime) < 1 ||
+        Number(draft.preparationTime) > 1440)
+    ) {
+      Alert.alert('Invalid making time', 'Enter a whole number from 1 to 1440 minutes or leave it empty.');
+      return;
+    }
     const invalidEntries = [...draft.variants, ...draft.addOns].some(entry =>
       !entry.name.trim() ||
       entry.name.length > 60 ||
@@ -120,6 +151,7 @@ export default function ImportDetailScreen({route, navigation}: any) {
         ...(draft.categoryId ? {categoryId: draft.categoryId, categoryKind: draft.categoryKind} : {}),
         selected: draft.selected || approve,
         isVeg: draft.isVeg,
+        preparationTime: draft.preparationTime === '' ? null : Number(draft.preparationTime),
         variants: draft.variants.map(entry => ({name: entry.name.trim(), price: Number(entry.price)})),
         addOns: draft.addOns.map(entry => ({name: entry.name.trim(), price: Number(entry.price)})),
       };
@@ -129,6 +161,63 @@ export default function ImportDetailScreen({route, navigation}: any) {
     } catch (err: any) {
       Alert.alert('Unable to save extracted item', err?.message || 'The server rejected this item');
       await load();
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const uploadItemImage = async (itemId: string, asset: Asset) => {
+    if (!asset.uri) {
+      Alert.alert('Image unavailable', 'Choose another photo and try again.');
+      return;
+    }
+    const providedExtension = (asset.fileName || '').match(/\.[^.]+$/)?.[0].toLowerCase() || '';
+    const mimeByExtension: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+    };
+    const extensionByMime: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const type = asset.type || mimeByExtension[providedExtension] || '';
+    const extension = providedExtension || extensionByMime[type] || '';
+    const fileName = providedExtension ? asset.fileName || `menu-item${extension}` : `menu-item${extension}`;
+    if (!extension || !mimeByExtension[extension] || type !== mimeByExtension[extension]) {
+      Alert.alert('Unsupported image', 'Choose a JPG, PNG, or WEBP image with a matching file type.');
+      return;
+    }
+    if (typeof asset.fileSize === 'number' && asset.fileSize > 5 * 1024 * 1024) {
+      Alert.alert('Image too large', 'Choose an image smaller than 5 MB.');
+      return;
+    }
+
+    const form = new FormData();
+    form.append('image', {uri: asset.uri, type, name: fileName} as any);
+    setBusy(`image-${itemId}`);
+    setImageUploadProgress(0);
+    try {
+      await vendorImportApi.uploadItemImage(importId, itemId, form, setImageUploadProgress);
+      await load();
+    } catch (err: any) {
+      Alert.alert('Image upload failed', err?.message || 'The server rejected this image');
+    } finally {
+      setBusy('');
+      setImageUploadProgress(0);
+      setImagePickerItemId(null);
+    }
+  };
+
+  const removeItemImage = async (item: any) => {
+    setBusy(`image-${item._id}`);
+    try {
+      await vendorImportApi.updateItem(importId, item._id, {removeImage: true});
+      await load();
+    } catch (err: any) {
+      Alert.alert('Unable to remove image', err?.message || 'The server rejected this change');
     } finally {
       setBusy('');
     }
@@ -260,6 +349,14 @@ export default function ImportDetailScreen({route, navigation}: any) {
 
   const isEditable = ['review_ready', 'partially_imported', 'imported'].includes(job?.status);
   const itemCount = job?.items?.length || 0;
+  const results = {
+    detected: Number(job?.results?.detected ?? itemCount + Number(job?.skippedCount || 0)),
+    saved: Number(job?.results?.saved ?? (job?.items || []).filter((item: any) => item.imported).length),
+    drafts: Number(job?.results?.drafts ?? (job?.items || []).filter((item: any) =>
+      !item.imported && (!(Number(item.price) > 0) || !item.categoryId),
+    ).length),
+    skipped: Number(job?.results?.skipped ?? job?.skippedCount ?? 0),
+  };
   const approvedSelectedCount = (job?.items || []).filter((item: any) => item.selected && item.approved && !item.imported).length;
   const selectedCount = (job?.items || []).filter((item: any) => item.selected && !item.imported).length;
   const availableCategories = [
@@ -277,9 +374,13 @@ export default function ImportDetailScreen({route, navigation}: any) {
       />
       <Surface style={styles.summary}>
         <Text style={styles.status}>{String(job?.status || 'unknown').replaceAll('_', ' ')}</Text>
-        <Text style={styles.meta}>{itemCount} items · {Number(job?.progress || 0)}% complete</Text>
+        <Text style={styles.meta}>{results.detected} detected · {results.saved} saved · {results.drafts} drafts · {results.skipped} skipped</Text>
+        <Text style={styles.meta}>{Number(job?.progress || 0)}% complete</Text>
         {!!job?.processingMessage && <Text style={styles.meta}>{job.processingMessage}</Text>}
         {!!job?.errorMessage && <Text style={styles.error}>{job.errorMessage}</Text>}
+        {(job?.skippedReasons || []).map((reason: string, index: number) => (
+          <Text key={`skip-${index}`} style={styles.error}>{reason}</Text>
+        ))}
         {job?.status === 'failed' && <AppButton title="Retry processing" icon="refresh-outline" loading={busy === 'retry'} onPress={retry} style={styles.retry} />}
       </Surface>
       {isEditable && (
@@ -302,6 +403,9 @@ export default function ImportDetailScreen({route, navigation}: any) {
               return <TouchableOpacity key={`bulk-${category.kind}-${category._id}`} style={[styles.categoryChip, selected && styles.categoryChipSelected]} onPress={() => setBulkCategory({id: String(category._id), kind: category.kind})}><Text style={[styles.categoryText, selected && styles.categoryTextSelected]}>{category.name}</Text></TouchableOpacity>;
             })}
           </ScrollView>
+          {selectedCount > 0 && !bulkCategory && (
+            <Text style={styles.missingField}>Choose a category to assign before importing the selected items.</Text>
+          )}
           <TouchableOpacity
             style={[styles.bulkAction, (!bulkCategory || !selectedCount || busy) && styles.disabled]}
             disabled={!bulkCategory || !selectedCount || Boolean(busy)}
@@ -325,7 +429,7 @@ export default function ImportDetailScreen({route, navigation}: any) {
           return (
             <Surface style={styles.itemCard}>
               <View style={styles.itemHeader}>
-                <View style={{flex: 1}}>
+                <View style={styles.itemHeaderCopy}>
                   <Text style={styles.itemTitle}>{item.name || 'Unnamed extracted item'}</Text>
                   <Text style={styles.meta}>{item.reviewStatus?.replaceAll('_', ' ') || 'review required'}{item.imported ? ' · imported' : ''}</Text>
                 </View>
@@ -338,15 +442,54 @@ export default function ImportDetailScreen({route, navigation}: any) {
                   <TextInput style={styles.input} value={draft.name} onChangeText={value => updateDraft(item._id, {name: value})} placeholder="Item name" maxLength={120} />
                   <TextInput style={[styles.input, styles.description]} value={draft.description} onChangeText={value => updateDraft(item._id, {description: value})} placeholder="Description" multiline maxLength={500} />
                   <TextInput style={styles.input} value={draft.price} onChangeText={value => updateDraft(item._id, {price: value})} placeholder="Price (₹)" keyboardType="decimal-pad" />
+                  <TextInput style={styles.input} value={draft.preparationTime} onChangeText={value => updateDraft(item._id, {preparationTime: value})} placeholder="Add making time (minutes)" keyboardType="number-pad" />
+                  {!draft.preparationTime && <Text style={styles.missingField}>Making time not provided · optional</Text>}
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryList}>
                     {itemCategories.map(category => {
                       const selected = draft.categoryId === String(category._id) && draft.categoryKind === category.kind;
                       return <TouchableOpacity key={`${category.kind}-${category._id}`} style={[styles.categoryChip, selected && styles.categoryChipSelected]} onPress={() => updateDraft(item._id, {categoryId: String(category._id), categoryKind: category.kind})}><Text style={[styles.categoryText, selected && styles.categoryTextSelected]}>{category.name}</Text></TouchableOpacity>;
                     })}
                   </ScrollView>
+                  <View style={styles.imageRow}>
+                    <ItemImagePreview uri={resolveOrderItemImage({image: item.image})} />
+                    <View style={styles.imageActions}>
+                      <Text style={styles.entryTitle}>Item image</Text>
+                      <AppButton
+                        title={busy === `image-${item._id}` ? 'Uploading…' : item.image ? 'Replace image' : 'Add image'}
+                        icon="image-outline"
+                        variant="secondary"
+                        disabled={Boolean(busy)}
+                        onPress={() => setImagePickerItemId(item._id)}
+                        style={styles.imageButton}
+                      />
+                      {!!item.image && (
+                        <TouchableOpacity disabled={Boolean(busy)} onPress={() => removeItemImage(item)}>
+                          <Text style={styles.entryRemoveImage}>Remove image</Text>
+                        </TouchableOpacity>
+                      )}
+                      {busy === `image-${item._id}` && (
+                        <Text style={styles.meta}>
+                          {imageUploadProgress > 0 ? `Uploading ${Math.round(imageUploadProgress * 100)}%` : 'Uploading image…'}
+                        </Text>
+                      )}
+                    </View>
+                  </View>
                   <View style={styles.dietaryRow}>
-                    <Text style={styles.meta}>Vegetarian</Text>
-                    <Switch value={draft.isVeg === true} trackColor={{false: colors.line, true: colors.brand}} thumbColor={colors.white} onValueChange={value => updateDraft(item._id, {isVeg: value})} accessibilityLabel={`Mark ${item.name} vegetarian`} />
+                    <Text style={styles.meta}>Dietary type</Text>
+                    <View style={styles.dietaryChoices}>
+                      {([
+                        {value: null, label: 'Not set'},
+                        {value: true, label: 'Veg'},
+                        {value: false, label: 'Non-veg'},
+                      ] as const).map(option => (
+                        <TouchableOpacity
+                          key={option.label}
+                          style={[styles.dietaryChoice, draft.isVeg === option.value && styles.dietaryChoiceActive]}
+                          onPress={() => updateDraft(item._id, {isVeg: option.value})}>
+                          <Text style={[styles.dietaryChoiceText, draft.isVeg === option.value && styles.dietaryChoiceTextActive]}>{option.label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
                   </View>
                   <View style={styles.entrySection}>
                     <View style={styles.entryHeader}>
@@ -396,6 +539,16 @@ export default function ImportDetailScreen({route, navigation}: any) {
           style={styles.commit}
         />
       )}
+      <ImagePickerSheet
+        visible={Boolean(imagePickerItemId)}
+        title="Menu item image"
+        onClose={() => setImagePickerItemId(null)}
+        onSelected={assets => {
+          if (imagePickerItemId && assets[0]) {
+            uploadItemImage(imagePickerItemId, assets[0]);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -422,6 +575,7 @@ const styles = StyleSheet.create({
   categoryAddText: {color: colors.white, fontWeight: '800'},
   itemCard: {marginBottom: spacing.sm},
   itemHeader: {alignItems: 'center', flexDirection: 'row'},
+  itemHeaderCopy: {flex: 1},
   itemTitle: {color: colors.text, fontSize: 15, fontWeight: '900'},
   input: {backgroundColor: colors.surfaceMuted, borderColor: colors.line, borderRadius: radii.md, borderWidth: 1, color: colors.text, marginTop: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md},
   description: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
@@ -431,6 +585,19 @@ const styles = StyleSheet.create({
   categoryText: {color: colors.textSecondary, fontSize: 11},
   categoryTextSelected: {color: colors.brand, fontWeight: '900'},
   dietaryRow: {alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.xs, minHeight: 46},
+  dietaryChoices: {flexDirection: 'row', gap: spacing.xxs},
+  dietaryChoice: {backgroundColor: colors.canvas, borderColor: colors.line, borderRadius: radii.pill, borderWidth: 1, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs},
+  dietaryChoiceActive: {backgroundColor: colors.brandSoft, borderColor: colors.brand},
+  dietaryChoiceText: {color: colors.textSecondary, fontSize: 10, fontWeight: '700'},
+  dietaryChoiceTextActive: {color: colors.brand, fontWeight: '900'},
+  imageRow: {alignItems: 'center', flexDirection: 'row', gap: spacing.md, marginTop: spacing.md},
+  imageActions: {flex: 1, minWidth: 0},
+  itemImage: {backgroundColor: colors.surfaceMuted, borderRadius: radii.md, height: 88, width: 100},
+  imagePlaceholder: {alignItems: 'center', justifyContent: 'center', padding: spacing.xs},
+  imagePlaceholderText: {color: colors.textTertiary, fontSize: 10, textAlign: 'center'},
+  imageButton: {alignSelf: 'flex-start', marginTop: spacing.xs},
+  entryRemoveImage: {color: colors.danger, fontSize: 11, fontWeight: '800', marginTop: spacing.xs},
+  missingField: {color: colors.textTertiary, fontSize: 10, marginTop: spacing.xxs},
   entrySection: {backgroundColor: colors.canvas, borderColor: colors.line, borderRadius: radii.md, borderWidth: 1, marginTop: spacing.sm, padding: spacing.sm},
   entryHeader: {alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', minHeight: 36},
   entryTitle: {color: colors.text, fontSize: 12, fontWeight: '900'},

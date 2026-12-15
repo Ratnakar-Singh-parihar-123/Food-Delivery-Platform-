@@ -1,47 +1,104 @@
 # FoodMitra documentation
 
-FoodMitra is a multi-client food ordering and local food-services platform. This folder documents the implementation present in this repository; a screen or route is not considered complete merely because it appears in a UI.
+This index documents implementation present in the repository. It is not a feature-completeness promise for external providers or deployments.
 
-## Documentation map
+## Platform
 
-- [Phase 0 system architecture audit](./SYSTEM_ARCHITECTURE.md) - repository baseline, implemented capabilities, and upgrade gaps.
-- [GPS and reverse geocoding](./GPS_AND_REVERSE_GEOCODING.md) - Phase 1 location and serviceability contract.
-- [Vendor Web Panel](./VENDOR_WEB_PANEL.md) - dashboard, navigation, API contracts, and current feature availability.
-- [Project architecture](./PROJECT_ARCHITECTURE.md) — clients, backend, integrations, and data flow.
-- [Booking flows](./BOOKING_FLOWS.md) — food orders, table reservations, event bookings, and Tiffin House operations.
-- [Admin panel](./ADMIN_PANEL.md) — Admin modules, permissions, and implementation gaps.
-- [Vendor guide](./VENDOR_GUIDE.md) — restaurant/vendor workflows and restrictions.
-- [Customer guide](./CUSTOMER_GUIDE.md) — customer app workflows.
-- [API reference](./API_REFERENCE.md) — implemented server routes, mounted under `/api/2026`.
-- [Database schema](./DATABASE_SCHEMA.md) — models, relationships, key fields, and indexes.
-- [Payment and financial flows](./PAYMENT_AND_FINANCIAL_FLOWS.md) — Razorpay, snapshots, refunds, commissions, and settlements.
-- [Payment flow](./PAYMENT_FLOW.md) — payment verification, webhook lifecycle, fee accounting, and provider limitations.
-- [Vendor settlements](./VENDOR_SETTLEMENTS.md) — Route eligibility, payment-bound transfers, retries, reconciliation, and ledger entries.
-- [Setup and deployment](./SETUP_AND_DEPLOYMENT.md) — local setup, environment names, builds, and deployment cautions.
-- [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md) — observed test/build results and what remains unverified.
+- [Project overview](./PROJECT_OVERVIEW.md)
+- [System architecture](./SYSTEM_ARCHITECTURE.md)
+- [Database schema](./DATABASE_SCHEMA.md)
+- [Database relationships](./DATABASE_RELATIONSHIPS.md)
+- [API documentation](./API_DOCUMENTATION.md)
+- [API route reference](./API_REFERENCE.md)
+- [Authentication and authorization](./AUTHENTICATION_AND_AUTHORIZATION.md)
+- [Security guidelines](./SECURITY_GUIDELINES.md)
+- [Environment variables](./ENVIRONMENT_VARIABLES.md)
+- [Installation and setup](./INSTALLATION_AND_SETUP.md)
+- [Deployment guide](./DEPLOYMENT_GUIDE.md)
+- [Changelog](./CHANGELOG.md)
 
-## Repository map
+## Existing implementation guides
 
-```text
-customerApp/             Customer React Native / Expo app
-riderApp/                Delivery partner React Native app
-FoodMitraHouseTiffin/     House Tiffin partner React Native app
-web-panel/               Public website, Admin panel, and Vendor panel
-server/                  Express API, MongoDB models, uploads, tests
-docs/                    This documentation set
-```
+- [Project architecture](./PROJECT_ARCHITECTURE.md)
+- [Vendor web panel](./VENDOR_WEB_PANEL.md)
+- [Vendor mobile app](./VENDOR_MOBILE_APP.md)
+- [Admin panel](./ADMIN_PANEL.md)
+- [Customer guide](./CUSTOMER_GUIDE.md)
+- [Vendor guide](./VENDOR_GUIDE.md)
+- [COD workflow](./RIDER_COD_WORKFLOW.md)
+- [Payment flows](./PAYMENT_AND_FINANCIAL_FLOWS.md)
+- [Vendor settlements](./VENDOR_SETTLEMENTS.md)
+- [Booking flows](./BOOKING_FLOWS.md)
+- [Setup and deployment](./SETUP_AND_DEPLOYMENT.md)
+- [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md)
 
-Each package has its own `package.json`; there is no root package/workspace command. See the app-specific setup sections in [Setup and deployment](./SETUP_AND_DEPLOYMENT.md).
+## Admin
 
-## Local development at a glance
+- [Admin panel guide](./admin/ADMIN_PANEL_GUIDE.md)
+- [Vendor management](./admin/VENDOR_MANAGEMENT.md)
+- [Registration fee management](./admin/REGISTRATION_FEE_MANAGEMENT.md)
+- [Service area management](./admin/SERVICE_AREA_MANAGEMENT.md)
+- [COD reconciliation](./admin/COD_RECONCILIATION.md)
+- [Vendor settlements](./admin/VENDOR_SETTLEMENTS.md)
+- [Audit logs](./admin/AUDIT_LOGS.md)
+- [Reports and analytics](./admin/REPORTS_AND_ANALYTICS.md)
 
-1. Configure backend variables using the names in [`server/.env.example`](../server/.env.example). Do not commit local `.env` files.
-2. Start MongoDB, then run `cd server && npm install && npm run dev`.
-3. Configure the relevant client API/socket URLs without putting secrets in client bundles.
-4. Run each client from its own directory. Backend and client commands are documented in [Setup and deployment](./SETUP_AND_DEPLOYMENT.md).
+## Vendor
 
-The API is mounted at `/api/2026`; the backend serves local uploads under `/uploads`. A production deployment must provide durable storage for those files or migrate them using an approved storage design.
+- [Vendor panel guide](./vendor/VENDOR_PANEL_GUIDE.md)
+- [Vendor registration](./vendor/VENDOR_REGISTRATION.md)
+- [Vendor payment guide](./vendor/VENDOR_PAYMENT_GUIDE.md)
+- [Online/offline management](./vendor/ONLINE_OFFLINE_MANAGEMENT.md)
+- [Gallery and image uploads](./vendor/GALLERY_AND_IMAGE_UPLOADS.md)
+- [Service area guide](./vendor/SERVICE_AREA_GUIDE.md)
+- [Bakery packages](./vendor/BAKERY_PACKAGES.md)
+- [Booking management](./vendor/BOOKING_MANAGEMENT.md)
 
-## Quality and verification notes
+## Rider
 
-The tests and builds recorded here are local checks only. They do not prove successful external payment, deployed-file persistence, MongoDB production behavior, or device-level visual quality. The exact pass/fail/blocked status is maintained in [Testing and known issues](./TESTING_AND_KNOWN_ISSUES.md).
+- [Rider COD collection](./rider/RIDER_COD_COLLECTION.md)
+- [Cash handover workflow](./rider/CASH_HANDOVER_WORKFLOW.md)
+- [Rider financial ledger](./rider/RIDER_FINANCIAL_LEDGER.md)
+
+## Finance
+
+- [Financial architecture](./finance/FINANCIAL_ARCHITECTURE.md)
+- [COD ledger](./finance/COD_LEDGER.md)
+- [Payment flow](./finance/PAYMENT_FLOW.md)
+- [Commission calculation](./finance/COMMISSION_CALCULATION.md)
+- [Vendor payable calculation](./finance/VENDOR_PAYABLE_CALCULATION.md)
+- [Reconciliation rules](./finance/RECONCILIATION_RULES.md)
+- [Refund and reversal workflow](./finance/REFUND_AND_REVERSAL_WORKFLOW.md)
+
+## Workflows
+
+- [Vendor registration flow](./workflows/VENDOR_REGISTRATION_FLOW.md)
+- [Order lifecycle](./workflows/ORDER_LIFECYCLE.md)
+- [Bakery and celebration booking flow](./workflows/BAKERY_BOOKING_FLOW.md)
+- [COD cash flow](./workflows/COD_CASH_FLOW.md)
+- [Serviceability flow](./workflows/SERVICEABILITY_FLOW.md)
+- [Image upload flow](./workflows/IMAGE_UPLOAD_FLOW.md)
+
+## Testing
+
+- [Testing strategy](./testing/TESTING_STRATEGY.md)
+- [Test cases](./testing/TEST_CASES.md)
+- [API testing](./testing/API_TESTING.md)
+- [Financial testing](./testing/FINANCIAL_TESTING.md)
+- [Security testing](./testing/SECURITY_TESTING.md)
+- [Regression testing](./testing/REGRESSION_TESTING.md)
+- [Implementation status](./testing/IMPLEMENTATION_STATUS.md)
+- [Post-implementation audit](./testing/POST_IMPLEMENTATION_AUDIT.md)
+- [Final UI implementation matrix](./testing/FINAL_UI_IMPLEMENTATION_MATRIX.md)
+- [Production readiness audit](./production-readiness/FINAL_AUDIT_REPORT.md)
+- [Financial reconciliation report](./production-readiness/FINANCIAL_RECONCILIATION.md)
+- [Security audit](./production-readiness/SECURITY_AUDIT.md)
+- [Release checklist](./production-readiness/RELEASE_CHECKLIST.md)
+- [Known limitations](./production-readiness/KNOWN_LIMITATIONS.md)
+
+## Verification principles
+
+- No secret or private key belongs in documentation.
+- No live provider result is inferred from code or mocks.
+- No unimplemented registration-fee or waiver workflow is described as available.
+- Source route/model files remain authoritative when implementation changes.

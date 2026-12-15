@@ -19,9 +19,11 @@ import { format } from 'date-fns';
 import OrderDetailsModal from './OrderDetailsModal';
 import { getCustomerOrders, reorder, cancelOrder } from '../api/customerApi';
 import { useOrderBadge } from '../context/OrderBadgeContext.jsx';
+import { useFeedback } from '../context/FeedbackContext';
 import { useAppTheme } from '../theme/ThemeContext';
 import EmptyState from '../components/EmptyState';
 import ImageWithFallback from '../components/common/ImageWithFallback';
+import { PulseDot, ScalePressable } from '../components/common/MotionPrimitives';
 import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
 import { getOrderCardSummary } from '../utils/orderSummary';
 
@@ -116,6 +118,7 @@ function AnimatedOrderCard({ children, index }) {
 
 export default function OrdersScreen({ navigation }) {
   const { colors, isDark } = useAppTheme();
+  const { showSuccess, showError } = useFeedback();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [ordersByType, setOrdersByType] = useState({ Current: [], Past: [] });
   const [totalsByType, setTotalsByType] = useState({ Current: 0, Past: 0 });
@@ -255,9 +258,9 @@ export default function OrdersScreen({ navigation }) {
       await reorder(orderId);
       await Promise.all([fetchOrders('Current'), fetchOrders('Past')]);
       closeOrderDetails();
-      Alert.alert('Order Placed', 'Your reorder has been placed successfully!');
+      showSuccess('Order placed', 'Your reorder has been placed successfully.');
     } catch (err) {
-      Alert.alert('Error', 'Unable to reorder. Please try again.');
+      showError('Reorder failed', 'Unable to reorder. Please try again.');
     }
   };
 
@@ -266,9 +269,9 @@ export default function OrdersScreen({ navigation }) {
       await cancelOrder(orderId, reason);
       await Promise.all([fetchOrders('Current'), fetchOrders('Past')]);
       closeOrderDetails();
-      Alert.alert('Order Cancelled', 'Your order was cancelled successfully.');
+      showSuccess('Order cancelled', 'Your order has been cancelled.');
     } catch (err) {
-      Alert.alert('Error', 'Failed to cancel order.');
+      showError('Cancellation failed', 'Could not cancel this order.');
     }
   };
 
@@ -503,12 +506,20 @@ export default function OrdersScreen({ navigation }) {
                     <View
                       style={[styles.statusPill, { backgroundColor: badge.bg }]}
                     >
-                      <Ionicons
-                        name={badge.icon}
-                        size={12}
-                        color={badge.text}
-                        style={{ marginRight: 3 }}
-                      />
+                      {isActive ? (
+                        <PulseDot
+                          color={badge.text}
+                          size={5}
+                          style={{ marginRight: 4 }}
+                        />
+                      ) : (
+                        <Ionicons
+                          name={badge.icon}
+                          size={12}
+                          color={badge.text}
+                          style={{ marginRight: 3 }}
+                        />
+                      )}
                       <AppText style={[styles.statusText, { color: badge.text }]}>
                         {badge.label}
                       </AppText>
@@ -565,16 +576,16 @@ export default function OrdersScreen({ navigation }) {
                     </View>
 
                     <View style={styles.cardActions}>
-                      <Pressable
+                      <ScalePressable
                         accessibilityRole="button"
                         onPress={() => openOrderDetails(order)}
                         style={styles.detailsBtn}
                       >
                         <AppText style={styles.detailsBtnText}>Details</AppText>
-                      </Pressable>
+                      </ScalePressable>
 
                       {isActive ? (
-                        <Pressable
+                        <ScalePressable
                           accessibilityRole="button"
                           onPress={() => openTrackOrder(order)}
                           style={styles.trackBtn}
@@ -586,9 +597,9 @@ export default function OrdersScreen({ navigation }) {
                             style={{ marginRight: 4 }}
                           />
                           <AppText style={styles.trackBtnText}>Track Order</AppText>
-                        </Pressable>
+                        </ScalePressable>
                       ) : (
-                        <Pressable
+                        <ScalePressable
                           accessibilityRole="button"
                           onPress={() => handleReorder(order._id)}
                           style={styles.reorderBtn}
@@ -600,7 +611,7 @@ export default function OrdersScreen({ navigation }) {
                             style={{ marginRight: 4 }}
                           />
                           <AppText style={styles.reorderBtnText}>Reorder</AppText>
-                        </Pressable>
+                        </ScalePressable>
                       )}
                     </View>
                   </View>
@@ -618,7 +629,9 @@ export default function OrdersScreen({ navigation }) {
                 : 'Your delivered and past orders will be listed here.'
             }
             buttonText="Explore Kitchens"
-            onButtonPress={() => navigation.navigate('Home')}
+            onButtonPress={() =>
+              navigation.navigate('MainTabs', { screen: 'Home' })
+            }
           />
         )}
 

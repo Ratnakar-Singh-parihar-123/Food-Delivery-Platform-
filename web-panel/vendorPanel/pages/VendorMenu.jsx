@@ -1,9 +1,8 @@
-import React, {
+import {
   useState,
   useEffect,
   useCallback,
   useMemo,
-  useRef,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -128,7 +127,7 @@ function ItemFormModal({
     price: "",
     image: null,
     isAvailable: true,
-    preparationTime: 15,
+    preparationTime: "",
     isVeg: "",
   });
 
@@ -222,7 +221,7 @@ function ItemFormModal({
         price: item.price !== undefined ? String(item.price) : "",
         image: null,
         isAvailable: item.isAvailable !== undefined ? item.isAvailable : true,
-        preparationTime: item.preparationTime || 15,
+        preparationTime: item.preparationTime == null ? "" : String(item.preparationTime),
         isVeg:
           typeof item.isVeg === "boolean" ? String(item.isVeg) : "",
       });
@@ -250,7 +249,7 @@ function ItemFormModal({
         price: "",
         image: null,
         isAvailable: true,
-        preparationTime: 15,
+        preparationTime: "",
         isVeg: "",
       });
       setAddOns([]);
@@ -465,7 +464,7 @@ function ItemFormModal({
       }
       submitData.append("price", parseFloat(formData.price));
       submitData.append("isAvailable", formData.isAvailable);
-      submitData.append("preparationTime", formData.preparationTime || 15);
+      submitData.append("preparationTime", formData.preparationTime ?? "");
       submitData.append("isVeg", formData.isVeg);
       submitData.append(
         "addOns",
@@ -814,7 +813,7 @@ function ItemFormModal({
 
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                Prep Time (mins)
+                Prep Time (mins, optional)
               </label>
               <div className="relative">
                 <input
@@ -824,7 +823,7 @@ function ItemFormModal({
                   max="120"
                   value={formData.preparationTime}
                   onChange={handleChange}
-                  placeholder="15"
+                  placeholder="Optional"
                   className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition"
                 />
                 <Clock className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
@@ -1572,7 +1571,7 @@ export default function VendorMenu() {
                     <td className="py-3 text-slate-500">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="w-3 h-3 text-slate-400" />
-                        {item.preparationTime || 15} mins
+                        {item.preparationTime ? `${item.preparationTime} mins` : "Not provided"}
                       </span>
                     </td>
 

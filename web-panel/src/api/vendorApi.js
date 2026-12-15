@@ -139,6 +139,31 @@ export const getVendorSettlementSummaryApi = async () => {
   return response.data;
 };
 
+export const getVendorOperationsPreferencesApi = async () => {
+  const response = await api.get("/vendors/panel/operations/preferences");
+  return response.data;
+};
+
+export const updateVendorSettlementPreferenceApi = async (frequency) => {
+  const response = await api.patch("/vendors/panel/operations/settlement-preference", { frequency });
+  return response.data;
+};
+
+export const getVendorSupportTicketsApi = async () => {
+  const response = await api.get("/vendors/panel/support/tickets");
+  return response.data;
+};
+
+export const createVendorSupportTicketApi = async (payload) => {
+  const response = await api.post("/vendors/panel/support/tickets", payload);
+  return response.data;
+};
+
+export const getVendorCodLedgerApi = async (params = {}) => {
+  const response = await api.get("/vendors/cod", { params });
+  return response.data;
+};
+
 export const getVendorEventSettlementsApi = async () => {
   const response = await api.get("/vendors/panel/settlements/events");
   return response.data;

@@ -64,15 +64,6 @@ export default function RiderTrackMap() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // ─── Debug Alert ──────────────────────────────────
-    Alert.alert(
-      '📍 Received Coords',
-      `Vendor: ${JSON.stringify(vendor)}\nCustomer: ${JSON.stringify(
-        customer,
-      )}`,
-      [{ text: 'OK' }],
-    );
-
     if (!hasVendor && !hasCustomer) {
       Alert.alert('Error', 'No location data available');
       navigation.goBack();
@@ -102,6 +93,7 @@ export default function RiderTrackMap() {
     });
 
     setLoading(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (loading) {

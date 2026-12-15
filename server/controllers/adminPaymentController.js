@@ -7,6 +7,7 @@ import RiderPayout from "../models/RiderPayout.js";
 import Rider from "../models/rider.js";
 import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
+import VendorCodLedger from "../models/VendorCodLedger.js";
 import FinancialLedger from "../models/FinancialLedger.js";
 import EventBooking from "../models/EventBooking.js";
 import EventSettlement from "../models/EventSettlement.js";
@@ -14,6 +15,7 @@ import Refund from "../models/Refund.js";
 import Order from "../models/order.js";
 import Vendor from "../models/vendor.js";
 import TiffinHouse from "../models/TiffinHouse.js";
+import WeeklyVendorSettlement from "../models/WeeklyVendorSettlement.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import {
   createRefundRequest,
@@ -31,6 +33,15 @@ import {
   approveRiderCashDeposit,
   rejectRiderCashDeposit,
 } from "../services/riderFinancialService.js";
+import { getEffectiveSettlementPreference } from "../services/vendorOperationsService.js";
+import { getFinancialSettingsAt } from "../services/financialConfigurationService.js";
+import {
+  generateDueWeeklyVendorSettlements,
+  initiateWeeklyVendorSettlement,
+  markWeeklySettlementAttempted,
+  reconcileWeeklyVendorSettlement,
+} from "../services/weeklyVendorSettlementService.js";
+import { getWeeklySettlementWindow } from "../services/weeklySettlementSchedule.js";
 
 const toNumber = (value) => Number(value || 0);
 
@@ -260,6 +271,7 @@ export const getVendorSettlements = asyncHandler(async (req, res) => {
   const allowedStatuses = [
     "pending",
     "eligible",
+    "batched",
     "processing",
     "paid",
     "failed",
@@ -326,6 +338,263 @@ export const getVendorSettlements = asyncHandler(async (req, res) => {
   });
 });
 
+const serializeWeeklyVendorSettlement = (settlement) => {
+  const row = settlement.toObject?.() || settlement;
+  return {
+    ...row,
+    payoutAttempts: (row.payoutAttempts || []).map((attempt) => ({
+      attemptId: attempt.attemptId,
+      providerPayoutId: attempt.providerPayoutId,
+      status: attempt.status,
+      failureCode: attempt.failureCode,
+      failureReason: attempt.failureReason,
+      createdAt: attempt.createdAt,
+      completedAt: attempt.completedAt,
+    })),
+  };
+};
+
+export const getWeeklyVendorSettlements = asyncHandler(async (req, res) => {
+  const filter = {};
+  const allowedStatuses = ["eligible", "processing", "paid", "failed", "held", "reversed"];
+  if (req.query.status) {
+    if (!allowedStatuses.includes(req.query.status)) {
+      throw new ApiError(400, "Invalid weekly settlement status");
+    }
+    filter.status = req.query.status;
+  }
+  if (req.query.vendorId) {
+    if (!mongoose.isValidObjectId(req.query.vendorId)) {
+      throw new ApiError(400, "Invalid vendorId");
+    }
+    filter.vendorId = req.query.vendorId;
+  }
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
+  const [rows, total] = await Promise.all([
+    WeeklyVendorSettlement.find(filter)
+      .populate("vendorId", "businessName ownerFirstName ownerLastName")
+      .populate("orderBreakdown.orderId", "orderNumber status")
+      .sort({ periodEnd: -1, createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    WeeklyVendorSettlement.countDocuments(filter),
+  ]);
+  res.json({
+    success: true,
+    data: {
+      settlements: rows.map(serializeWeeklyVendorSettlement),
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
+});
+
+export const getVendorSettlementPreferences = asyncHandler(async (_req, res) => {
+  const financial = await getFinancialSettingsAt();
+  const vendors = await Vendor.find({ approvalStatus: "approved" })
+    .select("businessName ownerFirstName ownerLastName settlementPreference settlementPreferenceEffectiveAt")
+    .sort({ businessName: 1 })
+    .lean();
+  const settings = financial.settings;
+  const nextWeeklySettlementAt = getWeeklySettlementWindow(new Date(), {
+    weeklySettlementDay: settings.weeklySettlementDay,
+    settlementCutoffHour: settings.settlementCutoffHour,
+    settlementCutoffMinute: settings.settlementCutoffMinute,
+    settlementTimezone: settings.settlementTimezone,
+  }).nextSettlementAt;
+  const preferences = vendors.map((vendor) => {
+    const preference = vendor.settlementPreference || "inherit";
+    const selected =
+      preference === "inherit" ? settings.defaultSettlementFrequency : preference;
+    const enabled =
+      selected === "weekly"
+        ? settings.weeklySettlementEnabled
+        : settings.perOrderSettlementEnabled;
+    const effectiveFrequency = enabled ? selected : settings.defaultSettlementFrequency;
+    return {
+      vendorId: vendor._id,
+      businessName: vendor.businessName,
+      ownerName: `${vendor.ownerFirstName || ""} ${vendor.ownerLastName || ""}`.trim(),
+      preference,
+      effectiveFrequency,
+      effectiveAt: vendor.settlementPreferenceEffectiveAt || financial.effectiveAt,
+      nextSettlementAt:
+        effectiveFrequency === "weekly" ? nextWeeklySettlementAt : null,
+      modes: {
+        weekly: settings.weeklySettlementEnabled,
+        perOrder: settings.perOrderSettlementEnabled,
+      },
+    };
+  });
+  res.json({
+    success: true,
+    data: {
+      preferences,
+      defaults: {
+        frequency: settings.defaultSettlementFrequency,
+        weeklySettlementDay: settings.weeklySettlementDay,
+        settlementCutoffHour: settings.settlementCutoffHour,
+        settlementCutoffMinute: settings.settlementCutoffMinute,
+        settlementTimezone: settings.settlementTimezone,
+        minimumVendorPayoutPaise: settings.minimumVendorPayoutPaise,
+        modes: {
+          weekly: settings.weeklySettlementEnabled,
+          perOrder: settings.perOrderSettlementEnabled,
+        },
+      },
+    },
+  });
+});
+
+export const updateAdminVendorSettlementPreference = asyncHandler(async (req, res) => {
+  const { frequency, reason } = req.body;
+  if (!["inherit", "weekly", "per_order"].includes(frequency)) {
+    throw new ApiError(400, "frequency must be inherit, weekly or per_order");
+  }
+  if (typeof reason !== "string" || reason.trim().length < 3) {
+    throw new ApiError(400, "A reason is required for settlement preference changes");
+  }
+  const vendor = await Vendor.findById(req.params.vendorId);
+  if (!vendor) throw new ApiError(404, "Vendor not found");
+  const financial = await getFinancialSettingsAt();
+  const optionEnabled =
+    frequency === "weekly"
+      ? financial.settings.weeklySettlementEnabled
+      : frequency === "per_order"
+        ? financial.settings.perOrderSettlementEnabled
+        : true;
+  if (!optionEnabled) {
+    throw new ApiError(409, `The ${frequency} settlement option is disabled globally`);
+  }
+  const before = {
+    frequency: vendor.settlementPreference,
+    effectiveAt: vendor.settlementPreferenceEffectiveAt || null,
+  };
+  if (vendor.settlementPreference !== frequency) {
+    vendor.settlementPreference = frequency;
+    vendor.settlementPreferenceEffectiveAt = new Date();
+    await vendor.save();
+  }
+  const settlement = await getEffectiveSettlementPreference(vendor);
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "update",
+    module: "payment",
+    target: { id: vendor._id, type: "vendor", name: vendor.businessName },
+    description: reason.trim(),
+    before,
+    after: {
+      frequency: vendor.settlementPreference,
+      effectiveAt: vendor.settlementPreferenceEffectiveAt,
+      effectiveFrequency: settlement.frequency,
+    },
+    req,
+  });
+  res.json({ success: true, data: { settlement } });
+});
+
+export const generateWeeklyVendorSettlementBatches = asyncHandler(async (req, res) => {
+  const result = await generateDueWeeklyVendorSettlements();
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName || ""} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "create",
+    module: "payment",
+    description: "Admin requested generation of due weekly vendor settlement records.",
+    after: {
+      created: result.created,
+      skipped: result.skipped,
+      batchIds: result.batches.map((batch) => String(batch._id)),
+    },
+    req,
+  });
+  res.status(200).json({
+    success: true,
+    message: `${result.created} weekly settlement record(s) created.`,
+    data: {
+      created: result.created,
+      skipped: result.skipped,
+      settlements: result.batches.map(serializeWeeklyVendorSettlement),
+    },
+  });
+});
+
+export const processWeeklyVendorSettlement = asyncHandler(async (req, res) => {
+  let batch;
+  try {
+    batch = await initiateWeeklyVendorSettlement({
+      settlementId: req.params.settlementId,
+      processedBy: req.admin._id,
+    });
+  } catch (error) {
+    await markWeeklySettlementAttempted(req.params.settlementId, req.admin, req);
+    if (error?.name === "RazorpayXPayoutError") {
+      throw new ApiError(error.code === "provider_not_configured" ? 503 : 502, error.message);
+    }
+    throw error;
+  }
+  await markWeeklySettlementAttempted(batch._id, req.admin, req);
+  res.status(batch.status === "paid" ? 200 : 202).json({
+    success: true,
+    message:
+      batch.status === "paid"
+        ? "Weekly payout confirmed by RazorpayX."
+        : "Weekly payout submitted; provider confirmation is pending.",
+    data: { settlement: serializeWeeklyVendorSettlement(batch) },
+  });
+});
+
+export const reconcileWeeklyVendorSettlementStatus = asyncHandler(async (req, res) => {
+  const settlement = await reconcileWeeklyVendorSettlement(req.params.settlementId);
+  await markWeeklySettlementAttempted(settlement._id, req.admin, req);
+  res.json({
+    success: true,
+    message: "Weekly payout status reconciled with RazorpayX.",
+    data: { settlement: serializeWeeklyVendorSettlement(settlement) },
+  });
+});
+
+export const downloadWeeklyVendorSettlementReport = asyncHandler(async (req, res) => {
+  const batch = await WeeklyVendorSettlement.findById(req.params.settlementId)
+    .populate("vendorId", "businessName")
+    .populate("orderBreakdown.orderId", "orderNumber status")
+    .lean();
+  if (!batch) throw new ApiError(404, "Weekly settlement not found");
+  const escapeCsv = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+  const rows = [
+    ["Vendor", "Period start", "Period end", "Order", "Gross (paise)", "Commission (paise)", "Refunds (paise)", "Adjustments (paise)", "Net payable (paise)", "Status", "Provider reference"],
+    ...batch.orderBreakdown.map((item) => [
+      batch.vendorId?.businessName || "",
+      batch.periodStart.toISOString(),
+      batch.periodEnd.toISOString(),
+      item.orderId?.orderNumber || String(item.orderId?._id || item.orderId),
+      item.grossAmountPaise,
+      item.commissionPaise,
+      item.refundAdjustmentPaise,
+      item.otherAdjustmentPaise,
+      item.netPayablePaise,
+      batch.status,
+      batch.providerReference,
+    ]),
+  ];
+  const csv = rows.map((row) => row.map(escapeCsv).join(",")).join("\r\n");
+  res
+    .status(200)
+    .type("text/csv")
+    .attachment(`weekly-vendor-settlement-${batch._id}.csv`)
+    .send(csv);
+});
+
 export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
   const vendorId = req.vendor?._id;
   if (!vendorId) {
@@ -338,7 +607,7 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
   weekStart.setUTCDate(today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
 
-  const [summary, recent, dailyHistory, financialTotals] = await Promise.all([
+  const [summary, recent, dailyHistory, financialTotals, weeklySettlements] = await Promise.all([
     VendorSettlement.aggregate([
       { $match: { vendorId: vendorId } },
       {
@@ -412,6 +681,11 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
         },
       },
     ]),
+    WeeklyVendorSettlement.find({ vendorId })
+      .sort({ periodEnd: -1, createdAt: -1 })
+      .limit(12)
+      .populate("orderBreakdown.orderId", "orderNumber status")
+      .lean(),
   ]);
   const recentWithRouteFees = recent.map((settlement) => {
     const row = settlement.toObject();
@@ -436,12 +710,23 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
   );
   const aggregateStatuses = (statuses, key) =>
     statuses.reduce((total, status) => total + Number(summaryMap[status]?.[key] || 0), 0);
+  const settlementPreference = await getEffectiveSettlementPreference(req.vendor);
+  const nextSettlementDate = (() => {
+    if (settlementPreference.frequency !== "weekly") return null;
+    return getWeeklySettlementWindow(now, {
+      weeklySettlementDay: settlementPreference.weeklyDay,
+      settlementCutoffHour: settlementPreference.cutoffHour,
+      settlementCutoffMinute: settlementPreference.cutoffMinute,
+      settlementTimezone: settlementPreference.timezone,
+    }).nextSettlementAt;
+  })();
 
   res.status(200).json({
     success: true,
     data: {
       summary: summaryMap,
       recent: recentWithRouteFees,
+      weeklySettlements: weeklySettlements.map(serializeWeeklyVendorSettlement),
       dailyHistory,
       metrics: {
         grossSales: Number(financialTotals[0]?.grossSales || 0),
@@ -459,13 +744,15 @@ export const getVendorSettlementSummary = asyncHandler(async (req, res) => {
         thisMonth: aggregateStatuses(Object.keys(summaryMap), "thisMonth"),
         totalEarned: aggregateStatuses(Object.keys(summaryMap), "total"),
         pending: aggregateStatuses(
-          ["pending", "eligible", "processing", "held"],
+          ["pending", "eligible", "batched", "processing", "held"],
           "total",
         ),
         paid: aggregateStatuses(["paid"], "total"),
         failed: aggregateStatuses(["failed"], "total"),
       },
       totalSettled: Number(summaryMap.paid?.total || 0),
+      settlementPreference,
+      expectedSettlementDate: nextSettlementDate,
     },
   });
 });
@@ -708,10 +995,14 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
   const depositFilter = {};
   if (riderId) depositFilter.riderId = riderId;
   if (dateMatch.createdAt) depositFilter.createdAt = dateMatch.createdAt;
+  const vendorLedgerFilter = {};
+  if (riderId) vendorLedgerFilter.riderId = riderId;
+  if (orderId) vendorLedgerFilter.orderId = orderId;
+  if (dateMatch.createdAt) vendorLedgerFilter.createdAt = dateMatch.createdAt;
   const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
   const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
   const skip = (page - 1) * limit;
-  const [collections, total, collectionTotals, byRider, depositTotals, dailyCollections, dailyDeposits] =
+  const [collections, total, collectionTotals, byRider, byVendor, depositTotals, dailyCollections, dailyDeposits] =
     await Promise.all([
       RiderCashCollection.find(collectionFilter)
         .populate("riderId", "firstName lastName phone")
@@ -779,6 +1070,24 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
         },
         { $sort: { outstandingPaise: -1, collectedPaise: -1 } },
       ]),
+      VendorCodLedger.aggregate([
+        { $match: vendorLedgerFilter },
+        {
+          $group: {
+            _id: "$vendorId",
+            collectedPaise: { $sum: "$collectedAmountPaise" },
+            remittedPaise: { $sum: "$remittedAmountPaise" },
+            adminReceivedPaise: { $sum: "$adminReceivedAmountPaise" },
+            outstandingPaise: { $sum: "$outstandingAmountPaise" },
+            shortPaise: { $sum: "$shortAmountPaise" },
+            excessPaise: { $sum: "$excessAmountPaise" },
+            vendorPayablePaise: { $sum: "$vendorPayablePaise" },
+            vendorSettledPaise: { $sum: "$vendorSettledAmountPaise" },
+            orderCount: { $sum: 1 },
+          },
+        },
+        { $sort: { outstandingPaise: -1, collectedPaise: -1 } },
+      ]),
       RiderCashRemittance.aggregate([
         { $match: depositFilter },
         {
@@ -786,6 +1095,24 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
             _id: "$status",
             count: { $sum: 1 },
             amountPaise: { $sum: "$amountPaise" },
+            shortPaise: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$discrepancyType", "short"] },
+                  "$discrepancyPaise",
+                  0,
+                ],
+              },
+            },
+            excessPaise: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$discrepancyType", "excess"] },
+                  "$discrepancyPaise",
+                  0,
+                ],
+              },
+            },
           },
         },
       ]),
@@ -835,10 +1162,22 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
         .lean()
     : [];
   const ridersById = new Map(riders.map((rider) => [String(rider._id), rider]));
+  const vendorIds = byVendor.map((entry) => entry._id).filter(Boolean);
+  const vendors = vendorIds.length
+    ? await Vendor.find({ _id: { $in: vendorIds } })
+        .select("businessName ownerFirstName ownerLastName")
+        .lean()
+    : [];
+  const vendorsById = new Map(vendors.map((vendor) => [String(vendor._id), vendor]));
   const depositSummary = Object.fromEntries(
     depositTotals.map((entry) => [
       entry._id,
-      { count: entry.count, amountPaise: entry.amountPaise },
+      {
+        count: entry.count,
+        amountPaise: entry.amountPaise,
+        shortPaise: entry.shortPaise,
+        excessPaise: entry.excessPaise,
+      },
     ]),
   );
   const totals = collectionTotals[0] || {
@@ -855,11 +1194,23 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
         pendingDepositPaise: Number(depositSummary.pending?.amountPaise || 0),
         verifiedDepositPaise: Number(depositSummary.confirmed?.amountPaise || 0),
         rejectedDepositPaise: Number(depositSummary.rejected?.amountPaise || 0),
+        shortDepositPaise: depositTotals.reduce(
+          (sum, entry) => sum + Number(entry.shortPaise || 0),
+          0,
+        ),
+        excessDepositPaise: depositTotals.reduce(
+          (sum, entry) => sum + Number(entry.excessPaise || 0),
+          0,
+        ),
       },
       depositSummary,
       byRider: byRider.map((entry) => ({
         ...entry,
         rider: ridersById.get(String(entry._id)) || null,
+      })),
+      byVendor: byVendor.map((entry) => ({
+        ...entry,
+        vendor: vendorsById.get(String(entry._id)) || null,
       })),
       dailyCollections,
       dailyDeposits,
@@ -884,9 +1235,21 @@ export const getRiderCashReport = asyncHandler(async (req, res) => {
 });
 
 export const confirmRiderCashRemittance = asyncHandler(async (req, res) => {
+  const physicallyReceivedPaise =
+    req.body?.physicallyReceivedPaise === undefined
+      ? undefined
+      : Number(req.body.physicallyReceivedPaise);
+  if (
+    physicallyReceivedPaise !== undefined &&
+    (!Number.isSafeInteger(physicallyReceivedPaise) ||
+      physicallyReceivedPaise <= 0)
+  ) {
+    throw new ApiError(400, "physicallyReceivedPaise must be a positive integer");
+  }
   const remittance = await approveRiderCashDeposit({
     remittanceId: req.params.remittanceId,
     processedBy: req.admin._id,
+    physicallyReceivedPaise,
   });
   const amountPaise = remittance.amountPaise;
   await createAuditLog({

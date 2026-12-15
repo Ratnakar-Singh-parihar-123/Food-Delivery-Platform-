@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import axios from "axios";
 import mongoose from "mongoose";
 
@@ -27,6 +28,9 @@ import {
 } from "../services/vendorGalleryService.js";
 import { isBankAccountEncryptionConfigured } from "../services/bankAccountEncryption.js";
 import { isVendorServiceable, validateCoordinates } from "../utils/geoUtils.js";
+import { getVendorRegistrationFeeStatus } from "../services/registrationFeeService.js";
+import { getEffectiveCodStatus, getEffectiveSettlementPreference, getEffectiveAvailability } from "../services/vendorOperationsService.js";
+import { createAuditLog } from "../services/auditLogService.js";
 
 // ─── Cookie options ──────────────────────────────────────
 const cookieOptions = {
@@ -392,6 +396,10 @@ export const registerVendor = asyncHandler(async (req, res) => {
 
   // ─── Create and send OTP ──────────────────────────────────
   const otp = vendor.createEmailOtp();
+  await vendor.save({ validateBeforeSave: false });
+  const registrationFeeStatus =
+    await getVendorRegistrationFeeStatus(vendor);
+  vendor.registrationFeeStatus = registrationFeeStatus.status;
   await vendor.save({ validateBeforeSave: false });
   await createAdminEventNotification({
     dedupeKey: `vendor-registration:${vendor._id}`,
@@ -791,14 +799,87 @@ export const updateVendorOnlineStatus = asyncHandler(async (req, res) => {
   if (typeof isOnline !== "boolean")
     throw new ApiError(400, "isOnline must be boolean");
   const vendor = await Vendor.findById(req.vendor._id);
+  const effective = getEffectiveAvailability(vendor);
+  if (effective.status === "admin_restricted") {
+    throw new ApiError(403, vendor.availabilityRestriction.reason || "Your store is restricted by Admin");
+  }
+  if (effective.status === "paused") {
+    throw new ApiError(409, "Your temporary pause is still active");
+  }
   vendor.isOnline = isOnline;
   vendor.acceptingOrders = isOnline;
+  vendor.availabilityHistory = [
+    ...(vendor.availabilityHistory || []).slice(-99),
+    {
+      status: isOnline ? "open" : "closed",
+      reason: isOnline ? "Vendor opened store" : "Vendor closed store",
+      changedByType: "vendor",
+      changedBy: vendor._id,
+      createdAt: new Date(),
+    },
+  ];
   await vendor.save();
   res.status(200).json({
     success: true,
     message: isOnline ? "Online" : "Offline",
     data: { isOnline, acceptingOrders: vendor.acceptingOrders },
   });
+});
+
+export const getVendorOperationsPreferences = asyncHandler(async (req, res) => {
+  const [cod, settlement] = await Promise.all([
+    getEffectiveCodStatus(req.vendor),
+    getEffectiveSettlementPreference(req.vendor),
+  ]);
+  res.status(200).json({
+    success: true,
+    data: {
+      cod,
+      settlement,
+      availability: {
+        isOnline: req.vendor.isOnline,
+        acceptingOrders: req.vendor.acceptingOrders,
+        restriction: req.vendor.availabilityRestriction || null,
+        history: req.vendor.availabilityHistory || [],
+      },
+    },
+  });
+});
+
+export const updateVendorSettlementPreference = asyncHandler(async (req, res) => {
+  const frequency = req.body?.frequency;
+  if (!["inherit", "weekly", "per_order"].includes(frequency)) {
+    throw new ApiError(400, "frequency must be inherit, weekly or per_order");
+  }
+  const effective = await getEffectiveSettlementPreference({ ...req.vendor.toObject(), settlementPreference: frequency });
+  if (frequency !== "inherit" && !effective.options[frequency === "weekly" ? "weekly" : "perOrder"]) {
+    throw new ApiError(409, `The ${frequency} settlement option is disabled by Admin`);
+  }
+  const before = {
+    settlementPreference: req.vendor.settlementPreference,
+    effectiveAt: req.vendor.settlementPreferenceEffectiveAt || null,
+  };
+  if (req.vendor.settlementPreference !== frequency) {
+    req.vendor.settlementPreference = frequency;
+    req.vendor.settlementPreferenceEffectiveAt = new Date();
+  }
+  req.vendor.settlementPreferenceStatus = "active";
+  await req.vendor.save();
+  await createAuditLog({
+    actor: { id: req.vendor._id, type: "vendor", name: req.vendor.businessName, email: req.vendor.email },
+    action: "update",
+    module: "payment",
+    target: { id: req.vendor._id, type: "vendor", name: req.vendor.businessName },
+    description: `Vendor selected settlement preference: ${frequency}`,
+    before,
+    after: {
+      settlementPreference: frequency,
+      effectiveAt: req.vendor.settlementPreferenceEffectiveAt,
+    },
+    req,
+  });
+  const settlement = await getEffectiveSettlementPreference(req.vendor);
+  res.status(200).json({ success: true, data: { settlement } });
 });
 
 // ─── UPDATE PROFILE IMAGE ───────────────────────────────────
@@ -899,6 +980,34 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
     const existingById = new Map(
       currentImages.map((image) => [String(image._id), image]),
     );
+    const existingHashes = new Set(
+      currentImages
+        .map((image) => String(image.contentHash || "").trim())
+        .filter(Boolean),
+    );
+    for (const image of currentImages) {
+      if (image.contentHash) continue;
+      const filePath = galleryFilePath(image.url);
+      if (!filePath) continue;
+      try {
+        existingHashes.add(
+          crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex"),
+        );
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    const uploadHashes = new Set();
+    for (const file of files) {
+      const contentHash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(file.path))
+        .digest("hex");
+      if (existingHashes.has(contentHash) || uploadHashes.has(contentHash)) {
+        throw new ApiError(409, "Duplicate gallery image is not allowed");
+      }
+      uploadHashes.add(contentHash);
+    }
     const usedFileIndexes = new Set();
     const usedImageIds = new Set();
     let coverCount = 0;
@@ -927,12 +1036,17 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
           throw new ApiError(400, "Uploaded gallery image references are invalid");
         }
         usedFileIndexes.add(uploadIndex);
+        const contentHash = crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(file.path))
+          .digest("hex");
         return {
           url: `/uploads/vendors/gallery/${file.filename}`,
           category: entry.category,
           altText,
           mimeType: file.mimetype,
           sizeBytes: file.size,
+          contentHash,
           sortOrder,
           isCover: entry.isCover,
           moderationStatus: "pending",
@@ -957,6 +1071,7 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
           altText,
           mimeType: image.mimeType,
           sizeBytes: image.sizeBytes,
+          contentHash: image.contentHash || "",
           sortOrder,
           isCover: entry.isCover,
           moderationStatus: image.moderationStatus || "approved",
@@ -1618,9 +1733,7 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
 // ─── GET VENDOR BY ID (public) ────────────────────────────
 export const getVendorById = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
-  const vendor = await Vendor.findById(vendorId).select(
-    "-password -bankDetails",
-  );
+  const vendor = await Vendor.findById(vendorId).select("-password");
   if (!vendor) throw new ApiError(404, "Vendor not found");
 
   let categoryQuery = Category.find({ vendorId, isActive: true });
@@ -1682,6 +1795,7 @@ export const getVendorById = asyncHandler(async (req, res) => {
   }
 
   const vendorData = vendor.toObject();
+  delete vendorData.bankDetails;
   const storedGallery = vendorData.gallery;
   vendorData.gallery = getCustomerVisibleGallery(storedGallery);
   vendorData.coverImage = getCustomerCoverImage(
@@ -2071,6 +2185,18 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
 
   const resolvedGlobalCatId =
     vendorCat.globalCategoryId || vendorCat.globalCategory || foodCategory;
+  const parsedPreparationTime =
+    preparationTime === undefined || preparationTime === null || preparationTime === ""
+      ? null
+      : Number(preparationTime);
+  if (
+    parsedPreparationTime !== null &&
+    (!Number.isInteger(parsedPreparationTime) ||
+      parsedPreparationTime < 1 ||
+      parsedPreparationTime > 1440)
+  ) {
+    throw new ApiError(400, "Preparation time must be between 1 and 1440 minutes.");
+  }
   if (resolvedGlobalCatId) {
     const globalCat = await FoodCategory.findById(resolvedGlobalCatId);
     if (
@@ -2092,7 +2218,7 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
     price: parseFloat(price),
     categoryId: vendorCat._id,
     category: vendorCat._id,
-    preparationTime: parseInt(preparationTime, 10) || 15,
+    preparationTime: parsedPreparationTime,
     isAvailable: isAvailable === "true" || isAvailable === true,
     foodCategory: resolvedGlobalCatId || null,
     isVeg: parseOptionalDietaryValue(isVeg),
@@ -2237,8 +2363,21 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     item.category = vendorCat._id;
   }
 
-  if (preparationTime !== undefined)
-    item.preparationTime = parseInt(preparationTime, 10) || 15;
+  if (preparationTime !== undefined) {
+    if (preparationTime === null || preparationTime === "") {
+      item.preparationTime = null;
+    } else {
+      const parsedPreparationTime = Number(preparationTime);
+      if (
+        !Number.isInteger(parsedPreparationTime) ||
+        parsedPreparationTime < 1 ||
+        parsedPreparationTime > 1440
+      ) {
+        throw new ApiError(400, "Preparation time must be between 1 and 1440 minutes.");
+      }
+      item.preparationTime = parsedPreparationTime;
+    }
+  }
   if (isAvailable !== undefined)
     item.isAvailable = isAvailable === "true" || isAvailable === true;
   if (isVeg !== undefined) item.isVeg = parseOptionalDietaryValue(isVeg);

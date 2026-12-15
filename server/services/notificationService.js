@@ -1,6 +1,89 @@
 import Notification from "../models/notification.js";
-
+import Customer from "../models/customer.js";
+import Order from "../models/order.js";
+import firebaseAdmin from "../config/firebaseAdmin.js";
 import { getIO } from "../socket/socket.js";
+
+const getCustomerAudienceFilter = async (audience) => {
+  const baseFilter = {
+    isActive: true,
+    isBlocked: { $ne: true },
+    pushTokens: { $exists: true, $ne: [] },
+  };
+
+  if (audience.type === "all") return baseFilter;
+  if (audience.type === "role") {
+    return audience.roles?.includes("customer")
+      ? baseFilter
+      : { ...baseFilter, _id: { $in: [] } };
+  }
+  if (audience.type === "users") {
+    return { ...baseFilter, _id: { $in: audience.userIds || [] } };
+  }
+  if (audience.type === "vendor_customers" && audience.vendorId) {
+    const customerIds = await Order.distinct("customer", {
+      vendor: audience.vendorId,
+      status: "delivered",
+    });
+    return { ...baseFilter, _id: { $in: customerIds } };
+  }
+  return { ...baseFilter, _id: { $in: [] } };
+};
+
+const deliverCustomerPushNotification = async (notification) => {
+  if (!firebaseAdmin.apps?.length) return;
+
+  const audience = notification.audience || {};
+  const filter = await getCustomerAudienceFilter(audience);
+  const customers = await Customer.find(filter)
+    .select("+pushTokens _id")
+    .lean();
+  const tokens = [...new Set(customers.flatMap((customer) => customer.pushTokens || []))];
+  if (!tokens.length) return;
+
+  const data = {
+    notificationId: String(notification._id),
+    type: String(notification.type || "general"),
+    relatedEntityId: notification.relatedEntityId
+      ? String(notification.relatedEntityId)
+      : "",
+    relatedEntityType: String(notification.relatedEntityType || ""),
+  };
+  const invalidTokens = [];
+  for (let offset = 0; offset < tokens.length; offset += 500) {
+    const batch = tokens.slice(offset, offset + 500);
+    try {
+      const result = await firebaseAdmin.messaging().sendEachForMulticast({
+        tokens: batch,
+        notification: {
+          title: String(notification.title),
+          body: String(notification.message),
+        },
+        data,
+        android: { priority: "high" },
+      });
+      result.responses.forEach((response, index) => {
+        const code = response.error?.code;
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          invalidTokens.push(batch[index]);
+        } else if (!response.success) {
+          console.warn("Customer push delivery failed:", code || "unknown");
+        }
+      });
+    } catch (error) {
+      console.warn("Customer push batch failed:", error.code || "unknown");
+    }
+  }
+  if (invalidTokens.length) {
+    await Customer.updateMany(
+      { pushTokens: { $in: invalidTokens } },
+      { $pull: { pushTokens: { $in: invalidTokens } } },
+    );
+  }
+};
 
 /* =====================================================
    FORMAT NOTIFICATION
@@ -116,6 +199,11 @@ export const createAndSendNotification = async (data) => {
   const notification = await Notification.create(data);
 
   emitNotification(notification);
+  try {
+    await deliverCustomerPushNotification(notification);
+  } catch (error) {
+    console.warn("Customer push delivery was unavailable:", error.code || "unknown");
+  }
 
   return notification;
 };

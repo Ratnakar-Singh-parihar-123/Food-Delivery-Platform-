@@ -46,6 +46,22 @@ const appDownloads = [
     available: true,
   },
   {
+    id: "vendor",
+    title: "FoodMitra Vendor",
+    subtitle: "Manage store & orders",
+    icon: UtensilsCrossed,
+    apk: null,
+    available: false,
+  },
+  {
+    id: "rider",
+    title: "FoodMitra Rider",
+    subtitle: "Accept deliveries & earnings",
+    icon: Bike,
+    apk: null,
+    available: false,
+  },
+  {
     id: "tiffin",
     title: "FoodMitra Tiffin House",
     subtitle: "Home-style meals",
@@ -243,6 +259,15 @@ export default function FinalCTA() {
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [selectedQrApp, setSelectedQrApp] = useState(appDownloads[0]);
   const [toast, setToast] = useState("");
+
+  useEffect(() => {
+    if (!qrModalOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setQrModalOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [qrModalOpen]);
 
   // Close dropdown on outside click
   useEffect(() => {

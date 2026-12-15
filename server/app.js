@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
@@ -54,6 +55,11 @@ import restaurantBookingRoutes from "./routes/restaurantBookingRoutes.js";
 import eventBookingRoutes from "./routes/eventBookingRoutes.js";
 import roomReservationRoutes from "./routes/roomReservationRoutes.js";
 import featureSubscriptionRoutes from "./routes/featureSubscriptionRoutes.js";
+import adminRegistrationFeeRoutes from "./routes/adminRegistrationFeeRoutes.js";
+import vendorServiceAreaRoutes from "./routes/vendorServiceAreaRoutes.js";
+import adminServiceAreaRequestRoutes from "./routes/adminServiceAreaRequestRoutes.js";
+import vendorCodRoutes from "./routes/vendorCodRoutes.js";
+import platformConfigurationRoutes from "./routes/platformConfigurationRoutes.js";
 
 // ─── Middleware ──────────────────────────────────────────
 
@@ -77,6 +83,7 @@ import {
   cacheResponse,
   invalidateAfterSuccessfulResponse,
   invalidateVendorMenuCache,
+  getRedisCacheStatus,
 } from "./services/redisCache.js";
 import { uploadsDirectory } from "./utils/uploadPaths.js";
 
@@ -276,11 +283,46 @@ app.use("/uploads", express.static(uploadsDirectory));
 ================================================= */
 
 app.get("/api/2026/health", (req, res) => {
+  const redis = getRedisCacheStatus();
+  const mongodbConnected = mongoose.connection.readyState === 1;
+  const redisReady = !redis.enabled || redis.connected;
   res.status(200).json({
     success: true,
     message: "Food Delivery API is running",
     environment: process.env.NODE_ENV,
     timestamp: new Date().toISOString(),
+    dependencies: {
+      mongodb: mongodbConnected ? "connected" : "disconnected",
+      redis: redis.enabled
+        ? redisReady
+          ? "connected"
+          : "disconnected"
+        : "disabled",
+    },
+  });
+});
+
+app.get("/api/2026/ready", (req, res) => {
+  const redis = getRedisCacheStatus();
+  const mongodbConnected = mongoose.connection.readyState === 1;
+  const redisReady = !redis.enabled || redis.connected;
+  if (!mongodbConnected || !redisReady) {
+    return res.status(503).json({
+      success: false,
+      message: "Service is not ready",
+      dependencies: {
+        mongodb: mongodbConnected ? "connected" : "disconnected",
+        redis: redis.enabled
+          ? redisReady
+            ? "connected"
+            : "disconnected"
+          : "disabled",
+      },
+    });
+  }
+  return res.status(200).json({
+    success: true,
+    message: "Service is ready",
   });
 });
 
@@ -313,6 +355,11 @@ app.use("/api/2026/admin/analytics", adminAnalyticsRoutes);
 app.use("/api/2026/admin/payments", adminPaymentRoutes);
 app.use("/api/2026/admin/receiving-accounts", adminReceivingAccountRoutes);
 app.use("/api/2026/admin/financial-config", adminFinancialConfigurationRoutes);
+app.use("/api/2026/admin/registration-fees", adminRegistrationFeeRoutes);
+app.use(
+  "/api/2026/admin/service-area-requests",
+  adminServiceAreaRequestRoutes,
+);
 
 /*
    Generic admin route LAST
@@ -358,6 +405,12 @@ app.use("/api/2026/vendors/bakery", vendorBakeryRoutes);
 
 // Vendor location
 app.use("/api/2026/vendors/location", vendorLocationRoutes);
+app.use(
+  "/api/2026/vendors/service-areas",
+  vendorServiceAreaRoutes,
+);
+app.use("/api/2026/vendors/cod", vendorCodRoutes);
+app.use("/api/2026/platform", platformConfigurationRoutes);
 
 /* =================================================
    VENDOR MENU & CATEGORY ROUTES

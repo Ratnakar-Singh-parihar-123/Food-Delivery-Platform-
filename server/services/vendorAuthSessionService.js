@@ -65,7 +65,7 @@ export const createVendorAuthSessionService = ({
     const vendor = await vendorModel.findByIdAndUpdate(
       vendorId,
       { $inc: { authVersion: 1 } },
-      { new: true, select: "+authVersion" },
+      { returnDocument: "after", select: "+authVersion" },
     );
     if (!vendor) return false;
     await sessionModel.updateMany(

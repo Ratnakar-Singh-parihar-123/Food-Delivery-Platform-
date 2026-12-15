@@ -54,6 +54,30 @@ const customerSchema = new mongoose.Schema(
       type: [addressSchema],
       default: [],
     },
+    favourites: {
+      type: [
+        new mongoose.Schema(
+          {
+            itemId: { type: mongoose.Schema.Types.ObjectId, required: true },
+            vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "Vendor", default: null },
+            vendorType: { type: String, enum: ["vendor", "tiffinHouse"], default: "vendor" },
+            favoriteType: { type: String, enum: ["dish", "restaurant"], default: "dish" },
+            name: { type: String, trim: true, maxlength: 200, default: "" },
+            businessName: { type: String, trim: true, maxlength: 200, default: "" },
+            image: { type: String, trim: true, default: "" },
+            price: { type: Number, min: 0, default: 0 },
+            savedAt: { type: Date, default: Date.now },
+          },
+          { _id: false },
+        ),
+      ],
+      default: () => [],
+    },
+    pushTokens: {
+      type: [String],
+      default: [],
+      select: false,
+    },
     profileCompleted: {
       type: Boolean,
       default: false,

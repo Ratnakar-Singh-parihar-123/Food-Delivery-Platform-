@@ -47,6 +47,8 @@ const menuImportItemSchema = new mongoose.Schema(
     addOns: { type: [menuImportVariantSchema], default: () => [] },
     pageNumber: { type: Number, min: 1, default: null },
     documentIndex: { type: Number, min: 0, default: 0 },
+    image: { type: String, trim: true, default: "" },
+    preparationTime: { type: Number, min: 1, max: 1440, default: null },
     approved: { type: Boolean, default: false },
     imported: { type: Boolean, default: false },
     importedMenuItemId: {
@@ -65,7 +67,7 @@ const menuImportDocumentSchema = new mongoose.Schema(
     storagePath: { type: String, required: true, select: false },
     mimeType: {
       type: String,
-      enum: ["application/pdf", "image/jpeg", "image/png"],
+      enum: ["application/pdf", "image/jpeg", "image/png", "image/webp"],
       required: true,
     },
     size: { type: Number, min: 1, required: true },
@@ -83,9 +85,16 @@ const vendorMenuImportSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    sourceType: {
+      type: String,
+      enum: ["documents", "manual"],
+      default: "documents",
+    },
     documentHash: { type: String, required: true },
     documents: { type: [menuImportDocumentSchema], required: true },
     items: { type: [menuImportItemSchema], default: () => [] },
+    skippedCount: { type: Number, min: 0, default: 0 },
+    skippedReasons: { type: [String], default: () => [] },
     status: {
       type: String,
       enum: [

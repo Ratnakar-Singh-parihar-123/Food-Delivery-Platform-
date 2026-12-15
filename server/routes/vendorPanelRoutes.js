@@ -19,6 +19,14 @@ import {
 
 import { getVendorCustomers } from "../controllers/vendorCustomerController.js";
 import { getVendorSettlementSummary } from "../controllers/adminPaymentController.js";
+import {
+  getVendorOperationsPreferences,
+  updateVendorSettlementPreference,
+} from "../controllers/vendorController.js";
+import {
+  createVendorSupportTicket,
+  getVendorSupportTickets,
+} from "../controllers/vendorSupportTicketController.js";
 import { getVendorEventSettlements } from "../controllers/eventSettlementController.js";
 import {
   registerVendorPushToken,
@@ -29,14 +37,17 @@ import {
   bulkUpdateVendorMenuImportItems,
   commitVendorMenuImport,
   createVendorMenuImport,
+  createManualVendorMenuImport,
   createVendorMenuImportCategory,
   deleteVendorMenuImportItem,
   getVendorMenuImport,
   getVendorMenuImportHistory,
   retryVendorMenuImport,
   updateVendorMenuImportItem,
+  uploadVendorMenuImportItemImage,
 } from "../controllers/vendorMenuImportController.js";
 import { uploadVendorMenuImportDocuments } from "../middleware/menuImportUpload.js";
+import { uploadVendorMenu } from "../middleware/vendorUpload.js";
 import {
   invalidateAfterSuccessfulResponse,
   invalidateVendorMenuCache,
@@ -63,6 +74,10 @@ const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
 
 router.get("/dashboard", getVendorDashboard);
 router.get("/settlements", getVendorSettlementSummary);
+router.get("/operations/preferences", getVendorOperationsPreferences);
+router.patch("/operations/settlement-preference", updateVendorSettlementPreference);
+router.get("/support/tickets", getVendorSupportTickets);
+router.post("/support/tickets", createVendorSupportTicket);
 router.get("/settlements/events", getVendorEventSettlements);
 router.patch("/device-token", registerVendorPushToken);
 router.post("/sessions/revoke-others", revokeOtherVendorSessions);
@@ -76,6 +91,7 @@ router.post(
   uploadVendorMenuImportDocuments,
   createVendorMenuImport,
 );
+router.post("/menu-imports/manual", createManualVendorMenuImport);
 router.post(
   "/menu-imports/categories",
   invalidateVendorDataOnSuccess,
@@ -86,6 +102,11 @@ router.get("/menu-imports/:importId", getVendorMenuImport);
 router.patch(
   "/menu-imports/:importId/items/:itemId",
   updateVendorMenuImportItem,
+);
+router.put(
+  "/menu-imports/:importId/items/:itemId/image",
+  uploadVendorMenu,
+  uploadVendorMenuImportItemImage,
 );
 router.patch("/menu-imports/:importId/items", bulkUpdateVendorMenuImportItems);
 router.delete(

@@ -22,6 +22,21 @@ export default function QuantityStepper({
 }) {
   const { colors } = useAppTheme();
   const scaleAnim = useRef(new Animated.Value(1)).current;
+  const countPopAnim = useRef(new Animated.Value(1)).current;
+  const prevQtyRef = useRef(quantity);
+
+  React.useEffect(() => {
+    if (prevQtyRef.current !== quantity && quantity > 0) {
+      countPopAnim.setValue(0.75);
+      Animated.spring(countPopAnim, {
+        toValue: 1,
+        tension: 260,
+        friction: 9,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevQtyRef.current = quantity;
+  }, [quantity, countPopAnim]);
 
   const handlePressIn = () => {
     Animated.spring(scaleAnim, {
@@ -108,9 +123,14 @@ export default function QuantityStepper({
           <Ionicons name="remove" size={iconSize} color="#FFFFFF" />
         </Pressable>
 
-        <AppText style={[styles.quantityText, { fontSize }]}>
+        <Animated.Text
+          style={[
+            styles.quantityText,
+            { fontSize, transform: [{ scale: countPopAnim }] },
+          ]}
+        >
           {quantity}
-        </AppText>
+        </Animated.Text>
 
         <Pressable
           accessibilityRole="button"

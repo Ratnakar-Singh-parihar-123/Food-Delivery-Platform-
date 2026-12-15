@@ -13,8 +13,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import ScreenHeader from '../components/ScreenHeader';
 import ImageWithFallback from '../components/common/ImageWithFallback';
+import {
+  FadeInView,
+  FloatingView,
+} from '../components/common/MotionPrimitives';
 import {
   askFoodAssistant,
   isFoodAssistantEnabled,
@@ -103,16 +108,34 @@ export default function FoodAssistantScreen({ navigation }) {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.hero}>
-            <View style={styles.heroIcon}>
-              <Ionicons name="sparkles" size={23} color={colors.onPrimary} />
-            </View>
-            <AppText style={styles.heroTitle}>What sounds good today?</AppText>
-            <AppText style={styles.heroDescription}>
-              Describe the food you are in the mood for. Recommendations come
-              from the FoodMitra service, never from placeholder data.
-            </AppText>
-          </View>
+          <FadeInView duration={400} distance={14}>
+            <LinearGradient
+              colors={
+                isDark
+                  ? ['#2A1D42', '#1C162B']
+                  : ['#F5F0FF', '#FFF4EB']
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.hero}
+            >
+              <FloatingView amplitude={4} duration={2400}>
+                <LinearGradient
+                  colors={['#8B5CF6', '#6D28D9']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.heroIcon}
+                >
+                  <Ionicons name="sparkles" size={24} color="#FFFFFF" />
+                </LinearGradient>
+              </FloatingView>
+              <AppText style={styles.heroTitle}>What sounds good today?</AppText>
+              <AppText style={styles.heroDescription}>
+                Describe the food you are in the mood for. Recommendations come
+                from the FoodMitra service, never from placeholder data.
+              </AppText>
+            </LinearGradient>
+          </FadeInView>
 
           {!isFoodAssistantEnabled ? (
             <View style={styles.setupNotice}>

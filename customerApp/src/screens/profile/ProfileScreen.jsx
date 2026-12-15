@@ -15,10 +15,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { getCustomerProfile, logoutCustomer } from '../../api/customerApi';
+import { unregisterCustomerMessaging } from '../../services/firebaseMessaging';
 import { removeCustomerToken } from '../../utils/authStorage';
 import { disconnectCustomerSocket } from '../../services/socket';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { useNotificationBadge } from '../../context/NotificationBadgeContext';
+import { useFeedback } from '../../context/FeedbackContext';
+import ConfirmationSheet from '../../components/common/ConfirmationSheet';
+import {
+  FadeInView,
+  ScalePressable,
+  StaggeredItem,
+} from '../../components/common/MotionPrimitives';
 import { buildImageUrl } from '../../utils/foodImageHelper';
 const DEFAULT_IMAGE = require('../../assets/logo/foodmitra.png');
 const APP_VERSION = require('../../../package.json').version;
@@ -153,6 +161,9 @@ const MENU_SECTIONS = [
 // ── Main Component ─────────────────────────────────────────────────────────────
 export default function ProfileScreen({ navigation }) {
   const { colors, isDark } = useAppTheme();
+  const { showInfo } = useFeedback();
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { unreadCount } = useNotificationBadge();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -196,33 +207,28 @@ export default function ProfileScreen({ navigation }) {
   }, []);
 
   // ── Logout ──
-  const handleLogout = async () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await logoutCustomer();
-            } catch (error) {
-              console.warn('Logout API error:', error);
-            } finally {
-              disconnectCustomerSocket();
-              await removeCustomerToken();
-              navigation.reset({
-                index: 0,
-                routes: [{ name: 'PhoneLogin' }],
-              });
-            }
-          },
-        },
-      ],
-      { cancelable: true },
-    );
+  const handleLogout = () => {
+    setConfirmLogoutOpen(true);
+  };
+
+  const confirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await unregisterCustomerMessaging();
+      await logoutCustomer();
+    } catch (error) {
+      console.warn('Logout API error:', error);
+    } finally {
+      setLoggingOut(false);
+      setConfirmLogoutOpen(false);
+      disconnectCustomerSocket();
+      await removeCustomerToken();
+      showInfo('Signed out', 'You have been logged out of FoodMitra.');
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'PhoneLogin' }],
+      });
+    }
   };
 
   // ── Refresh profile on focus ──
@@ -323,7 +329,7 @@ export default function ProfileScreen({ navigation }) {
           <View style={styles.arcCircle2} />
 
           {/* Avatar + name section */}
-          <View style={styles.avatarSection}>
+          <FadeInView duration={420} distance={12} style={styles.avatarSection}>
             {/* Avatar */}
             <View style={styles.avatarRing}>
               {profile.image && profile.image !== DEFAULT_IMAGE ? (
@@ -353,33 +359,37 @@ export default function ProfileScreen({ navigation }) {
             ) : null}
 
             {/* Edit Profile pill */}
-            <Pressable
+            <ScalePressable
               onPress={() => openRootRoute('PersonalInformation')}
-              style={({ pressed }) => [styles.editPill, pressed && { opacity: 0.75 }]}
+              style={styles.editPill}
             >
               <Ionicons name="create-outline" size={13} color="#FF6B00" />
               <AppText style={styles.editPillText}>Edit Profile</AppText>
-            </Pressable>
-          </View>
+            </ScalePressable>
+          </FadeInView>
         </LinearGradient>
 
         {/* ─── Quick Actions Row ────────────────────────────────── */}
         <View style={styles.quickSection}>
           <View style={styles.quickRow}>
-            {QUICK_ACTIONS.map(item => (
-              <Pressable
+            {QUICK_ACTIONS.map((item, idx) => (
+              <StaggeredItem
                 key={item.route}
-                onPress={() => openRootRoute(item.route)}
-                style={({ pressed }) => [
-                  styles.quickCard,
-                  pressed && styles.pressed,
-                ]}
+                index={idx}
+                stepMs={45}
+                distance={12}
+                style={{ flex: 1 }}
               >
-                <View style={styles.quickIconCircle}>
-                  <Ionicons name={item.icon} size={22} color={colors.primary} />
-                </View>
-                <AppText style={styles.quickLabel}>{item.label}</AppText>
-              </Pressable>
+                <ScalePressable
+                  onPress={() => openRootRoute(item.route)}
+                  style={styles.quickCard}
+                >
+                  <View style={styles.quickIconCircle}>
+                    <Ionicons name={item.icon} size={22} color={colors.primary} />
+                  </View>
+                  <AppText style={styles.quickLabel}>{item.label}</AppText>
+                </ScalePressable>
+              </StaggeredItem>
             ))}
           </View>
         </View>
@@ -447,6 +457,19 @@ export default function ProfileScreen({ navigation }) {
           App version {APP_VERSION}
         </AppText>
       </ScrollView>
+
+      <ConfirmationSheet
+        visible={confirmLogoutOpen}
+        onClose={() => setConfirmLogoutOpen(false)}
+        onConfirm={confirmLogout}
+        loading={loggingOut}
+        title="Sign out of FoodMitra?"
+        message="You can sign back in anytime using your phone number."
+        confirmLabel="Sign Out"
+        cancelLabel="Stay Signed In"
+        destructive
+        icon="log-out-outline"
+      />
     </SafeAreaView>
   );
 }

@@ -1,29 +1,23 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { loginAdmin } from "../api/adminApi";
 
 const AdminContext = createContext(null);
 
 export function AdminProvider({ children }) {
-  const [admin, setAdmin] = useState(null);
-  const [adminLoading, setAdminLoading] = useState(true);
-  const [authError, setAuthError] = useState("");
-
-  // localStorage
-  useEffect(() => {
+  const [admin, setAdmin] = useState(() => {
     const storedAdmin = localStorage.getItem("admin");
     const token = localStorage.getItem("adminToken");
-
-    if (storedAdmin && token) {
-      try {
-        setAdmin(JSON.parse(storedAdmin));
-      } catch {
-        localStorage.removeItem("admin");
-        localStorage.removeItem("adminToken");
-      }
+    if (!storedAdmin || !token) return null;
+    try {
+      return JSON.parse(storedAdmin);
+    } catch {
+      localStorage.removeItem("admin");
+      localStorage.removeItem("adminToken");
+      return null;
     }
-    // Loading
-    setAdminLoading(false);
-  }, []);
+  });
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [authError, setAuthError] = useState("");
 
   // ✅ Login function –
   const login = async (credentials) => {
@@ -89,6 +83,7 @@ export function AdminProvider({ children }) {
   );
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAdmin() {
   const context = useContext(AdminContext);
   if (!context) {

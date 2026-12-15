@@ -175,6 +175,10 @@ export default function FoodDiscovery() {
                     }
                     alt={category.name}
                     loading="lazy"
+                    onError={(event) => {
+                      event.currentTarget.onerror = null;
+                      event.currentTarget.src = "/favicon.svg";
+                    }}
                     className="object-cover w-full h-full transition-transform duration-700 group-hover:scale-110"
                   />
 

@@ -17,6 +17,7 @@ import {
   View,
   ActivityIndicator,
   RefreshControl,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
@@ -32,23 +33,14 @@ import QuantityStepper from '../components/QuantityStepper';
 import EmptyState from '../components/EmptyState';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import VoiceSearchModal from '../components/VoiceSearchModal';
+import { ScalePressable } from '../components/common/MotionPrimitives';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getFormattedDistance } from '../utils/distanceUtils';
 import { getAddressServiceabilityParams } from '../utils/locationUtils';
 import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
 import { deduplicateSearchCategories } from '../utils/searchUtils';
+import { getVendorDetailParams } from '../utils/vendorNavigation';
 import { useVegFilter } from '../context/VegFilterContext';
-
-const popularSearches = [
-  { name: 'Biryani', icon: '🍚' },
-  { name: 'Pizza', icon: '🍕' },
-  { name: 'Burger', icon: '🍔' },
-  { name: 'Thali', icon: '🍱' },
-  { name: 'Paneer', icon: '🧀' },
-  { name: 'Rolls', icon: '🌯' },
-  { name: 'Healthy', icon: '🥗' },
-  { name: 'Desserts', icon: '🍰' },
-];
 
 const RECENT_SEARCHES_KEY = 'customer.search.recent.v1';
 const MAX_RECENT_SEARCHES = 8;
@@ -416,9 +408,15 @@ export default function SearchScreen({ navigation, route }) {
   };
 
   const openRestaurant = vendor => {
-    navigation.navigate('VendorDetail', {
-      vendorId: vendor._id || vendor.id,
-    });
+    const params = getVendorDetailParams(vendor);
+    if (!params) {
+      Alert.alert(
+        'Restaurant unavailable',
+        'This listing does not contain a valid restaurant ID. Refresh the results and try again.',
+      );
+      return;
+    }
+    navigation.navigate('VendorDetail', params);
   };
 
   const openItem = item => {
@@ -632,7 +630,9 @@ export default function SearchScreen({ navigation, route }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to home"
-            onPress={() => navigation.navigate('Home')}
+            onPress={() =>
+              navigation.navigate('MainTabs', { screen: 'Home' })
+            }
             hitSlop={8}
             style={styles.backButton}
           >
@@ -680,18 +680,21 @@ export default function SearchScreen({ navigation, route }) {
         </View>
       </View>
 
-      <Pressable
+      <ScalePressable
         accessibilityRole="button"
         accessibilityLabel="Food Guide setup information"
         onPress={() => navigation.navigate('FoodAssistant')}
-        style={({ pressed }) => [
-          styles.foodGuideShortcut,
-          pressed && styles.cardPressed,
-        ]}
+        scaleTo={0.98}
+        style={styles.foodGuideShortcut}
       >
-        <View style={styles.foodGuideIcon}>
-          <Ionicons name="sparkles" size={18} color={colors.onPrimary} />
-        </View>
+        <LinearGradient
+          colors={colors.gradients?.plum || ['#8B5CF6', '#6D28D9']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.foodGuideIcon}
+        >
+          <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+        </LinearGradient>
         <View style={styles.foodGuideCopy}>
           <AppText style={styles.foodGuideTitle}>
             Need a little inspiration?
@@ -701,7 +704,7 @@ export default function SearchScreen({ navigation, route }) {
           </AppText>
         </View>
         <Ionicons name="arrow-forward" size={17} color={colors.primary} />
-      </Pressable>
+      </ScalePressable>
 
       {/* ─── FOOD TYPE TOGGLE BAR ────────────────────────────── */}
       <View style={styles.dietaryRow}>
@@ -967,30 +970,29 @@ export default function SearchScreen({ navigation, route }) {
             />
           }
         >
-          {/* POPULAR SEARCHES */}
-          <View style={styles.sectionTitleRow}>
-            <AppText style={styles.sectionTitle}>Popular Searches</AppText>
-            <View style={styles.trendingBadge}>
-              <Ionicons name="trending-up" size={13} color={colors.primary} />
-              <AppText style={styles.trendingBadgeText}>TRENDING</AppText>
+          {/* QUICK CATEGORY SUGGESTIONS (from real categories API) */}
+          {browseCategories.length > 0 ? (
+            <View style={{ marginBottom: 16 }}>
+              <View style={styles.sectionTitleRow}>
+                <AppText style={styles.sectionTitle}>Quick Discovery</AppText>
+              </View>
+              <View style={styles.popularGrid}>
+                {browseCategories.slice(0, 8).map(cat => (
+                  <Pressable
+                    key={cat._id || cat.id || cat.name}
+                    onPress={() => handlePopularSearch(cat.name)}
+                    style={({ pressed }) => [
+                      styles.popularPill,
+                      pressed && styles.cardPressed,
+                    ]}
+                  >
+                    <Ionicons name="restaurant-outline" size={14} color={colors.primary} />
+                    <AppText style={styles.popularName}>{cat.name}</AppText>
+                  </Pressable>
+                ))}
+              </View>
             </View>
-          </View>
-
-          <View style={styles.popularGrid}>
-            {popularSearches.map(item => (
-              <Pressable
-                key={item.name}
-                onPress={() => handlePopularSearch(item.name)}
-                style={({ pressed }) => [
-                  styles.popularPill,
-                  pressed && styles.cardPressed,
-                ]}
-              >
-                <AppText style={styles.popularEmoji}>{item.icon}</AppText>
-                <AppText style={styles.popularName}>{item.name}</AppText>
-              </Pressable>
-            ))}
-          </View>
+          ) : null}
 
           {recentSearches.length > 0 ? (
             <View style={styles.recentSearchSection}>

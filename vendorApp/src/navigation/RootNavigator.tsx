@@ -16,6 +16,7 @@ import MenuScreen from '../screens/menu/MenuScreen';
 import MenuEditScreen from '../screens/menu/MenuEditScreen';
 import CategoryManagementScreen from '../screens/menu/CategoryManagementScreen';
 import ImportScreen from '../screens/import/ImportScreen';
+import ImportDetailScreen from '../screens/import/ImportDetailScreen';
 import BookingsScreen from '../screens/bookings/BookingsScreen';
 import EarningsScreen from '../screens/earnings/EarningsScreen';
 import ProfileScreen from '../screens/profile/ProfileScreen';
@@ -132,6 +133,7 @@ export default function RootNavigator() {
           <Stack.Screen name="MenuEdit" component={MenuEditScreen} />
           <Stack.Screen name="CategoryManagement" component={CategoryManagementScreen} />
           <Stack.Screen name="MenuImport" component={ImportScreen} />
+          <Stack.Screen name="MenuImportDetail" component={ImportDetailScreen} />
           <Stack.Screen name="Profile" component={ProfileScreen} />
           <Stack.Screen name="VendorGallery" component={VendorGalleryScreen} />
           <Stack.Screen name="VendorCustomers" component={VendorCustomersScreen} />

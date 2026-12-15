@@ -12,6 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { clearToken } from '../../api/riderApi';
+import { RiderConfirmModal } from '../../components/RiderUI';
 
 const COLORS = {
   primary: '#f25a22',
@@ -29,19 +30,21 @@ export default function RiderSettingsScreen({ navigation }) {
   const [notifications, setNotifications] = React.useState(true);
   const [sound, setSound] = React.useState(true);
   const [vibration, setVibration] = React.useState(true);
+  const [logoutVisible, setLogoutVisible] = React.useState(false);
+  const [logoutBusy, setLogoutBusy] = React.useState(false);
 
-  const handleLogout = () => {
-    Alert.alert('Logout', 'Are you sure?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Logout',
-        style: 'destructive',
-        onPress: async () => {
-          await clearToken();
-          navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
-        },
-      },
-    ]);
+  const handleLogout = () => setLogoutVisible(true);
+
+  const confirmLogout = async () => {
+    try {
+      setLogoutBusy(true);
+      await clearToken();
+      navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
+    } catch (error) {
+      console.error('Logout error:', error);
+      setLogoutBusy(false);
+      Alert.alert('Could not log out', 'Please try again.');
+    }
   };
 
   return (
@@ -142,6 +145,28 @@ export default function RiderSettingsScreen({ navigation }) {
             <Ionicons name="chevron-forward" size={20} color={COLORS.muted} />
           </Pressable>
 
+          <Pressable
+            style={styles.settingItem}
+            onPress={() => navigation.navigate('RiderNotifications')}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="notifications-outline" size={24} color={COLORS.primary} />
+              <Text style={styles.settingLabel}>Notifications</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={COLORS.muted} />
+          </Pressable>
+
+          <Pressable
+            style={styles.settingItem}
+            onPress={() => navigation.navigate('RiderSupport')}
+          >
+            <View style={styles.settingLeft}>
+              <Ionicons name="headset-outline" size={24} color={COLORS.primary} />
+              <Text style={styles.settingLabel}>Help & Support</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={COLORS.muted} />
+          </Pressable>
+
           <Pressable style={styles.settingItem} onPress={handleLogout}>
             <View style={styles.settingLeft}>
               <Ionicons
@@ -157,6 +182,16 @@ export default function RiderSettingsScreen({ navigation }) {
           </Pressable>
         </View>
       </ScrollView>
+      <RiderConfirmModal
+        visible={logoutVisible}
+        title="Log out of FoodMitra?"
+        message="You can sign back in anytime with your registered mobile number."
+        confirmLabel="Log out"
+        destructive
+        busy={logoutBusy}
+        onCancel={() => setLogoutVisible(false)}
+        onConfirm={confirmLogout}
+      />
     </SafeAreaView>
   );
 }

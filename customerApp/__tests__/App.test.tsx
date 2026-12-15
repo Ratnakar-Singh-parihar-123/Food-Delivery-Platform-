@@ -10,6 +10,11 @@ jest.mock(
   () => require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
 );
 jest.mock('@react-native-firebase/app', () => ({}));
+jest.mock('../src/services/firebaseMessaging', () => ({
+  initializeCustomerMessaging: jest.fn().mockResolvedValue(jest.fn()),
+  refreshCustomerPushTokenRegistration: jest.fn().mockResolvedValue(undefined),
+  unregisterCustomerMessaging: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('@react-native-firebase/auth', () => ({
   getAuth: jest.fn(() => ({})),
   signInWithPhoneNumber: jest.fn(),

@@ -25,6 +25,8 @@ import {
   updateTiffinHouseStatus,
   updateTiffinHouseLocation,
   reverseGeocodeTiffinHouseLocation,
+  getVendorOperationsControl,
+  updateVendorOperationsControl,
 } from "../controllers/adminVendorController.js";
 
 import {
@@ -82,6 +84,16 @@ router.get(
 );
 router.get("/", getAllVendors);
 router.get("/:vendorId", getVendorById);
+router.get(
+  "/:vendorId/operations",
+  requireAdminPermission("financial:read"),
+  getVendorOperationsControl,
+);
+router.patch(
+  "/:vendorId/operations",
+  requireAdminPermission("financial:write"),
+  updateVendorOperationsControl,
+);
 
 router.patch("/:vendorId/approve", invalidateVendorDataOnSuccess, approveVendor);
 router.patch("/:vendorId/reject", invalidateVendorDataOnSuccess, rejectVendor);

@@ -19,6 +19,7 @@ import {
   removeMenuImportFiles,
   resolveMenuImportPath,
 } from "../services/menuImportStorage.js";
+import { removeStoredMenuImage } from "../services/menuImageStorage.js";
 
 const SOURCE_RETENTION_DAYS = 30;
 const MAX_IMPORT_ITEMS = 100;
@@ -29,6 +30,17 @@ function serializeMenuImport(job) {
     const { storagePath, ...safeDocument } = document;
     return safeDocument;
   });
+  const items = data.items || [];
+  data.results = {
+    detected: items.length + Number(data.skippedCount || 0),
+    saved: items.filter((item) => item.imported).length,
+    drafts: items.filter(
+      (item) =>
+        !item.imported &&
+        (!item.name?.trim() || !(Number(item.price) > 0) || !item.categoryId),
+    ).length,
+    skipped: Number(data.skippedCount || 0),
+  };
   return data;
 }
 
@@ -197,6 +209,65 @@ export const createVendorMenuImport = asyncHandler(async (req, res) => {
   }
 });
 
+export const createManualVendorMenuImport = asyncHandler(async (req, res) => {
+  const body = req.body || {};
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const description =
+    typeof body.description === "string" ? body.description.trim() : "";
+  const price =
+    body.price === undefined || body.price === null || body.price === ""
+      ? null
+      : Number(body.price);
+
+  if (!name || name.length > 120) {
+    throw new ApiError(400, "Item names must contain 1–120 characters.");
+  }
+  if (description.length > 500) {
+    throw new ApiError(400, "Descriptions must be 500 characters or fewer.");
+  }
+  if (
+    price !== null &&
+    (!Number.isFinite(price) || price < 0 || price > 1_000_000)
+  ) {
+    throw new ApiError(400, "Enter a valid item price.");
+  }
+
+  const item = {
+    name,
+    description,
+    price,
+    reviewStatus: price === null ? "missing_price" : "needs_review",
+    selected: false,
+    isVeg:
+      typeof body.isVeg === "boolean"
+        ? body.isVeg
+        : null,
+    pageNumber: null,
+    documentIndex: 0,
+    approved: false,
+    imported: false,
+  };
+  const job = await VendorMenuImport.create({
+    vendorId: req.vendor._id,
+    sourceType: "manual",
+    documentHash: sha256(
+      Buffer.from(`manual:${req.vendor._id}:${crypto.randomUUID()}`),
+    ),
+    documents: [],
+    items: [item],
+    status: "review_ready",
+    progress: 100,
+    processingMessage: "Manual draft saved. Complete details when ready.",
+    processedAt: new Date(),
+  });
+
+  res.status(201).json({
+    success: true,
+    message: "Incomplete menu draft saved.",
+    data: { import: serializeMenuImport(job) },
+  });
+});
+
 export const getVendorMenuImportHistory = asyncHandler(async (req, res) => {
   const requestedLimit = Number.parseInt(req.query.limit, 10);
   const limit = Number.isFinite(requestedLimit)
@@ -310,8 +381,19 @@ export const updateVendorMenuImportItem = asyncHandler(async (req, res) => {
   if (!item) throw new ApiError(404, "Extracted item not found.");
   if (item.imported) throw new ApiError(409, "Imported menu items cannot be edited here.");
   const body = req.body || {};
-  const editableFields = ["name", "description", "price", "categoryId", "isVeg", "variants", "addOns"];
+  const editableFields = [
+    "name",
+    "description",
+    "price",
+    "categoryId",
+    "isVeg",
+    "variants",
+    "addOns",
+    "preparationTime",
+    "removeImage",
+  ];
   const changed = editableFields.some((field) => body[field] !== undefined);
+  const previousImage = item.image;
 
   if (body.name !== undefined) {
     if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 120) {
@@ -335,6 +417,27 @@ export const updateVendorMenuImportItem = asyncHandler(async (req, res) => {
       }
       item.price = price;
     }
+  }
+  if (body.preparationTime !== undefined) {
+    if (body.preparationTime === null || body.preparationTime === "") {
+      item.preparationTime = null;
+    } else {
+      const preparationTime = Number(body.preparationTime);
+      if (
+        !Number.isInteger(preparationTime) ||
+        preparationTime < 1 ||
+        preparationTime > 1440
+      ) {
+        throw new ApiError(400, "Preparation time must be between 1 and 1440 minutes.");
+      }
+      item.preparationTime = preparationTime;
+    }
+  }
+  if (body.removeImage !== undefined) {
+    if (typeof body.removeImage !== "boolean") {
+      throw new ApiError(400, "Image removal must be a boolean.");
+    }
+    if (body.removeImage) item.image = "";
   }
   if (body.categoryId !== undefined) {
     if (body.categoryId === null || body.categoryId === "") {
@@ -447,6 +550,15 @@ export const updateVendorMenuImportItem = asyncHandler(async (req, res) => {
       item.duplicateInDocument = Boolean(inDocumentDuplicate);
       item.approved = false;
       await job.save();
+      if (body.removeImage && previousImage) {
+        await removeStoredMenuImage(previousImage).catch((error) => {
+          console.error("Could not remove replaced menu import image:", {
+            importId: String(job._id),
+            itemId: String(item._id),
+            errorName: error.name,
+          });
+        });
+      }
       res.status(409).json({
         success: false,
         message: "A possible duplicate with the same normalized name and price was found.",
@@ -462,7 +574,75 @@ export const updateVendorMenuImportItem = asyncHandler(async (req, res) => {
   }
   if (job.status === "imported" && item.approved) job.status = "partially_imported";
   await job.save();
+  if (body.removeImage && previousImage) {
+    await removeStoredMenuImage(previousImage).catch((error) => {
+      console.error("Could not remove menu import image:", {
+        importId: String(job._id),
+        itemId: String(item._id),
+        errorName: error.name,
+      });
+    });
+  }
   res.json({ success: true, data: { import: serializeMenuImport(job) } });
+});
+
+export const uploadVendorMenuImportItemImage = asyncHandler(async (req, res) => {
+  assertObjectId(req.params.importId, "import ID");
+  assertObjectId(req.params.itemId, "item ID");
+  if (!req.file) throw new ApiError(400, "Choose a JPG, PNG, or WEBP item image.");
+
+  let saved = false;
+  const uploadedPath = req.file.path;
+  try {
+    const buffer = await fs.readFile(uploadedPath);
+    validateMenuImportFile(req.file, buffer);
+
+    const job = await VendorMenuImport.findOne({
+      _id: req.params.importId,
+      vendorId: req.vendor._id,
+      status: { $in: ["review_ready", "partially_imported", "imported"] },
+    });
+    if (!job) throw new ApiError(404, "Menu import not found or is not editable.");
+
+    const item = job.items.id(req.params.itemId);
+    if (!item) throw new ApiError(404, "Extracted item not found.");
+    if (item.imported) {
+      throw new ApiError(409, "Imported menu items cannot be edited here.");
+    }
+
+    const previousImage = item.image;
+    item.image = `/uploads/vendors/menu/${req.file.filename}`;
+    item.approved = false;
+    item.importError = "";
+    await job.save();
+    saved = true;
+
+    if (previousImage) {
+      await removeStoredMenuImage(previousImage).catch((error) => {
+        console.error("Could not remove replaced menu import image:", {
+          importId: String(job._id),
+          itemId: String(item._id),
+          errorName: error.name,
+        });
+      });
+    }
+
+    res.json({
+      success: true,
+      data: { import: serializeMenuImport(job) },
+    });
+  } catch (error) {
+    if (!saved) {
+      await fs.unlink(uploadedPath).catch((cleanupError) => {
+        if (cleanupError.code !== "ENOENT") {
+          console.error("Could not clean up rejected menu item image:", {
+            errorName: cleanupError.name,
+          });
+        }
+      });
+    }
+    throw error;
+  }
 });
 
 export const bulkUpdateVendorMenuImportItems = asyncHandler(async (req, res) => {
@@ -729,6 +909,8 @@ export const commitVendorMenuImport = asyncHandler(async (req, res) => {
         name: item.name.trim(),
         description: item.description || "",
         price: Number(item.price),
+        preparationTime: item.preparationTime ?? null,
+        image: item.image || "",
         isAvailable: false,
         isVeg: item.isVeg,
         variants: item.variants,
@@ -839,7 +1021,17 @@ export const deleteVendorMenuImportItem = asyncHandler(async (req, res) => {
   const item = job.items.id(req.params.itemId);
   if (!item) throw new ApiError(404, "Extracted item not found.");
   if (item.imported) throw new ApiError(409, "Imported menu items cannot be removed here.");
+  const image = item.image;
   item.deleteOne();
   await job.save();
+  if (image) {
+    await removeStoredMenuImage(image).catch((error) => {
+      console.error("Could not remove deleted menu import image:", {
+        importId: String(job._id),
+        itemId: req.params.itemId,
+        errorName: error.name,
+      });
+    });
+  }
   res.json({ success: true, data: { import: serializeMenuImport(job) } });
 });

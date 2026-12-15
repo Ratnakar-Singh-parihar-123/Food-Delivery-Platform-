@@ -24,6 +24,13 @@ import {
   captureRiderCashSettlementFromProvider,
   failRiderCashSettlementFromProvider,
 } from "../services/riderFinancialService.js";
+import Refund from "../models/Refund.js";
+import EventBooking from "../models/EventBooking.js";
+import {
+  captureRegistrationFeePaymentFromProvider,
+  failRegistrationFeePaymentFromProvider,
+} from "../services/registrationFeeService.js";
+import { applyRazorpayXPayoutUpdate } from "../services/weeklyVendorSettlementService.js";
 
 export const verifyWebhookSignature = (rawBody, signature, secret) => {
   if (!Buffer.isBuffer(rawBody) || !signature || !secret) {
@@ -49,10 +56,13 @@ export const verifyWebhookSignature = (rawBody, signature, secret) => {
 };
 
 export const handleRazorpayWebhook = async (req, res) => {
-  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+  const secrets = [
+    process.env.RAZORPAY_WEBHOOK_SECRET,
+    process.env.RAZORPAYX_WEBHOOK_SECRET,
+  ].filter(Boolean);
   const signature = req.headers["x-razorpay-signature"];
 
-  if (!secret || !signature) {
+  if (!secrets.length || !signature) {
     return res.status(400).json({ success: false, message: "Webhook config missing" });
   }
 
@@ -61,7 +71,7 @@ export const handleRazorpayWebhook = async (req, res) => {
     return res.status(400).json({ success: false, message: "Raw webhook body unavailable" });
   }
 
-  if (!verifyWebhookSignature(rawBody, signature, secret)) {
+  if (!secrets.some((secret) => verifyWebhookSignature(rawBody, signature, secret))) {
     return res.status(400).json({ success: false, message: "Invalid signature" });
   }
 
@@ -142,16 +152,20 @@ export const handleRazorpayWebhook = async (req, res) => {
       if (!paymentEntity) {
         throw new Error("Missing payment entity");
       }
-      const featureSubscription =
-        await captureFeatureSubscriptionPaymentFromProvider(paymentEntity);
-      if (!featureSubscription) {
-        const roomReservation =
-          await captureRoomReservationPaymentFromProvider(paymentEntity);
-        const riderCashSettlement = roomReservation
-          ? true
-          : await captureRiderCashSettlementFromProvider(paymentEntity);
-        if (!roomReservation && !riderCashSettlement) {
-          await capturePayment(paymentEntity.id, paymentEntity.order_id);
+      const registrationFeeCaptured =
+        await captureRegistrationFeePaymentFromProvider(paymentEntity);
+      if (!registrationFeeCaptured) {
+        const featureSubscription =
+          await captureFeatureSubscriptionPaymentFromProvider(paymentEntity);
+        if (!featureSubscription) {
+          const roomReservation =
+            await captureRoomReservationPaymentFromProvider(paymentEntity);
+          const riderCashSettlement = roomReservation
+            ? true
+            : await captureRiderCashSettlementFromProvider(paymentEntity);
+          if (!roomReservation && !riderCashSettlement) {
+            await capturePayment(paymentEntity.id, paymentEntity.order_id);
+          }
         }
       }
     } else if (event === "payment.failed") {
@@ -161,6 +175,7 @@ export const handleRazorpayWebhook = async (req, res) => {
         paymentEntity?.error_reason ||
         "Payment failed";
       if (paymentEntity?.id) {
+        await failRegistrationFeePaymentFromProvider(paymentEntity);
         await failRiderCashSettlementFromProvider(paymentEntity);
         await failRoomReservationPaymentFromProvider(paymentEntity);
         await Payment.findOneAndUpdate(
@@ -205,7 +220,27 @@ export const handleRazorpayWebhook = async (req, res) => {
       const refund =
         (await confirmRefundFromProvider(refundEntity)) ||
         (await confirmRoomReservationRefundFromProvider(refundEntity));
-      if (!refund) {
+      const eventRefund =
+        refundEntity?.id
+          ? await Refund.findOneAndUpdate(
+              { razorpayRefundId: refundEntity.id, eventBookingId: { $ne: null } },
+              { $set: { status: "completed", processedAt: new Date() } },
+              { new: true },
+            )
+          : null;
+      if (eventRefund?.eventBookingId) {
+        await EventBooking.updateOne(
+          { _id: eventRefund.eventBookingId },
+          {
+            $set: {
+              "cancellation.refundStatus": "completed",
+              "financialSnapshot.refundStatus": "refunded",
+              "payment.status": "refunded",
+            },
+          },
+        );
+      }
+      if (!refund && !eventRefund) {
         throw new Error("Refund record not found for provider confirmation");
       }
     } else if (event === "refund.failed") {
@@ -213,7 +248,33 @@ export const handleRazorpayWebhook = async (req, res) => {
       const refund =
         (await failRefundFromProvider(refundEntity)) ||
         (await failRoomReservationRefundFromProvider(refundEntity));
-      if (!refund) {
+      const eventRefund =
+        refundEntity?.id
+          ? await Refund.findOneAndUpdate(
+              { razorpayRefundId: refundEntity.id, eventBookingId: { $ne: null } },
+              {
+                $set: {
+                  status: "failed",
+                  failureReason:
+                    refundEntity?.error_description ||
+                    "Event refund failed at provider",
+                },
+              },
+              { new: true },
+            )
+          : null;
+      if (eventRefund?.eventBookingId) {
+        await EventBooking.updateOne(
+          { _id: eventRefund.eventBookingId },
+          {
+            $set: {
+              "cancellation.refundStatus": "failed",
+              "financialSnapshot.refundStatus": "failed",
+            },
+          },
+        );
+      }
+      if (!refund && !eventRefund) {
         throw new Error("Refund record not found for provider failure event");
       }
     } else if (
@@ -238,6 +299,20 @@ export const handleRazorpayWebhook = async (req, res) => {
       if (!settlement) {
         throw new Error("Settlement not found for provider transfer event");
       }
+    } else if (
+      [
+        "payout.pending",
+        "payout.queued",
+        "payout.initiated",
+        "payout.processed",
+        "payout.updated",
+        "payout.reversed",
+        "payout.failed",
+        "payout.rejected",
+        "payout.cancelled",
+      ].includes(event)
+    ) {
+      await applyRazorpayXPayoutUpdate(payload?.payout?.entity);
     }
 
     await RazorpayWebhookEvent.updateOne(

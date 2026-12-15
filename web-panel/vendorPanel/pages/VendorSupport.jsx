@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LifeBuoy,
   Phone,
@@ -11,11 +11,16 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import toast from "react-hot-toast";
 import { useVendor } from "../../src/context/VendorContext";
+import api from "../../src/api/axios";
+import {
+  createVendorSupportTicketApi,
+  getVendorSupportTicketsApi,
+} from "../../src/api/vendorApi";
 
 const FAQS = [
   {
     q: "When are weekly vendor payouts settled?",
-    a: "Payouts are automatically calculated and processed every Monday morning for the previous week's completed deliveries, deposited directly into your verified bank account.",
+    a: "Payout timing follows the settlement rules shown in Earnings. Payment confirmation, reconciliation and provider availability determine when a payout is paid.",
   },
   {
     q: "How do I mark an item as out of stock?",
@@ -41,20 +46,59 @@ export default function VendorSupport() {
   const [ticketSubject, setTicketSubject] = useState("");
   const [ticketMessage, setTicketMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [support, setSupport] = useState(null);
+  const [tickets, setTickets] = useState([]);
 
-  const handleSubmitTicket = (e) => {
+  useEffect(() => {
+    let active = true;
+    api
+      .get("/platform/public")
+      .then((response) => {
+        if (active) setSupport(response.data?.data?.support || null);
+      })
+      .catch(() => {
+        if (active) setSupport(null);
+      });
+    getVendorSupportTicketsApi()
+      .then((response) => {
+        if (active) setTickets(response?.data?.tickets || []);
+      })
+      .catch(() => {
+        if (active) setTickets([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSubmitTicket = async (e) => {
     e.preventDefault();
+    if (!support?.ticket?.enabled) {
+      toast.error("Online support forms are not currently enabled.");
+      return;
+    }
     if (!ticketSubject.trim() || !ticketMessage.trim()) {
       toast.error("Please fill in subject and message.");
       return;
     }
     setSubmitting(true);
-    setTimeout(() => {
-      setSubmitting(false);
-      toast.success("Support inquiry submitted! Our partner desk will reply within 2 hours.");
+    try {
+      setSubmitting(true);
+      const response = await createVendorSupportTicketApi({
+        subject: ticketSubject,
+        message: ticketMessage,
+        type: "General",
+      });
+      toast.success(`Support ticket ${response?.data?.ticket?.id || ""} submitted`);
+      const refresh = await getVendorSupportTicketsApi();
+      setTickets(refresh?.data?.tickets || []);
       setTicketSubject("");
       setTicketMessage("");
-    }, 800);
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Could not submit support ticket.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -76,8 +120,33 @@ export default function VendorSupport() {
         </div>
       </div>
 
+      {support && (
+        <div className="p-5 bg-white border border-slate-100 rounded-3xl shadow-sm space-y-2 text-xs text-slate-600">
+          {(support.supportHours || support.availableDays?.length > 0) && (
+            <p>
+              <span className="font-bold text-slate-900">Support availability:</span>{" "}
+              {support.supportHours || "Hours not specified"}
+              {support.availableDays?.length ? ` · ${support.availableDays.join(", ")}` : ""}
+            </p>
+          )}
+          {support.instructions && (
+            <p><span className="font-bold text-slate-900">Instructions:</span> {support.instructions}</p>
+          )}
+          {support.conditions && (
+            <p><span className="font-bold text-slate-900">Conditions:</span> {support.conditions}</p>
+          )}
+          {support.emergency?.enabled && (
+            <p><span className="font-bold text-slate-900">Emergency:</span> {support.emergency.value} — {support.emergency.description}</p>
+          )}
+          {support.updatedAt && (
+            <p className="text-slate-400">Updated: {new Date(support.updatedAt).toLocaleString()}</p>
+          )}
+        </div>
+      )}
+
       {/* ─── Contact Channels Grid ─── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {support?.phone?.enabled && (
         <div className="p-5 bg-white border border-slate-100 rounded-3xl shadow-xs flex flex-col justify-between">
           <div>
             <div className="p-2.5 rounded-2xl bg-blue-50 text-blue-600 w-fit mb-3">
@@ -87,13 +156,15 @@ export default function VendorSupport() {
             <p className="text-xs text-slate-400 mt-1">Direct merchant support line</p>
           </div>
           <a
-            href="tel:+918000000000"
+            href={`tel:${String(support.phone.value || "").replace(/[^\d+]/g, "")}`}
             className="mt-4 font-bold text-xs text-blue-600 hover:underline inline-flex items-center gap-1"
           >
-            +91 80000 00000 →
+            {support.phone.value} →
           </a>
         </div>
+        )}
 
+        {support?.whatsapp?.enabled && (
         <div className="p-5 bg-white border border-slate-100 rounded-3xl shadow-xs flex flex-col justify-between">
           <div>
             <div className="p-2.5 rounded-2xl bg-emerald-50 text-emerald-600 w-fit mb-3">
@@ -103,15 +174,17 @@ export default function VendorSupport() {
             <p className="text-xs text-slate-400 mt-1">Instant chat for live orders</p>
           </div>
           <a
-            href="https://wa.me/918000000000"
+            href={support.whatsapp.value}
             target="_blank"
             rel="noreferrer"
             className="mt-4 font-bold text-xs text-emerald-600 hover:underline inline-flex items-center gap-1"
           >
-            Chat on WhatsApp →
+            {support.whatsapp.description || "Message on WhatsApp"} →
           </a>
         </div>
+        )}
 
+        {support?.email?.enabled && (
         <div className="p-5 bg-white border border-slate-100 rounded-3xl shadow-xs flex flex-col justify-between">
           <div>
             <div className="p-2.5 rounded-2xl bg-orange-50 text-orange-600 w-fit mb-3">
@@ -121,12 +194,13 @@ export default function VendorSupport() {
             <p className="text-xs text-slate-400 mt-1">For settlements & KYC queries</p>
           </div>
           <a
-            href="mailto:partners@foodmitra.com"
+            href={`mailto:${support.email.value}`}
             className="mt-4 font-bold text-xs text-orange-600 hover:underline inline-flex items-center gap-1"
           >
-            partners@foodmitra.com →
+            {support.email.value} →
           </a>
         </div>
+        )}
       </div>
 
       {/* ─── FAQs Accordion ─── */}
@@ -171,6 +245,20 @@ export default function VendorSupport() {
       </div>
 
       {/* ─── Support Ticket Submission Form ─── */}
+      {tickets.length > 0 && (
+        <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl space-y-3">
+          <h3 className="text-base font-black text-slate-900">Your support tickets</h3>
+          {tickets.slice(0, 10).map((ticket) => (
+            <div key={ticket.id} className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-xs">
+              <div>
+                <p className="font-bold text-slate-800">{ticket.id}</p>
+                <p className="mt-1 text-slate-500">{ticket.issue?.split("\n")[0]}</p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-1 font-bold capitalize text-slate-600">{ticket.status}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="p-6 bg-white border border-slate-100 shadow-sm rounded-3xl space-y-4">
         <h3 className="text-base font-black text-slate-900 flex items-center justify-between">
           <span className="flex items-center gap-2">

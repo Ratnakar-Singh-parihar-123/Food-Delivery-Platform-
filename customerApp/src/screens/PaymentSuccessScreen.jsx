@@ -22,6 +22,10 @@ import { getOrderDetails } from '../api/customerApi';
 import { clearCheckoutAttempt } from '../payments/checkout';
 import { useAppTheme } from '../theme/ThemeContext';
 import usePaymentSuccessSound from '../hooks/usePaymentSuccessSound';
+import {
+  FadeInView,
+  FloatingView,
+} from '../components/common/MotionPrimitives';
 import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 
 const isTerminalPayment = status =>
@@ -208,49 +212,53 @@ export default function PaymentSuccessScreen({ navigation, route }) {
         showsVerticalScrollIndicator={false}
       >
         {/* Animated Celebration Icon */}
-        <Animated.View
-          style={[
-            styles.iconRing,
-            {
-              opacity: opacityAnim,
-              transform: [{ scale: ringScaleAnim }],
-            },
-          ]}
-        >
+        <FloatingView amplitude={4} duration={2400}>
           <Animated.View
             style={[
-              styles.iconCircle,
+              styles.iconRing,
               {
-                backgroundColor: isSuccess ? colors.success : colors.warning,
-                transform: [{ scale: scaleAnim }],
+                opacity: opacityAnim,
+                transform: [{ scale: ringScaleAnim }],
               },
             ]}
           >
-            <Ionicons
-              name={
-                isSuccess
-                  ? 'checkmark'
-                  : isFailure
-                  ? 'close'
-                  : 'hourglass-outline'
-              }
-              size={52}
-              color="#FFFFFF"
-            />
+            <Animated.View
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: isSuccess ? colors.success : colors.warning,
+                  transform: [{ scale: scaleAnim }],
+                },
+              ]}
+            >
+              <Ionicons
+                name={
+                  isSuccess
+                    ? 'checkmark'
+                    : isFailure
+                    ? 'close'
+                    : 'hourglass-outline'
+                }
+                size={52}
+                color="#FFFFFF"
+              />
+            </Animated.View>
           </Animated.View>
-        </Animated.View>
+        </FloatingView>
 
-        <AppText style={styles.title}>{title}</AppText>
-        <AppText style={styles.body}>{subtitle}</AppText>
+        <FadeInView delay={120} duration={360} distance={10}>
+          <AppText style={styles.title}>{title}</AppText>
+          <AppText style={styles.body}>{subtitle}</AppText>
+        </FadeInView>
 
-        <View style={styles.amountHero}>
+        <FadeInView delay={200} duration={360} distance={12} style={styles.amountHero}>
           <AppText style={styles.amountHeroLabel}>
             {isVerified ? 'AMOUNT PAID' : 'ORDER TOTAL'}
           </AppText>
           <AppText style={styles.amountHeroValue}>
             ₹{Number.isFinite(grandTotal) ? grandTotal.toFixed(2) : '0.00'}
           </AppText>
-        </View>
+        </FadeInView>
 
         {/* Order Details Card */}
         <View style={styles.card}>

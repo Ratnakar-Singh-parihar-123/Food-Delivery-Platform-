@@ -34,6 +34,11 @@ import RiderEarningsScreen from './src/screen/Earnings/RiderEarningsScreen';
 
 // ─── Settings ────────────────────────────────────────────────
 import RiderSettingsScreen from './src/screen/Settings/RiderSettingsScreen';
+import RiderNotificationsScreen from './src/screen/Notifications/RiderNotificationsScreen';
+import RiderSupportScreen from './src/screen/Support/RiderSupportScreen';
+import RiderReportIssueScreen from './src/screen/Support/RiderReportIssueScreen';
+import RiderDocumentPreviewScreen from './src/screen/Documents/RiderDocumentPreviewScreen';
+import RiderLocationAccessScreen from './src/screen/Settings/RiderLocationAccessScreen';
 
 // ─── Bottom Tab Navigator ───────────────────────────────────
 import RiderTabs from './src/navigation/RiderTabs';
@@ -81,6 +86,11 @@ function App() {
 
           {/* Settings */}
           <Stack.Screen name="RiderSettings" component={RiderSettingsScreen} />
+          <Stack.Screen name="RiderNotifications" component={RiderNotificationsScreen} />
+          <Stack.Screen name="RiderSupport" component={RiderSupportScreen} />
+          <Stack.Screen name="RiderReportIssue" component={RiderReportIssueScreen} />
+          <Stack.Screen name="RiderDocumentPreview" component={RiderDocumentPreviewScreen} />
+          <Stack.Screen name="RiderLocationAccess" component={RiderLocationAccessScreen} />
 
           {/* Main Tab Navigator */}
           <Stack.Screen name="RiderTabs" component={RiderTabs} />

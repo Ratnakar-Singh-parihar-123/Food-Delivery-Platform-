@@ -1,4 +1,5 @@
 import api from './axios';
+import { normalizeVendorId } from '../utils/vendorNavigation';
 
 export {
   TIFFIN_SEARCH_RADIUS_KM as TIFFIN_HOUSE_SEARCH_RADIUS_KM,
@@ -11,7 +12,14 @@ export const getNearbyVendors = async (params, config = {}) => {
 };
 
 export const getVendorById = async (vendorId, config = {}) => {
-  const response = await api.get(`/vendors/${vendorId}`, config);
+  const normalizedVendorId = normalizeVendorId(vendorId);
+  if (!normalizedVendorId) {
+    throw new Error('A valid vendor ID is required to load vendor details.');
+  }
+  const response = await api.get(
+    `/vendors/${encodeURIComponent(normalizedVendorId)}`,
+    config,
+  );
   return response.data;
 };
 export const addVendorItem = async (vendorId, formData) => {

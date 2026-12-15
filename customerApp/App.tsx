@@ -56,17 +56,23 @@ import {
   NavigationContainer,
 } from '@react-navigation/native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import AppNavigator from "./src/navigation/AppNavigator";
+import AppNavigator from './src/navigation/AppNavigator';
 import { AppUIProvider } from './src/context/AppUIContext';
+import { FeedbackProvider } from './src/context/FeedbackContext';
+import ToastViewport from './src/components/common/ToastViewport';
 import '@react-native-firebase/app';
 import { OrderBadgeProvider } from './src/context/OrderBadgeContext';
 import { NotificationBadgeProvider } from './src/context/NotificationBadgeContext';
 import { ThemeProvider, useAppTheme } from './src/theme/ThemeContext';
 import { VegFilterProvider } from './src/context/VegFilterContext';
 import { RiderAssignmentProvider } from './src/context/RiderAssignmentContext';
+import {
+  handleNavigationReady,
+  navigationRef,
+} from './src/navigation/navigationService';
 
 function AppContent() {
-  const { colors, isDark, ready } = useAppTheme();
+  const { colors, isDark, ready } = useAppTheme() as any;
   if (!ready) {
     return <View style={{ flex: 1, backgroundColor: colors.background }} />;
   }
@@ -89,19 +95,26 @@ function AppContent() {
         barStyle={isDark ? 'light-content' : 'dark-content'}
         backgroundColor={colors.background}
       />
-      <OrderBadgeProvider>
-        <VegFilterProvider>
-          <AppUIProvider>
-            <NotificationBadgeProvider>
-              <NavigationContainer theme={navigationTheme}>
-                <RiderAssignmentProvider>
-                  <AppNavigator />
-                </RiderAssignmentProvider>
-              </NavigationContainer>
-            </NotificationBadgeProvider>
-          </AppUIProvider>
-        </VegFilterProvider>
-      </OrderBadgeProvider>
+      <FeedbackProvider>
+        <OrderBadgeProvider>
+          <VegFilterProvider>
+            <AppUIProvider>
+              <NotificationBadgeProvider>
+                <NavigationContainer
+                  ref={navigationRef}
+                  onReady={handleNavigationReady}
+                  theme={navigationTheme}
+                >
+                  <RiderAssignmentProvider>
+                    <AppNavigator />
+                  </RiderAssignmentProvider>
+                </NavigationContainer>
+                <ToastViewport />
+              </NotificationBadgeProvider>
+            </AppUIProvider>
+          </VegFilterProvider>
+        </OrderBadgeProvider>
+      </FeedbackProvider>
     </SafeAreaProvider>
   );
 }

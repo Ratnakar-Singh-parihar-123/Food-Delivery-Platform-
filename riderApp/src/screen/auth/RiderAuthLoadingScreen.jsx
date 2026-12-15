@@ -1,28 +1,17 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { View, ActivityIndicator, StatusBar, Alert, Text } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRiderProfile } from '../../api/riderApi';
 
 export default function RiderAuthLoadingScreen({ navigation }) {
-  useEffect(() => {
-    checkAuth();
-  }, []);
-
-  const checkAuth = async () => {
+  const checkAuth = useCallback(async () => {
     try {
       const token = await AsyncStorage.getItem('riderToken');
-      console.log(
-        '🔑 Token from storage:',
-        token ? '✅ Present' : '❌ Missing',
-      );
-
       if (!token) {
-        console.log('➡️ No token, navigating to RiderWelcome');
         navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
         return;
       }
 
-      console.log('📡 Fetching rider profile...');
       const res = await getRiderProfile();
       const rider = res?.data?.rider;
 
@@ -32,8 +21,6 @@ export default function RiderAuthLoadingScreen({ navigation }) {
         navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
         return;
       }
-
-      console.log('👤 Rider:', rider._id, 'Status:', rider.approvalStatus);
 
       const { approvalStatus, _id } = rider;
 
@@ -69,10 +56,7 @@ export default function RiderAuthLoadingScreen({ navigation }) {
         navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
       }
     } catch (error) {
-      console.error('❌ Auth check error:', error);
-
       if (error?.response?.status === 401 || error?.response?.status === 403) {
-        console.warn('🔴 Unauthorized – clearing token');
         await AsyncStorage.removeItem('riderToken');
         navigation.reset({ index: 0, routes: [{ name: 'RiderWelcome' }] });
       } else {
@@ -95,7 +79,11 @@ export default function RiderAuthLoadingScreen({ navigation }) {
         );
       }
     }
-  };
+  }, [navigation]);
+
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
 
   return (
     <View

@@ -46,6 +46,11 @@ const emptyConfig = {
   blockedDates: [],
   facilities: [],
   packages: [],
+  cancellationPolicy: {
+    customerRefundPercent: 100,
+    minimumNoticeHours: 24,
+    vendorCancellationRefundPercent: 100,
+  },
 };
 
 const splitList = value =>
@@ -104,6 +109,8 @@ export default function VendorEventBookings() {
         supportedEventTypes:
           loaded.supportedEventTypes || emptyConfig.supportedEventTypes,
         packages: (loaded.packages || []).map(packageToForm),
+        cancellationPolicy:
+          loaded.cancellationPolicy || emptyConfig.cancellationPolicy,
       });
       setStartTimes((loaded.availableStartTimes || []).join(", "));
       setBlockedDates((loaded.blockedDates || []).join(", "));
@@ -163,6 +170,11 @@ export default function VendorEventBookings() {
         availableStartTimes: splitList(startTimes),
         blockedDates: splitList(blockedDates),
         facilities: splitList(facilityText),
+        cancellationPolicy: {
+          customerRefundPercent: Number(config.cancellationPolicy?.customerRefundPercent ?? 100),
+          minimumNoticeHours: Number(config.cancellationPolicy?.minimumNoticeHours ?? 24),
+          vendorCancellationRefundPercent: Number(config.cancellationPolicy?.vendorCancellationRefundPercent ?? 100),
+        },
         packages: config.packages.map(item => ({
           ...(item._id ? { _id: item._id } : {}),
           name: item.name,
@@ -336,6 +348,61 @@ export default function VendorEventBookings() {
               </label>
             ))}
           </div>
+
+          <div className="grid gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4 sm:grid-cols-3">
+            <label className="text-xs font-bold text-slate-600">
+              Customer refund (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={config.cancellationPolicy?.customerRefundPercent ?? 100}
+                onChange={event => setConfig(current => ({
+                  ...current,
+                  cancellationPolicy: {
+                    ...current.cancellationPolicy,
+                    customerRefundPercent: event.target.value,
+                  },
+                }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
+              />
+            </label>
+            <label className="text-xs font-bold text-slate-600">
+              Minimum notice (hours)
+              <input
+                type="number"
+                min="0"
+                max="8760"
+                value={config.cancellationPolicy?.minimumNoticeHours ?? 24}
+                onChange={event => setConfig(current => ({
+                  ...current,
+                  cancellationPolicy: {
+                    ...current.cancellationPolicy,
+                    minimumNoticeHours: event.target.value,
+                  },
+                }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
+              />
+            </label>
+            <label className="text-xs font-bold text-slate-600">
+              Vendor cancellation refund (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={config.cancellationPolicy?.vendorCancellationRefundPercent ?? 100}
+                onChange={event => setConfig(current => ({
+                  ...current,
+                  cancellationPolicy: {
+                    ...current.cancellationPolicy,
+                    vendorCancellationRefundPercent: event.target.value,
+                  },
+                }))}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
+              />
+            </label>
+          </div>
+
         </section>
 
         <section className="space-y-4 rounded-3xl border border-slate-100 bg-white p-5 shadow-sm sm:p-6">

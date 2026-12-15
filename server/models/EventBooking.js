@@ -123,6 +123,30 @@ const eventBookingSchema = new mongoose.Schema(
     capacityHoldExpiresAt: { type: Date, default: null, index: true },
     decisionNote: { type: String, trim: true, maxlength: 1000, default: "" },
     decidedAt: { type: Date, default: null },
+    cancellation: {
+      requestedBy: {
+        type: String,
+        enum: ["customer", "vendor", "admin", null],
+        default: null,
+      },
+      reason: { type: String, trim: true, maxlength: 1000, default: "" },
+      policyPercent: { type: Number, min: 0, max: 100, default: 100 },
+      eligibleRefundPaise: { type: Number, min: 0, default: 0 },
+      refundStatus: {
+        type: String,
+        enum: ["not_requested", "pending", "processing", "completed", "failed", "not_eligible"],
+        default: "not_requested",
+      },
+      refundId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Refund",
+        default: null,
+      },
+      providerRefundId: { type: String, trim: true, default: "" },
+      requestedAt: { type: Date, default: null },
+      decidedAt: { type: Date, default: null },
+      decisionNote: { type: String, trim: true, maxlength: 1000, default: "" },
+    },
   },
   { timestamps: true, versionKey: false },
 );

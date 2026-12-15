@@ -110,6 +110,14 @@ export const vendorDashboardApi = {
   settlements: async () => data(await vendorApi.get('/vendors/panel/settlements')),
   eventSettlements: async () =>
     data(await vendorApi.get('/vendors/panel/settlements/events')),
+  operationsPreferences: async () =>
+    data(await vendorApi.get('/vendors/panel/operations/preferences')),
+  updateSettlementPreference: async (frequency: 'inherit' | 'weekly' | 'per_order') =>
+    data(
+      await vendorApi.patch('/vendors/panel/operations/settlement-preference', {
+        frequency,
+      }),
+    ),
 };
 
 export const vendorOrdersApi = {
@@ -150,14 +158,35 @@ export const vendorMenuApi = {
 
 export const vendorImportApi = {
   history: async () => data(await vendorApi.get('/vendors/panel/menu-imports')),
+  createManualDraft: async (payload: Record<string, unknown>) =>
+    data(await vendorApi.post('/vendors/panel/menu-imports/manual', payload)),
   detail: async (importId: string) =>
     data(await vendorApi.get(`/vendors/panel/menu-imports/${importId}`)),
   upload: async (form: FormData) =>
     data(
       await vendorApi.post('/vendors/panel/menu-imports', form, {
-        headers: {'Content-Type': 'multipart/form-data'},
+        headers: {'Content-Type': null},
         timeout: 60000,
       }),
+    ),
+  uploadItemImage: async (
+    importId: string,
+    itemId: string,
+    form: FormData,
+    onUploadProgress?: (progress: number) => void,
+  ) =>
+    data(
+      await vendorApi.put(
+        `/vendors/panel/menu-imports/${importId}/items/${itemId}/image`,
+        form,
+        {
+          headers: {'Content-Type': null},
+          timeout: 60000,
+          onUploadProgress: event => {
+            if (event.total) onUploadProgress?.(event.loaded / event.total);
+          },
+        },
+      ),
     ),
   updateItem: async (
     importId: string,
@@ -274,6 +303,26 @@ export const vendorCatalogApi = {
     data(await vendorApi.put('/vendors/my-categories/reorder', {categoryIds})),
   deleteCategory: async (id: string) =>
     data(await vendorApi.delete(`/vendors/my-categories/${id}`)),
+};
+
+export const vendorRegistrationFeeApi = {
+  status: async () =>
+    data(await vendorApi.get('/vendors/registration-fee/status')),
+  createPaymentOrder: async (payload: Record<string, unknown>) =>
+    data(await vendorApi.post('/vendors/registration-fee/payment/order', payload)),
+  verifyPayment: async (paymentId: string, payload: Record<string, string>) =>
+    data(await vendorApi.post(`/vendors/registration-fee/payment/${paymentId}/verify`, payload)),
+};
+
+export const vendorCodApi = {
+  ledger: async (params: Record<string, string | number> = {}) =>
+    data(await vendorApi.get('/vendors/cod', {params})),
+};
+
+export const vendorServiceAreaApi = {
+  list: async () => data(await vendorApi.get('/vendors/service-areas')),
+  submit: async (payload: Record<string, unknown>) =>
+    data(await vendorApi.post('/vendors/service-areas', payload)),
 };
 
 export const vendorEventApi = {

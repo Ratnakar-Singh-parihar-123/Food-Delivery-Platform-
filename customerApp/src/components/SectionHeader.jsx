@@ -55,6 +55,10 @@ export default function SectionHeader({
             onPress={onSeeAll}
             style={({ pressed }) => [
               styles.seeAllBtn,
+              {
+                backgroundColor: colors.primaryLight,
+                borderColor: colors.primaryBorder,
+              },
               pressed && styles.seeAllPressed,
             ]}
           >
@@ -115,15 +119,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 6,
-    paddingLeft: 8,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   seeAllPressed: {
-    opacity: 0.75,
-    transform: [{ scale: 0.96 }],
+    opacity: 0.78,
+    transform: [{ scale: 0.95 }],
   },
   seeAllLabel: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
+    letterSpacing: 0.1,
   },
   seeAllIcon: {
     marginLeft: 3,

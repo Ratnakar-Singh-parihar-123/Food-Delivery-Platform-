@@ -18,6 +18,10 @@ module.exports = {
       '<rootDir>/__tests__/__mocks__/react-native-geolocation.js',
     '^react-native-sound$':
       '<rootDir>/__tests__/__mocks__/react-native-sound.js',
+    '^react-native-razorpay$':
+      '<rootDir>/__tests__/__mocks__/react-native-razorpay.js',
+    '^@react-native-clipboard/clipboard$':
+      '<rootDir>/__tests__/__mocks__/react-native-clipboard.js',
     '^react-native-vector-icons/Ionicons$':
       '<rootDir>/__tests__/__mocks__/react-native-vector-icons.js',
     '^react-native-vector-icons/.*$':

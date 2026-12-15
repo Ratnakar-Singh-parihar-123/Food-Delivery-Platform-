@@ -14,6 +14,10 @@ import {
   isBankAccountEncryptionConfigured,
   maskBankAccountNumber,
 } from "../services/bankAccountEncryption.js";
+import {
+  getDevelopmentDeliveryOtp,
+  isDevelopmentOtpEnabled,
+} from "../utils/developmentOtp.js";
 
 // ─── Helper: Get Socket.IO instance ─────────────────────
 const getIO = (req) => {
@@ -25,50 +29,41 @@ export const riderSendOtp = asyncHandler(async (req, res) => {
   const { phone } = req.body;
   if (!phone) throw new ApiError(400, "Phone number is required");
 
-  const existing = await Rider.findOne({ phone });
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const otp = String(crypto.randomInt(100000, 1000000));
   const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
+  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
   let rider = await Rider.findOne({ phone });
   if (rider) {
     rider.phoneOtp = hashedOtp;
-    rider.phoneOtpExpires = new Date(Date.now() + 10 * 60 * 1000);
+    rider.phoneOtpExpires = otpExpiresAt;
     await rider.save();
   } else {
     rider = new Rider({
       phone,
       phoneOtp: hashedOtp,
-      phoneOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
+      phoneOtpExpires: otpExpiresAt,
       isPhoneVerified: false,
     });
     await rider.save();
   }
 
-  console.log(`📱 OTP for ${phone}: ${otp}`);
+  const data = { riderId: rider._id };
+  if (isDevelopmentOtpEnabled()) {
+    data.otp = otp;
+    data.otpExpiresAt = otpExpiresAt.toISOString();
+  }
 
-  // res.json({
-  //   success: true,
-  //   message: "OTP sent successfully",
-  //   data: { riderId: rider._id },
-  // });
   res.json({
     success: true,
     message: "OTP sent successfully",
-    data: {
-      riderId: rider._id,
-      otp: otp, // 🧪 Testing only
-    },
+    data,
   });
 });
 
 // ─── 2. VERIFY OTP ────────────────────────────────────────
 export const riderVerifyOtp = asyncHandler(async (req, res) => {
   const { riderId, otp } = req.body;
-
-  console.log("🔐 VERIFY REQUEST:", {
-    riderId,
-    otp,
-  });
 
   if (!riderId || !otp) {
     throw new ApiError(400, "Rider ID and OTP required");
@@ -78,31 +73,14 @@ export const riderVerifyOtp = asyncHandler(async (req, res) => {
     "+phoneOtp +phoneOtpExpires",
   );
 
-  console.log("👤 RIDER FOUND:", !!rider);
-
   if (!rider) {
     throw new ApiError(404, "Rider not found");
   }
-
-  console.log("📱 OTP DEBUG:", {
-    otpFromApp: String(otp),
-    hasStoredOtp: !!rider.phoneOtp,
-    otpExpires: rider.phoneOtpExpires,
-    isExpired: rider.phoneOtpExpires
-      ? rider.phoneOtpExpires < new Date()
-      : null,
-  });
 
   const hashedOtp = crypto
     .createHash("sha256")
     .update(String(otp))
     .digest("hex");
-
-  console.log("🔑 HASH DEBUG:", {
-    generatedHash: hashedOtp,
-    storedHash: rider.phoneOtp,
-    match: rider.phoneOtp === hashedOtp,
-  });
 
   if (
     !rider.phoneOtp ||
@@ -575,23 +553,28 @@ export const riderRegister = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Rider already registered");
   }
 
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
   const rider = new Rider({
     firstName,
     lastName,
     phone,
     isPhoneVerified: false,
     phoneOtp: crypto.createHash("sha256").update(otp).digest("hex"),
-    phoneOtpExpires: new Date(Date.now() + 10 * 60 * 1000),
+    phoneOtpExpires: otpExpiresAt,
   });
   await rider.save();
 
-  console.log(`OTP for ${phone}: ${otp}`);
+  const data = { riderId: rider._id };
+  if (isDevelopmentOtpEnabled()) {
+    data.otp = otp;
+    data.otpExpiresAt = otpExpiresAt.toISOString();
+  }
 
   res.json({
     success: true,
     message: "OTP sent to your phone",
-    data: { riderId: rider._id },
+    data,
   });
 });
 
@@ -613,9 +596,22 @@ export const getRiderOrder = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Order not found or you are not assigned to it");
   }
 
+  const data = { order };
+  if (
+    isDevelopmentOtpEnabled() &&
+    ["ready_for_pickup", "rider_assigned", "picked_up", "on_the_way"].includes(
+      order.status,
+    )
+  ) {
+    const developmentDeliveryOtp = getDevelopmentDeliveryOtp(order._id);
+    if (developmentDeliveryOtp) {
+      data.developmentDeliveryOtp = developmentDeliveryOtp;
+    }
+  }
+
   res.json({
     success: true,
-    data: { order },
+    data,
   });
 });
 // ─── 15. GET RIDER EARNINGS ─────────────────────────────────

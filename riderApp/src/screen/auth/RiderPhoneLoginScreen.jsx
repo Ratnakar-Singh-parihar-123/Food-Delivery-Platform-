@@ -17,6 +17,10 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import AppLogo from '../../components/AppLogo';
 import { riderSendOtp } from '../../api/riderApi';
+import {
+  isDevelopmentOtpEnabled,
+  isSixDigitOtp,
+} from '../../utils/developmentOtp';
 
 const COLORS = {
   primary: '#FF5722',
@@ -60,7 +64,7 @@ export default function RiderPhoneLoginScreen({ navigation }) {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [screenOpacity, screenTranslateY]);
 
   useEffect(() => {
     if (error) {
@@ -92,7 +96,7 @@ export default function RiderPhoneLoginScreen({ navigation }) {
         }),
       ]).start();
     }
-  }, [error]);
+  }, [error, errorShake]);
 
   useEffect(() => {
     Animated.spring(inputScale, {
@@ -100,7 +104,7 @@ export default function RiderPhoneLoginScreen({ navigation }) {
       friction: 6,
       useNativeDriver: true,
     }).start();
-  }, [isFocused]);
+  }, [inputScale, isFocused]);
 
   const handlePhoneChange = value => {
     const cleaned = value.replace(/[^0-9]/g, '');
@@ -125,14 +129,19 @@ export default function RiderPhoneLoginScreen({ navigation }) {
       if (!riderId) {
         throw new Error('Invalid server response – riderId missing.');
       }
-      // navigation.navigate('RiderOtpVerification', {
-      //   phoneNumber: trimmedPhone,
-      //   riderId,
-      // });
+      const developmentOtp = isDevelopmentOtpEnabled()
+        ? response.data?.otp
+        : null;
+      const developmentOtpExpiresAt = isDevelopmentOtpEnabled()
+        ? response.data?.otpExpiresAt
+        : null;
+
       navigation.navigate('RiderOtpVerification', {
         phoneNumber: trimmedPhone,
         riderId,
-        otp: response.data.otp,
+        ...(isSixDigitOtp(developmentOtp) && developmentOtpExpiresAt
+          ? { developmentOtp, developmentOtpExpiresAt }
+          : {}),
       });
     } catch (err) {
       const status = err.response?.status;

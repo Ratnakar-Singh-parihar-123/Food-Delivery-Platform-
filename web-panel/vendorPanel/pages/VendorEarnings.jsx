@@ -27,6 +27,8 @@ import {
   getVendorEventSettlementsApi,
   getVendorProfileApi,
   getVendorSettlementSummaryApi,
+  getVendorOperationsPreferencesApi,
+  updateVendorSettlementPreferenceApi,
   updateVendorBankApi,
 } from "../../src/api/vendorApi";
 import {
@@ -121,6 +123,39 @@ function BankAccountModal({ account, onClose, onSave }) {
               required
               className="w-full px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:border-orange-500 focus:bg-white transition"
             />
+
+            {operations?.settlement && (
+              <div className="p-5 bg-white border border-slate-100 rounded-3xl shadow-xs">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Payment preference</p>
+                    <p className="mt-1 text-sm font-black text-slate-900">
+                      Effective: {operations.settlement.frequency === "weekly" ? "Weekly settlement" : "Per-order settlement"}
+                    </p>
+                    {settlementData?.expectedSettlementDate && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Next expected cycle: {new Date(settlementData.expectedSettlementDate).toLocaleString()}
+                      </p>
+                    )}
+                    <p className="mt-1 text-xs text-slate-400">
+                      Payout timing depends on payment confirmation, reconciliation and provider availability.
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    {operations.settlement.options?.weekly && (
+                      <button type="button" onClick={() => handleSettlementPreference("weekly")} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold hover:border-orange-300">
+                        Weekly
+                      </button>
+                    )}
+                    {operations.settlement.options?.perOrder && (
+                      <button type="button" onClick={() => handleSettlementPreference("per_order")} className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold hover:border-orange-300">
+                        Per order
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -213,17 +248,19 @@ export default function VendorEarnings() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [operations, setOperations] = useState(null);
 
   const fetchEarningsData = async (showLoader = true) => {
     try {
       if (showLoader) setLoading(true);
       else setRefreshing(true);
 
-      const [dashRes, setRes, eventSetRes, profRes] = await Promise.all([
+      const [dashRes, setRes, eventSetRes, profRes, operationsRes] = await Promise.all([
         getVendorDashboardApi().catch(() => null),
         getVendorSettlementSummaryApi().catch(() => null),
         getVendorEventSettlementsApi().catch(() => null),
         getVendorProfileApi().catch(() => null),
+        getVendorOperationsPreferencesApi().catch(() => null),
       ]);
 
       if (dashRes?.data) setDashboardData(dashRes.data);
@@ -232,6 +269,7 @@ export default function VendorEarnings() {
         setEventSettlements(eventSetRes.data.settlements || []);
       }
       if (profRes?.data?.vendor) setProfile(profRes.data.vendor);
+      if (operationsRes?.data) setOperations(operationsRes.data);
     } catch (err) {
       console.error("Failed to load earnings:", err);
     } finally {
@@ -248,6 +286,19 @@ export default function VendorEarnings() {
     await updateVendorBankApi(bankFormData);
     toast.success("Bank details updated successfully!");
     await fetchEarningsData(false);
+  };
+
+  const handleSettlementPreference = async (frequency) => {
+    try {
+      const response = await updateVendorSettlementPreferenceApi(frequency);
+      setOperations((current) => ({
+        ...(current || {}),
+        settlement: response?.data?.settlement,
+      }));
+      toast.success("Settlement preference saved");
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Could not update settlement preference");
+    }
   };
 
   const stats = dashboardData?.stats || {};

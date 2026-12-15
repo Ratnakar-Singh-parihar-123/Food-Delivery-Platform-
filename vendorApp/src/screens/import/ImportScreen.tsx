@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, FlatList, RefreshControl, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {Alert, FlatList, RefreshControl, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {launchCamera} from 'react-native-image-picker';
 import {pick, types} from '@react-native-documents/picker';
 import {vendorImportApi} from '../../api/vendorApi';
@@ -17,6 +17,11 @@ export default function ImportScreen({navigation}: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [manualEntryVisible, setManualEntryVisible] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualDescription, setManualDescription] = useState('');
+  const [manualPrice, setManualPrice] = useState('');
+  const [savingManual, setSavingManual] = useState(false);
 
   const load = useCallback(async () => {
     setError('');
@@ -56,6 +61,42 @@ export default function ImportScreen({navigation}: any) {
       Alert.alert('Upload failed', err?.message || 'The server rejected this document');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const createManualDraft = async () => {
+    const name = manualName.trim();
+    const description = manualDescription.trim();
+    const price = manualPrice.trim();
+    if (!name) {
+      Alert.alert('Name required', 'Enter the item name to save a draft.');
+      return;
+    }
+    if (price && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
+      Alert.alert('Invalid price', 'Enter a non-negative price or leave it empty.');
+      return;
+    }
+
+    setSavingManual(true);
+    try {
+      const result = await vendorImportApi.createManualDraft({
+        name,
+        description,
+        price: price ? Number(price) : null,
+      });
+      const job = result?.import || result;
+      setManualEntryVisible(false);
+      setManualName('');
+      setManualDescription('');
+      setManualPrice('');
+      await load();
+      if (job?._id) {
+        navigation.navigate('MenuImportDetail', {importId: job._id});
+      }
+    } catch (err: any) {
+      Alert.alert('Unable to save draft', err?.message || 'The server rejected this item');
+    } finally {
+      setSavingManual(false);
     }
   };
 
@@ -100,7 +141,51 @@ export default function ImportScreen({navigation}: any) {
             style={styles.uploadButton}
           />
         </View>
+        <AppButton
+          title={manualEntryVisible ? 'Close manual entry' : 'Enter an item manually'}
+          icon={manualEntryVisible ? 'close-outline' : 'create-outline'}
+          variant="secondary"
+          disabled={uploading || savingManual}
+          onPress={() => setManualEntryVisible(value => !value)}
+          style={styles.manualToggle}
+        />
       </Surface>
+      {manualEntryVisible && (
+        <Surface style={styles.manualPanel}>
+          <Text style={styles.uploadTitle}>Save an editable draft</Text>
+          <Text style={styles.uploadHint}>Only the item name is required. Add the available details now or later.</Text>
+          <TextInput
+            value={manualName}
+            onChangeText={setManualName}
+            placeholder="Item name"
+            maxLength={120}
+            style={styles.manualInput}
+          />
+          <TextInput
+            value={manualDescription}
+            onChangeText={setManualDescription}
+            placeholder="Description (optional)"
+            maxLength={500}
+            multiline
+            style={[styles.manualInput, styles.manualDescription]}
+          />
+          <TextInput
+            value={manualPrice}
+            onChangeText={setManualPrice}
+            placeholder="Price (optional)"
+            keyboardType="decimal-pad"
+            style={styles.manualInput}
+          />
+          <AppButton
+            title="Save draft and continue editing"
+            icon="save-outline"
+            loading={savingManual}
+            disabled={uploading}
+            onPress={createManualDraft}
+            style={styles.manualSave}
+          />
+        </Surface>
+      )}
       <FlatList
         contentContainerStyle={styles.listContent}
         data={imports}
@@ -143,6 +228,11 @@ const styles = StyleSheet.create({
   uploadHint: {color: colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: spacing.xs},
   actions: {flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md},
   uploadButton: {flexGrow: 1, flexBasis: 140},
+  manualToggle: {marginTop: spacing.sm},
+  manualPanel: {marginBottom: spacing.md},
+  manualInput: {backgroundColor: colors.surface, borderColor: colors.line, borderRadius: 12, borderWidth: 1, color: colors.text, marginTop: spacing.sm, minHeight: 46, paddingHorizontal: spacing.md},
+  manualDescription: {minHeight: 72, paddingTop: spacing.sm, textAlignVertical: 'top'},
+  manualSave: {marginTop: spacing.sm},
   listContent: {flexGrow: 1, paddingBottom: spacing.xl},
   row: {alignItems: 'center', flexDirection: 'row', marginBottom: spacing.sm},
   rowCopy: {flex: 1, minWidth: 0},

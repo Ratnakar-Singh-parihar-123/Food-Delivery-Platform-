@@ -90,6 +90,11 @@ const tableBookingSchema = new mongoose.Schema(
     enabled: { type: Boolean, default: false },
     startsAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
+    cancellationPolicy: {
+      customerRefundPercent: { type: Number, min: 0, max: 100, default: 100 },
+      minimumNoticeHours: { type: Number, min: 0, max: 8760, default: 24 },
+      vendorCancellationRefundPercent: { type: Number, min: 0, max: 100, default: 100 },
+    },
     bookingFeePaise: { type: Number, default: 0, min: 0, max: 100000000 },
     maxDaysInAdvance: { type: Number, default: 30, min: 1, max: 365 },
     maxGuests: { type: Number, default: 12, min: 1, max: 100 },
@@ -201,6 +206,7 @@ const vendorGalleryImageSchema = new mongoose.Schema({
     enum: ["image/jpeg", "image/png", "image/webp"],
   },
   sizeBytes: { type: Number, min: 0, max: 8 * 1024 * 1024, default: 0 },
+  contentHash: { type: String, trim: true, maxlength: 64, default: "" },
   sortOrder: { type: Number, min: 0, default: 0 },
   isCover: { type: Boolean, default: false },
   moderationStatus: {
@@ -449,6 +455,13 @@ const vendorSchema = new mongoose.Schema(
       ref: "Admin",
       default: null,
     },
+    registrationFeeStatus: {
+      type: String,
+      enum: ["not_required", "pending", "verified", "exempt"],
+      default: "not_required",
+      index: true,
+    },
+    registrationFeeVerifiedAt: { type: Date, default: null },
 
     // ─── Account ────────────────────────────────────────
     isActive: { type: Boolean, default: true },
@@ -464,6 +477,48 @@ const vendorSchema = new mongoose.Schema(
     // ─── Business Online Status ────────────────────────
     isOnline: { type: Boolean, default: false, index: true },
     acceptingOrders: { type: Boolean, default: false },
+    availabilityRestriction: {
+      type: {
+        restricted: { type: Boolean, default: false },
+        reason: { type: String, trim: true, maxlength: 500, default: "" },
+        pausedUntil: { type: Date, default: null },
+        restrictedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin", default: null },
+        updatedAt: { type: Date, default: null },
+      },
+      default: () => ({ restricted: false, reason: "", pausedUntil: null, restrictedBy: null, updatedAt: null }),
+    },
+    availabilityHistory: {
+      type: [
+        new mongoose.Schema({
+          status: { type: String, enum: ["open", "closed", "paused", "admin_restricted"], required: true },
+          reason: { type: String, trim: true, maxlength: 500, default: "" },
+          changedByType: { type: String, enum: ["vendor", "admin", "system"], required: true },
+          changedBy: { type: mongoose.Schema.Types.ObjectId, default: null },
+          pausedUntil: { type: Date, default: null },
+          createdAt: { type: Date, default: Date.now },
+        }, { _id: false }),
+      ],
+      default: () => [],
+    },
+    codOverride: {
+      type: String,
+      enum: ["inherit", "enabled", "disabled"],
+      default: "inherit",
+      index: true,
+    },
+    codOverrideReason: { type: String, trim: true, maxlength: 500, default: "" },
+    settlementPreference: {
+      type: String,
+      enum: ["inherit", "weekly", "per_order"],
+      default: "inherit",
+      index: true,
+    },
+    settlementPreferenceEffectiveAt: { type: Date, default: null },
+    settlementPreferenceStatus: {
+      type: String,
+      enum: ["active", "pending", "restricted"],
+      default: "active",
+    },
 
     // ─── Finance ─────────────────────────────────────────
     commissionPercentage: { type: Number, min: 0, max: 100, default: 15 },

@@ -34,7 +34,7 @@ export default function MenuEditScreen({route, navigation}: any) {
   const [categories, setCategories] = useState<any[]>([]);
   const [categoryError, setCategoryError] = useState('');
   const [categoryId, setCategoryId] = useState(item?.categoryId?._id || item?.categoryId || item?.category?._id || item?.category || '');
-  const [preparationTime, setPreparationTime] = useState(String(item?.preparationTime ?? 15));
+  const [preparationTime, setPreparationTime] = useState(String(item?.preparationTime ?? ''));
   const [isVeg, setIsVeg] = useState<'true' | 'false' | ''>(
     typeof item?.isVeg === 'boolean' ? String(item.isVeg) as 'true' | 'false' : '',
   );
@@ -83,7 +83,7 @@ export default function MenuEditScreen({route, navigation}: any) {
       Alert.alert('Invalid item', 'Enter a name, category and valid non-negative price.');
       return;
     }
-    if (!Number.isInteger(parsedPreparationTime) || parsedPreparationTime < 1 || parsedPreparationTime > 1440) {
+    if (preparationTime.trim() && (!Number.isInteger(parsedPreparationTime) || parsedPreparationTime < 1 || parsedPreparationTime > 1440)) {
       Alert.alert('Invalid preparation time', 'Enter a whole number of minutes from 1 to 1440.');
       return;
     }
@@ -116,7 +116,9 @@ export default function MenuEditScreen({route, navigation}: any) {
       form.append('description', description.trim());
       form.append('price', String(parsedPrice));
       form.append('isAvailable', String(available));
-      form.append('preparationTime', String(parsedPreparationTime));
+      if (preparationTime.trim() || item?._id) {
+        form.append('preparationTime', preparationTime.trim() ? String(parsedPreparationTime) : '');
+      }
       form.append('isVeg', isVeg);
       if (categoryId) form.append('categoryId', String(categoryId));
       form.append('addOns', JSON.stringify(normalizedAddOns.map(addOn => ({
@@ -183,7 +185,7 @@ export default function MenuEditScreen({route, navigation}: any) {
         containerStyle={styles.field}
       />
       <AppInput
-        label="Preparation time (minutes)"
+        label="Preparation time (minutes, optional)"
         value={preparationTime}
         onChangeText={setPreparationTime}
         keyboardType="number-pad"

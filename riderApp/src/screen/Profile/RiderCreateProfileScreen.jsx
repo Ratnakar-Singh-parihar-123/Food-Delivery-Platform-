@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -71,6 +71,26 @@ export default function RiderCreateProfileScreen({ navigation, route }) {
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const slideUp = useRef(new Animated.Value(30)).current;
 
+  const fetchExistingProfile = useCallback(async () => {
+    try {
+      const res = await getRiderProfile();
+      const rider = res?.data?.rider;
+      if (rider) {
+        setForm(current => ({
+          ...current,
+          firstName: rider.firstName || '',
+          lastName: rider.lastName || '',
+          email: rider.email || '',
+          vehicleType: rider.vehicleDetails?.vehicleType || 'bike',
+          vehicleNumber: rider.vehicleDetails?.vehicleNumber || '',
+        }));
+        if (rider.profileImage) setProfileImage({uri: rider.profileImage});
+      }
+    } catch (profileError) {
+      setError(profileError?.message || 'Unable to load existing profile.');
+    }
+  }, []);
+
   useEffect(() => {
     // 1. Entrance animation
     Animated.parallel([
@@ -92,29 +112,7 @@ export default function RiderCreateProfileScreen({ navigation, route }) {
     if (riderId && typeof getRiderProfile === 'function') {
       fetchExistingProfile();
     }
-  }, [riderId]);
-
-  // Remove the parameter:
-  const fetchExistingProfile = async () => {
-    try {
-      const res = await getRiderProfile(); // no riderId
-      if (res?.data?.rider) {
-        const rider = res.data.rider;
-        setForm({
-          firstName: rider.firstName || '',
-          lastName: rider.lastName || '',
-          email: rider.email || '',
-          vehicleType: rider.vehicle?.type || 'bike',
-          vehicleNumber: rider.vehicle?.number || '',
-        });
-        if (rider.profilePicture) {
-          setProfileImage(rider.profilePicture);
-        }
-      }
-    } catch (err) {
-      console.log('Profile fetch error:', err);
-    }
-  };
+  }, [riderId, screenOpacity, slideUp, fetchExistingProfile]);
 
   // Handle Profile Picture Selection (Camera / Gallery)
   const handleImagePick = source => {

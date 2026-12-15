@@ -60,7 +60,7 @@ function CartItemPreview({ item, index, styles }) {
         />
       ) : (
         <View style={styles.fallbackPreview}>
-          <AppText style={styles.previewEmoji}>🍽️</AppText>
+          <Ionicons name="restaurant-outline" size={16} color={COLORS.orange} />
         </View>
       )}
     </View>

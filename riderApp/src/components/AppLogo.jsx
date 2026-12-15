@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, Image, StyleSheet, Text, View } from 'react-native';
 
 const LOGO_IMAGE = require('../assets/logo/foodmitra.png');
@@ -25,8 +25,6 @@ export default function AppLogo({
   const imageRotate = useRef(new Animated.Value(0)).current;
 
   // Text Animations
-  const domainOpacity = useRef(new Animated.Value(0)).current;
-  const domainScale = useRef(new Animated.Value(0.8)).current;
   const underlineOpacity = useRef(new Animated.Value(0)).current;
   const underlineScaleX = useRef(new Animated.Value(0)).current;
   const taglineOpacity = useRef(new Animated.Value(0)).current;
@@ -41,6 +39,34 @@ export default function AppLogo({
       })),
     [brandLetters],
   );
+
+  const setFinalAnimationValues = useCallback(() => {
+    logoOpacity.setValue(1);
+    logoScale.setValue(1);
+    logoTranslateY.setValue(0);
+    imageScale.setValue(1);
+    imageRotate.setValue(1);
+    underlineOpacity.setValue(1);
+    underlineScaleX.setValue(1);
+    taglineOpacity.setValue(1);
+    taglineTranslateY.setValue(0);
+    letterAnimations.forEach(letter => {
+      letter.opacity.setValue(1);
+      letter.translateY.setValue(0);
+      letter.scale.setValue(1);
+    });
+  }, [
+    imageRotate,
+    imageScale,
+    letterAnimations,
+    logoOpacity,
+    logoScale,
+    logoTranslateY,
+    taglineOpacity,
+    taglineTranslateY,
+    underlineOpacity,
+    underlineScaleX,
+  ]);
 
   useEffect(() => {
     if (!autoPlay) {
@@ -150,24 +176,22 @@ export default function AppLogo({
     return () => {
       entranceAnimation.stop();
     };
-  }, []);
-
-  const setFinalAnimationValues = () => {
-    logoOpacity.setValue(1);
-    logoScale.setValue(1);
-    logoTranslateY.setValue(0);
-    imageScale.setValue(1);
-    imageRotate.setValue(1);
-    underlineOpacity.setValue(1);
-    underlineScaleX.setValue(1);
-    taglineOpacity.setValue(1);
-    taglineTranslateY.setValue(0);
-    letterAnimations.forEach(letter => {
-      letter.opacity.setValue(1);
-      letter.translateY.setValue(0);
-      letter.scale.setValue(1);
-    });
-  };
+  }, [
+    animationDelay,
+    autoPlay,
+    imageRotate,
+    imageScale,
+    letterAnimations,
+    logoOpacity,
+    logoScale,
+    logoTranslateY,
+    onAnimationComplete,
+    setFinalAnimationValues,
+    taglineOpacity,
+    taglineTranslateY,
+    underlineOpacity,
+    underlineScaleX,
+  ]);
 
   const rotateInterpolation = imageRotate.interpolate({
     inputRange: [0, 1],

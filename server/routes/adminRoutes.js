@@ -156,21 +156,24 @@ router.patch("/popular/foods/:popularFoodId/toggle", adminTogglePopularFood);
 router.delete("/popular/foods/:popularFoodId", adminDeletePopularFood);
 
 // ─── Service Areas ────────────────────────────────
-router.get("/service/areas", getServiceAreas);
-router.get("/service/areas/:areaId", getServiceAreaById);
-router.post("/service/areas", invalidateServiceabilityOnSuccess, createServiceArea);
+router.get("/service/areas", requireAdminPermission("orders:read"), getServiceAreas);
+router.get("/service/areas/:areaId", requireAdminPermission("orders:read"), getServiceAreaById);
+router.post("/service/areas", requireAdminPermission("orders:manage"), invalidateServiceabilityOnSuccess, createServiceArea);
 router.put(
   "/service/areas/:areaId",
+  requireAdminPermission("orders:manage"),
   invalidateServiceabilityOnSuccess,
   updateServiceArea,
 );
 router.delete(
   "/service/areas/:areaId",
+  requireAdminPermission("orders:manage"),
   invalidateServiceabilityOnSuccess,
   deleteServiceArea,
 );
 router.patch(
   "/service/areas/:areaId/toggle",
+  requireAdminPermission("orders:manage"),
   invalidateServiceabilityOnSuccess,
   toggleServiceAreaStatus,
 );

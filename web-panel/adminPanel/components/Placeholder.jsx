@@ -1,5 +1,5 @@
 import { Layers } from "lucide-react";
-import { AdminEmptyState, AdminSurface } from "./ui/AdminUI";
+import { AdminEmptyState } from "./ui/AdminUI";
 
 export default function Placeholder({
   title,

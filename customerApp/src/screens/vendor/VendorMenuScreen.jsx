@@ -16,6 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
+import { useFeedback } from '../../context/FeedbackContext';
 import {
   getPublicTiffinHouseById,
   getVendorById,
@@ -24,6 +25,7 @@ import {
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import DietaryBadge from '../../components/DietaryBadge';
+import HeartButton from '../../components/common/HeartButton';
 import QuantityStepper from '../../components/QuantityStepper';
 import EmptyState from '../../components/EmptyState';
 import FloatingCartBar from '../FloatingCartBar';
@@ -46,6 +48,7 @@ const buildImageUrl = imagePath => {
 
 export default function VendorMenuScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { showError } = useFeedback();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const {
@@ -54,7 +57,14 @@ export default function VendorMenuScreen({ navigation, route }) {
     vendorType = 'vendor',
     categoryId: initialCategoryId,
   } = route.params || {};
-  const { addToCart, decreaseCartItem, removeFromCart, cartItems } = useAppUI();
+  const {
+    addToCart,
+    decreaseCartItem,
+    removeFromCart,
+    cartItems,
+    isFavourite,
+    toggleFavourite,
+  } = useAppUI();
 
   const [vendor, setVendor] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -265,7 +275,7 @@ export default function VendorMenuScreen({ navigation, route }) {
       } catch (error) {
         if (!controller.signal.aborted) {
           console.error('Failed to fetch vendor menu:', error);
-          Alert.alert('Error', 'Unable to load this kitchen menu.');
+          showError('Menu unavailable', 'Unable to load this kitchen menu.');
         }
       } finally {
         if (requestId === vendorRequestId.current) {
@@ -274,7 +284,7 @@ export default function VendorMenuScreen({ navigation, route }) {
         }
       }
     },
-    [fetchCategoryItems, initialCategoryId, vendorId, vendorType],
+    [fetchCategoryItems, initialCategoryId, vendorId, vendorType, showError],
   );
 
   useEffect(() => {
@@ -446,6 +456,13 @@ export default function VendorMenuScreen({ navigation, route }) {
     const imageKey = `item:${id}:${imageUrl}`;
     const showImage = imageUrl && !failedImageKeys[imageKey];
     const isVeg = getFoodIsVegetarian(item);
+    const favouriteItem = {
+      ...item,
+      id,
+      vendorId: item.vendorId || vendorId,
+      vendorType,
+    };
+    const itemIsFavourite = isFavourite(favouriteItem);
 
     const handleAdd = () => {
       addToCart({
@@ -467,43 +484,53 @@ export default function VendorMenuScreen({ navigation, route }) {
 
     return (
       <View style={styles.dishCard}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`View ${item.name}`}
-          style={({ pressed }) => [
-            styles.dishImagePress,
-            pressed && styles.dishCardPressed,
-          ]}
-          onPress={() => handleItemPress(item)}
-        >
-          <View style={styles.dishImageWrapper}>
-            {showImage ? (
-              <Image
-                source={{ uri: imageUrl }}
-                style={styles.dishImage}
-                onError={() =>
-                  setFailedImageKeys(previous => ({
-                    ...previous,
-                    [imageKey]: true,
-                  }))
-                }
-              />
-            ) : (
-              <View style={[styles.dishImage, styles.dishImagePlaceholder]}>
-                <Ionicons
-                  name="restaurant-outline"
-                  size={24}
-                  color={COLORS.primary}
+        <View style={styles.dishImagePress}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`View ${item.name}`}
+            onPress={() => handleItemPress(item)}
+          >
+            <View style={styles.dishImageWrapper}>
+              {showImage ? (
+                <Image
+                  source={{ uri: imageUrl }}
+                  style={styles.dishImage}
+                  onError={() =>
+                    setFailedImageKeys(previous => ({
+                      ...previous,
+                      [imageKey]: true,
+                    }))
+                  }
                 />
-              </View>
-            )}
-            {isVeg !== null && (
-              <View style={styles.dishBadgeOverlay}>
-                <DietaryBadge isVeg={isVeg} size={14} />
-              </View>
-            )}
-          </View>
-        </Pressable>
+              ) : (
+                <View style={[styles.dishImage, styles.dishImagePlaceholder]}>
+                  <Ionicons
+                    name="restaurant-outline"
+                    size={24}
+                    color={COLORS.primary}
+                  />
+                </View>
+              )}
+              {isVeg !== null && (
+                <View style={styles.dishBadgeOverlay}>
+                  <DietaryBadge isVeg={isVeg} size={14} />
+                </View>
+              )}
+            </View>
+          </Pressable>
+          <HeartButton
+            isFav={itemIsFavourite}
+            onPress={() => toggleFavourite(favouriteItem)}
+            accessibilityLabel={
+              itemIsFavourite
+                ? `Remove ${item.name} from favourites`
+                : `Save ${item.name} to favourites`
+            }
+            style={styles.dishFavoriteButton}
+            buttonSize={30}
+            size={16}
+          />
+        </View>
 
         <View style={styles.dishInfo}>
           <Pressable
@@ -959,6 +986,7 @@ const createStyles = (COLORS, isDark) =>
     },
     dishImagePress: {
       flexShrink: 0,
+      position: 'relative',
     },
     dishImageWrapper: {
       width: 112,
@@ -967,6 +995,11 @@ const createStyles = (COLORS, isDark) =>
       overflow: 'hidden',
       position: 'relative',
       backgroundColor: COLORS.surfaceSubtle,
+    },
+    dishFavoriteButton: {
+      position: 'absolute',
+      top: 7,
+      right: 7,
     },
     dishImage: {
       width: '100%',

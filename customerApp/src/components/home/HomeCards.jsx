@@ -1,4 +1,6 @@
 import AppText from '../common/AppText';
+import HeartButton from '../common/HeartButton';
+import { PulseDot, ScalePressable } from '../common/MotionPrimitives';
 import React, { useEffect, useState } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, View } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
@@ -16,24 +18,15 @@ import {
 
 function FavoriteButton({ active, label, onPress, style }) {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: active }}
-      hitSlop={8}
+    <HeartButton
+      isFav={Boolean(active)}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.favoriteButton,
-        style,
-        pressed && styles.favoriteButtonPressed,
-      ]}
-    >
-      <Ionicons
-        name={active ? 'heart' : 'heart-outline'}
-        size={18}
-        color={active ? '#E84B3C' : '#53483F'}
-      />
-    </Pressable>
+      accessibilityLabel={label}
+      variant="overlay"
+      size={17}
+      buttonSize={32}
+      style={[styles.favoriteButton, style]}
+    />
   );
 }
 
@@ -108,23 +101,16 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
   const statusSteps = [0, 1, 2, 3];
 
   return (
-    <Pressable
+    <ScalePressable
       accessibilityRole="button"
       accessibilityLabel={`Track order ${order.orderNumber || ''}`.trim()}
-      style={({ pressed }) => [
-        styles.activeOrderCard,
-        pressed && styles.activeOrderPressed,
-      ]}
+      scaleTo={0.98}
+      style={styles.activeOrderCard}
       onPress={onPress}
     >
       <View style={styles.activeOrderTopRow}>
         <View style={styles.activeOrderPulseWrap}>
-          <View
-            style={[
-              styles.activeOrderBeaconDot,
-              { backgroundColor: statusColor },
-            ]}
-          />
+          <PulseDot color={statusColor} size={8} />
           <AppText
             style={[styles.activeOrderStatusText, { color: statusColor }]}
           >
@@ -184,7 +170,7 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
           <Ionicons name="arrow-forward" size={14} color={colors.primary} />
         </View>
       </View>
-    </Pressable>
+    </ScalePressable>
   );
 }
 

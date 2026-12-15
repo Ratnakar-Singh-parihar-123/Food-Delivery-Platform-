@@ -1,8 +1,10 @@
 import Order from "../models/order.js";
+import mongoose from "mongoose";
 import ParentOrder from "../models/ParentOrder.js";
 import Payment from "../models/payment.js";
 import FinancialLedger from "../models/FinancialLedger.js";
 import VendorSettlement from "../models/VendorSettlement.js";
+import VendorCodLedger from "../models/VendorCodLedger.js";
 import Vendor from "../models/vendor.js";
 import Refund from "../models/Refund.js";
 import Transaction from "../models/Transaction.js";
@@ -18,6 +20,7 @@ import {
 } from "../utils/money.js";
 import { appendFinancialLedgerEntries } from "./financialLedgerService.js";
 import { confirmVendorTransferFromProvider } from "./vendorSettlementService.js";
+import { getEffectiveSettlementPreference } from "./vendorOperationsService.js";
 
 export { fromPaise, toPaise };
 export { confirmVendorTransferFromProvider };
@@ -347,6 +350,8 @@ export const capturePayment = async (razorpayPaymentId, razorpayOrderId) => {
 export async function createFinancialRecords(order, payment, parentOrderId = null) {
   const customerPaid = Number(order?.pricing?.grandTotal ?? payment.amount ?? 0);
   const vendorDoc = await Vendor.findById(order.vendor).lean();
+  const settlementPreference =
+    await getEffectiveSettlementPreference(vendorDoc);
   const commissionPercent = Number(vendorDoc?.commissionPercentage ?? 15);
 
   const commissionAmount =
@@ -425,6 +430,8 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
           orderId: order._id,
           parentOrderId,
           paymentId: payment._id,
+          settlementFrequency: settlementPreference.frequency,
+          preferenceEffectiveAt: settlementPreference.effectiveAt || new Date(),
           customerId: order.customer,
           vendorId: order.vendor,
           vendorType: order.vendorType || "vendor",
@@ -521,7 +528,18 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
         gatewayTaxPaise: feeTaxSharePaise,
         processedAt: null,
         failureReason: null,
-        status: order.status === "delivered" ? "eligible" : "pending",
+        status: !settlementPreference.effectiveModeEnabled
+          ? "held"
+          : order.status === "delivered"
+            ? "eligible"
+            : "pending",
+        holdCode: settlementPreference.effectiveModeEnabled
+          ? ""
+          : "settlement_mode_disabled",
+        eligibleAt:
+          settlementPreference.effectiveModeEnabled && order.status === "delivered"
+            ? new Date()
+            : null,
       },
     },
     { upsert: true, new: true },
@@ -626,7 +644,7 @@ export const releaseSettlementForDeliveredOrder = async (orderId) => {
   if (order?.status !== "delivered") return null;
   const settlement = await VendorSettlement.findOneAndUpdate(
     { orderId, status: "pending" },
-    { $set: { status: "eligible", updatedAt: new Date() } },
+    { $set: { status: "eligible", eligibleAt: new Date(), updatedAt: new Date() } },
     { new: true },
   );
   if (settlement) {
@@ -634,6 +652,12 @@ export const releaseSettlementForDeliveredOrder = async (orderId) => {
       { orderId },
       { $set: { settlementStatus: "eligible", updatedAt: new Date() } },
     );
+    if (mongoose.isValidObjectId(orderId)) {
+      await VendorCodLedger.updateOne(
+        { orderId },
+        { $set: { settlementStatus: "pending" } },
+      );
+    }
   }
   return settlement;
 };
@@ -856,6 +880,19 @@ export const ensureSettlementEntry = async ({ orderId, paymentId, vendorId, amou
     ),
     status,
   });
+  if (mongoose.isValidObjectId(orderId)) {
+    await VendorCodLedger.updateOne(
+      { orderId },
+      {
+        $set: {
+          settlementStatus:
+            status === "eligible" ? "pending" : "not_settled",
+          vendorPayablePaise:
+            Number(created.netPayablePaise ?? created.netPayable * 100),
+        },
+      },
+    );
+  }
 
   return created;
 };

@@ -30,6 +30,11 @@ const fields = [
   { key: "riderPayoutDayOfWeek", label: "Rider payout weekday (0 Sunday–6 Saturday)", unit: "", scale: 1, step: 1 },
   { key: "minimumOrderPaise", label: "Minimum order amount", unit: "₹", scale: 100, step: 0.01 },
   { key: "vendorAcceptanceTimeoutMinutes", label: "Vendor acceptance timeout", unit: "minutes", scale: 1, step: 1 },
+  { key: "codMaximumOrderPaise", label: "Maximum COD order amount (0 = no limit)", unit: "₹", scale: 100, step: 0.01 },
+  { key: "weeklySettlementDay", label: "Weekly settlement weekday (0 Sunday–6 Saturday)", unit: "", scale: 1, step: 1 },
+  { key: "settlementCutoffHour", label: "Settlement cutoff hour (0–23)", unit: "", scale: 1, step: 1 },
+  { key: "settlementCutoffMinute", label: "Settlement cutoff minute (0–59)", unit: "", scale: 1, step: 1 },
+  { key: "minimumVendorPayoutPaise", label: "Minimum vendor payout", unit: "₹", scale: 100, step: 0.01 },
 ];
 
 const numberFromStored = (value, scale) =>
@@ -309,6 +314,15 @@ export default function AdminFinancialSettings() {
                       <input
                         type="number"
                         min="0"
+                        max={
+                          key === "weeklySettlementDay"
+                            ? 6
+                            : key === "settlementCutoffHour"
+                              ? 23
+                              : key === "settlementCutoffMinute"
+                                ? 59
+                                : undefined
+                        }
                         max="100"
                         step="0.01"
                         required
@@ -506,6 +520,19 @@ export default function AdminFinancialSettings() {
               </label>
             ))}
             <label className="space-y-1.5 text-sm font-medium text-slate-700">
+              <span>Settlement timezone (IANA)</span>
+              <input
+                type="text"
+                required
+                value={settings.settlementTimezone || "UTC"}
+                onChange={(event) =>
+                  setSettings({ ...settings, settlementTimezone: event.target.value })
+                }
+                placeholder="Asia/Kolkata"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2.5"
+              />
+            </label>
+            <label className="space-y-1.5 text-sm font-medium text-slate-700">
               <span>Settlement schedule</span>
               <select
                 value={settings.settlementFrequency || "weekly"}
@@ -524,6 +551,29 @@ export default function AdminFinancialSettings() {
                 className="h-4 w-4 accent-orange-600"
               />
               Refund on cancellation before vendor acceptance
+            </label>
+            <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" checked={Boolean(settings.codEnabled)} onChange={(event) => setSettings({ ...settings, codEnabled: event.target.checked })} className="h-4 w-4 accent-orange-600" />
+              Enable COD platform-wide
+            </label>
+            <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" checked={Boolean(settings.codRequireServiceArea)} onChange={(event) => setSettings({ ...settings, codRequireServiceArea: event.target.checked })} className="h-4 w-4 accent-orange-600" />
+              Require service-area eligibility for COD
+            </label>
+            <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" checked={Boolean(settings.weeklySettlementEnabled)} onChange={(event) => setSettings({ ...settings, weeklySettlementEnabled: event.target.checked })} className="h-4 w-4 accent-orange-600" />
+              Enable weekly settlement
+            </label>
+            <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
+              <input type="checkbox" checked={Boolean(settings.perOrderSettlementEnabled)} onChange={(event) => setSettings({ ...settings, perOrderSettlementEnabled: event.target.checked })} className="h-4 w-4 accent-orange-600" />
+              Enable per-order settlement
+            </label>
+            <label className="space-y-1.5 text-sm font-medium text-slate-700">
+              <span>Default settlement frequency</span>
+              <select value={settings.defaultSettlementFrequency || "weekly"} onChange={(event) => setSettings({ ...settings, defaultSettlementFrequency: event.target.value })} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
+                <option value="weekly">Weekly</option>
+                <option value="per_order">Per order</option>
+              </select>
             </label>
           </section>
 

@@ -635,10 +635,12 @@ export function AdminConfirmDialog({
   const inputId = useId();
 
   useEffect(() => {
-    if (open) {
+    if (!open) return undefined;
+    const timer = setTimeout(() => {
       setText(defaultInput || "");
       setErr("");
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [open, defaultInput]);
 
   if (!open) return null;
@@ -716,8 +718,6 @@ export function AdminConfirmDialog({
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  Check,
-  ChevronDown,
   ClipboardCopy,
   ClipboardCheck,
   MoreVertical,
@@ -1219,9 +1219,12 @@ export function AdminTimeAgo({ date, className = "", updateInterval = 60000 }) {
   const [label, setLabel] = useState(() => getTimeAgo(date));
 
   useEffect(() => {
-    setLabel(getTimeAgo(date));
+    const immediate = setTimeout(() => setLabel(getTimeAgo(date)), 0);
     const id = setInterval(() => setLabel(getTimeAgo(date)), updateInterval);
-    return () => clearInterval(id);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(id);
+    };
   }, [date, updateInterval]);
 
   const ts = date instanceof Date ? date.toISOString() : typeof date === "string" ? date : new Date(date).toISOString();

@@ -22,6 +22,21 @@ const vendorSettlementSchema = new mongoose.Schema({
     ref: "Payment",
     required: true,
   },
+  settlementFrequency: {
+    type: String,
+    enum: ["per_order", "weekly"],
+    default: "per_order",
+    immutable: true,
+    index: true,
+  },
+  preferenceEffectiveAt: { type: Date, default: null, immutable: true },
+  eligibleAt: { type: Date, default: null, index: true },
+  weeklySettlementId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "WeeklyVendorSettlement",
+    default: null,
+    index: true,
+  },
 
   grossAmount: { type: Number, required: true }, // vendor item subtotal before commission
   grossAmountPaise: { type: Number, min: 0, default: null },
@@ -56,6 +71,7 @@ const vendorSettlementSchema = new mongoose.Schema({
     enum: [
       "pending",
       "eligible",
+      "batched",
       "processing",
       "paid",
       "failed",

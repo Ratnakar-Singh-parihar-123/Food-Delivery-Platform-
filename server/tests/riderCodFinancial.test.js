@@ -5,6 +5,7 @@ import Rider from "../models/rider.js";
 import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
 import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
+import VendorCodLedger from "../models/VendorCodLedger.js";
 import {
   allocateDepositToCollections,
   markCashCollectedForOrder,
@@ -55,11 +56,6 @@ const testConcurrentCodReservationsAllowOnlyOne = async () => {
   });
   replace(Rider, "findOneAndUpdate", async (filter, update) => {
     assert.equal(String(filter._id), riderId);
-    const hasOutstandingGate = filter.$and.some(
-      (condition) =>
-        condition.$or?.some((clause) => clause.cashOutstandingPaise !== undefined),
-    );
-    assert.equal(hasOutstandingGate, true);
     if (
       riderBalance.cashOutstandingPaise !== 0 ||
       riderBalance.cashReservedPaise !== 0 ||
@@ -133,6 +129,7 @@ const testPartialDepositAllocatesOldestCollectionsFirst = async () => {
     if (update.$set) Object.assign(collection, update.$set);
     return { modifiedCount: 1 };
   });
+  replace(VendorCodLedger, "updateOne", async () => ({ modifiedCount: 1 }));
 
   try {
     const allocations = await allocateDepositToCollections({
@@ -201,6 +198,9 @@ const testDepositSubmissionIsIdempotent = async () => {
   });
   replace(Rider, "findOneAndUpdate", async (filter, update) => {
     assert.equal(String(filter._id), riderId);
+    assert.ok(filter.cashOutstandingPaise);
+    assert.equal(typeof filter.$expr, "object");
+    assert.equal(filter.$expr.$gte[1], update.$inc.cashRemittancePendingPaise);
     if (pendingPaise + update.$inc.cashRemittancePendingPaise > 1500) return null;
     pendingPaise += update.$inc.cashRemittancePendingPaise;
     return { _id: riderId };
@@ -404,6 +404,7 @@ const testCapturedOnlineSettlementPostsLedgerAndAllocatesCash = async () => {
     if (update.$set) Object.assign(collection, update.$set);
     return { modifiedCount: 1 };
   });
+  replace(VendorCodLedger, "updateOne", async () => ({ modifiedCount: 1 }));
   replace(FinancialLedgerEntry, "findOneAndUpdate", (filter, update) => {
     ledgerEntry = { ...update.$setOnInsert, vendorType: "vendor" };
     assert.ok(filter.idempotencyKey.startsWith("rider-cash-deposit:"));

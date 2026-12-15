@@ -24,6 +24,8 @@ const financialLedgerEntrySchema = new mongoose.Schema(
         "vendor_settlement_reversal",
         "rider_cod_collection",
         "rider_cash_deposit",
+        "vendor_cod_collection",
+        "vendor_cod_admin_receipt",
         "room_reservation_payment",
         "room_reservation_commission",
         "room_reservation_commission_reversal",

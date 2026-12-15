@@ -1,8 +1,9 @@
-import React, {useEffect, useState} from 'react';
-import {Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import React, {useCallback, useEffect, useState} from 'react';
+import {Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import RazorpayCheckout from 'react-native-razorpay';
 import {useAuth} from '../../auth/AuthContext';
-import {vendorAuthApi} from '../../api/vendorApi';
+import {vendorAuthApi, vendorRegistrationFeeApi} from '../../api/vendorApi';
 import {AppButton} from '../../components/ui/AppButton';
 import {Surface} from '../../components/ui/Surface';
 import {colors, radii, spacing} from '../../theme/tokens';
@@ -18,6 +19,8 @@ export default function VendorRegistrationStatusScreen() {
   const {vendor, refreshProfile, logout} = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [fee, setFee] = useState<any>(null);
+  const [feeLoading, setFeeLoading] = useState(false);
 
   useEffect(() => {
     if (!vendor) {
@@ -27,6 +30,67 @@ export default function VendorRegistrationStatusScreen() {
         .finally(() => setRefreshing(false));
     }
   }, [refreshProfile, vendor]);
+
+  const loadFeeStatus = useCallback(async () => {
+    setFeeLoading(true);
+    setError('');
+    try {
+      const status = await vendorRegistrationFeeApi.status();
+      setFee(status);
+    } catch (feeError: any) {
+      setError(feeError?.message || 'Unable to load registration fee status.');
+    } finally {
+      setFeeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (vendor) {
+      loadFeeStatus();
+    }
+  }, [loadFeeStatus, vendor]);
+
+  const payRegistrationFee = async () => {
+    setFeeLoading(true);
+    setError('');
+    try {
+      const idempotencyKey = `vendor-fee-${String(vendor?._id)}-${Date.now()}`;
+      const result = await vendorRegistrationFeeApi.createPaymentOrder({
+        paymentMethod: 'razorpay',
+        idempotencyKey,
+      });
+      const payment = result?.payment;
+      if (!result?.keyId || !payment?.providerOrderId) {
+        throw new Error('The server did not return a provider-confirmed payment order.');
+      }
+      const callback = await RazorpayCheckout.open({
+        key: result.keyId,
+        order_id: payment.providerOrderId,
+        amount: payment.amountPaise,
+        currency: 'INR',
+        name: 'FoodMitra',
+        description: 'Vendor registration fee',
+        theme: {color: colors.brand},
+      });
+      await vendorRegistrationFeeApi.verifyPayment(String(payment._id), {
+        razorpayOrderId: callback.razorpay_order_id,
+        razorpayPaymentId: callback.razorpay_payment_id,
+        razorpaySignature: callback.razorpay_signature,
+      });
+      Alert.alert('Payment verified', 'Your registration fee is verified. FoodMitra approval is still required.');
+      await loadFeeStatus();
+      await refreshProfile();
+    } catch (paymentError: any) {
+      const cancelled =
+        paymentError?.code === 2 ||
+        /cancelled|closed/i.test(paymentError?.description || '');
+      if (!cancelled) {
+        setError(paymentError?.message || 'Registration fee payment was not verified.');
+      }
+    } finally {
+      setFeeLoading(false);
+    }
+  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -83,6 +147,47 @@ export default function VendorRegistrationStatusScreen() {
             <View style={styles.reason}>
               <Text style={styles.reasonLabel}>Review note</Text>
               <Text style={styles.reasonText}>{vendor.rejectionReason}</Text>
+            </View>
+          )}
+
+          <Text style={styles.section}>Registration fee</Text>
+          {feeLoading ? (
+            <Text style={styles.message}>Checking fee status…</Text>
+          ) : fee?.required ? (
+            <View style={styles.feeBox}>
+              <Text style={styles.feeAmount}>
+                ₹{(Number(fee.amountPaise || 0) / 100).toLocaleString('en-IN', {minimumFractionDigits: 2})}
+              </Text>
+              <Text style={styles.reasonText}>
+                Status: {fee.status === 'verified' ? 'Paid and verified' : 'Payment required'}
+              </Text>
+              {!!fee.configuration?.upiId && (
+                <Text style={styles.reasonText}>UPI: {fee.configuration.upiId}</Text>
+              )}
+              {!!fee.configuration?.qrImageUrl && (
+                <Image
+                  source={{uri: fee.configuration.qrImageUrl}}
+                  style={styles.qr}
+                  resizeMode="contain"
+                />
+              )}
+              {fee.status !== 'verified' && (
+                <AppButton
+                  title="Pay with Razorpay"
+                  icon="card-outline"
+                  loading={feeLoading}
+                  onPress={payRegistrationFee}
+                  style={styles.button}
+                />
+              )}
+            </View>
+          ) : (
+            <View style={styles.feeBox}>
+              <Text style={styles.reasonText}>
+                {fee?.status === 'exempt'
+                  ? 'Registration fee waived'
+                  : 'No registration fee is required'}
+              </Text>
             </View>
           )}
           <Text style={styles.section}>Submitted documents</Text>
@@ -156,4 +261,7 @@ const styles = StyleSheet.create({
   button: {marginTop: spacing.lg},
   signOut: {alignItems: 'center', padding: spacing.md},
   signOutText: {color: colors.textSecondary, fontWeight: '800'},
+  feeBox: {backgroundColor: colors.surfaceMuted, borderRadius: radii.md, marginTop: spacing.sm, padding: spacing.md},
+  feeAmount: {color: colors.text, fontSize: 20, fontWeight: '900'},
+  qr: {alignSelf: 'center', height: 180, marginTop: spacing.sm, width: 180},
 });

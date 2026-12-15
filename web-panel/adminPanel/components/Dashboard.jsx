@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   ShoppingBag,
-  Sparkles,
   Star,
   Store,
   TrendingDown,
@@ -36,14 +35,10 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  Legend,
   Line,
   LineChart,
   Pie,
   PieChart,
-  PolarAngleAxis,
-  RadialBar,
-  RadialBarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -137,19 +132,6 @@ const DATE_OPTIONS = [
 const EMPTY_ORDERS_DATA = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
   (d) => ({ day: d, orders: 0 }),
 );
-
-const EMPTY_HOURLY_DATA = Array.from({ length: 24 }, (_, i) => ({
-  hour: `${i}:00`,
-  orders: 0,
-  revenue: 0,
-}));
-
-const PAYMENT_METHODS = [
-  { name: "UPI", value: 0, color: COLORS.primary },
-  { name: "Cards", value: 0, color: COLORS.info },
-  { name: "Wallets", value: 0, color: COLORS.purple },
-  { name: "COD", value: 0, color: COLORS.warning },
-];
 
 const STAT_CARD_DEFS = [
   {
@@ -362,7 +344,8 @@ export default function Dashboard() {
   }, [dateFilter]);
 
   useEffect(() => {
-    fetchData();
+    const timer = window.setTimeout(fetchData, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchData]);
 
   useEffect(() => {
@@ -387,46 +370,10 @@ export default function Dashboard() {
   const displayOrdersData =
     ordersData.length > 0 ? ordersData : EMPTY_ORDERS_DATA;
 
-  const enrichedOrdersData = displayOrdersData.map((d, i) => ({
-    ...d,
-    revenue: d.revenue ?? (d.orders || 0) * 285 + i * 120,
-    lastWeek:
-      d.lastWeek ??
-      Math.max(0, (d.orders || 0) - Math.floor(Math.random() * 15)),
-  }));
-
-  /* Hourly data — derive from stats for a realistic distribution */
-  const hourlyData = EMPTY_HOURLY_DATA.map((h, i) => {
-    const peakFactor =
-      (i >= 12 && i <= 14) || (i >= 19 && i <= 21)
-        ? 3
-        : (i >= 8 && i <= 10) || (i >= 17 && i <= 18)
-          ? 2
-          : i >= 0 && i <= 6
-            ? 0.2
-            : 1;
-    const base = Math.floor((stats.totalOrders || 24) / 24);
-    return {
-      hour: h.hour,
-      orders: Math.max(0, Math.floor(base * peakFactor)),
-      revenue: Math.max(0, Math.floor(base * peakFactor * 285)),
-    };
-  });
-
-  /* Payment methods distribution */
-  const paymentData = PAYMENT_METHODS.map((m, i) => ({
-    ...m,
-    value: Math.floor(
-      (stats.grossOrderValue || 100000) * [0.55, 0.2, 0.15, 0.1][i],
-    ),
-  }));
-
-  /* Customer growth trend (last 7 days) */
-  const customerGrowth = displayOrdersData.map((d, i) => ({
-    day: d.day,
-    new: Math.floor((d.orders || 0) * 0.15) + i * 2,
-    returning: Math.floor((d.orders || 0) * 0.6),
-  }));
+  const enrichedOrdersData = displayOrdersData;
+  const hourlyData = [];
+  const paymentData = [];
+  const customerGrowth = [];
 
   /* Order pipeline with conversion % */
   const total = Math.max(1, stats.totalOrders || 1);

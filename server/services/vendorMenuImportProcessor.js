@@ -83,6 +83,8 @@ export async function processNextVendorMenuImport() {
     await fs.access(menuImportStorageDirectory);
     const categoryOptions = await getMenuImportCategoryOptions(job.vendorId);
     const pages = [];
+    let skippedCount = 0;
+    const skippedReasons = [];
 
     for (const [documentIndex, document] of job.documents.entries()) {
       const filePath = resolveMenuImportPath(document.storagePath);
@@ -115,7 +117,18 @@ export async function processNextVendorMenuImport() {
       pages.push(...extracted.pages);
     }
 
-    const extractedItems = parseMenuPages(pages, categoryOptions);
+    const extractedItems = parseMenuPages(
+      pages,
+      categoryOptions,
+      ({ pageNumber }) => {
+        skippedCount += 1;
+        if (skippedReasons.length < 50) {
+          skippedReasons.push(
+            `Page ${pageNumber || "unknown"}: an extracted line did not contain a valid item name.`,
+          );
+        }
+      },
+    );
     const existingItems = await MenuItem.find({ vendorId: job.vendorId })
       .select("name price")
       .lean();
@@ -142,9 +155,13 @@ export async function processNextVendorMenuImport() {
       {
         $set: {
           items: extractedItems,
+          skippedCount,
+          skippedReasons,
           status: "review_ready",
           progress: 100,
-          processingMessage: "Extraction complete. Review every item before importing.",
+          processingMessage: extractedItems.length
+            ? "Extraction complete. Review every item before importing."
+            : "No menu items were detected. Add items manually or upload a clearer menu.",
           workerId: "",
           leaseExpiresAt: null,
           processedAt: new Date(),

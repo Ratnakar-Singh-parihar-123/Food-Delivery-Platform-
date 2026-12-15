@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   Alert,
   ScrollView,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -123,7 +122,7 @@ export default function RiderBankDetailsScreen({ navigation }) {
     if (!accNo || accNo.length < 4) {
       return accountNumberLast4
         ? `•••• •••• ${accountNumberLast4}`
-        : '•••• •••• ••••';
+        : 'Account number not added';
     }
     return `•••• •••• ${accNo.slice(-4)}`;
   };
@@ -168,7 +167,7 @@ export default function RiderBankDetailsScreen({ navigation }) {
               />
             </View>
             <Text style={styles.bankNameText}>
-              {form.bankName ? form.bankName.toUpperCase() : 'YOUR BANK'}
+              {form.bankName ? form.bankName.toUpperCase() : 'BANK DETAILS'}
             </Text>
           </View>
 
@@ -182,13 +181,13 @@ export default function RiderBankDetailsScreen({ navigation }) {
               <Text style={styles.cardHolderText} numberOfLines={1}>
                 {form.accountHolderName
                   ? form.accountHolderName.toUpperCase()
-                  : 'RIDER NAME'}
+                  : 'Name not added'}
               </Text>
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={styles.cardLabel}>IFSC CODE</Text>
               <Text style={styles.cardIfscText}>
-                {form.ifscCode ? form.ifscCode.toUpperCase() : 'IFSC0000'}
+                {form.ifscCode ? form.ifscCode.toUpperCase() : 'Not added'}
               </Text>
             </View>
           </View>
@@ -487,10 +486,10 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   cardNumberText: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '800',
     color: '#FFF',
-    letterSpacing: 2,
+    letterSpacing: 0.5,
     marginBottom: 24,
   },
   cardFooter: {

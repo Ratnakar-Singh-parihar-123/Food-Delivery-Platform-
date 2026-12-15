@@ -7,6 +7,7 @@ const MIME_BY_EXTENSION = new Map([
   [".jpg", "image/jpeg"],
   [".jpeg", "image/jpeg"],
   [".png", "image/png"],
+  [".webp", "image/webp"],
 ]);
 
 export function safeMenuImportName(originalName) {
@@ -37,7 +38,11 @@ export function validateMenuImportFile(file, buffer) {
     (expectedMime === "image/png" &&
       buffer.subarray(0, 8).equals(
         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      ));
+      )) ||
+    (expectedMime === "image/webp" &&
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buffer.subarray(8, 12).toString("ascii") === "WEBP");
 
   if (!validSignature) {
     throw new ApiError(400, "The uploaded file is not a valid PDF, JPG, or PNG.");

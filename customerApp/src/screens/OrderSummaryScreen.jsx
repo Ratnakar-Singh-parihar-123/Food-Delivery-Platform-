@@ -20,6 +20,7 @@ import ScreenHeader from '../components/ScreenHeader';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import DietaryBadge from '../components/DietaryBadge';
 import { useAppUI } from '../context/AppUIContext';
+import { useFeedback } from '../context/FeedbackContext';
 import { useAppTheme } from '../theme/ThemeContext';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
@@ -49,6 +50,7 @@ const formatPricingAmount = value =>
 
 export default function OrderSummaryScreen() {
   const { colors, isDark } = useAppTheme();
+  const { showSuccess, showError } = useFeedback();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const navigation = useNavigation();
   const route = useRoute();
@@ -174,20 +176,20 @@ export default function OrderSummaryScreen() {
           setQuoteData(res.data);
           setPricingError('');
           if (couponCodeToUse) {
-            setCouponSuccess(
-              `Coupon ${couponCodeToUse.toUpperCase()} applied! Saved ₹${(
-                res.data.pricing.discount || 0
-              ).toFixed(0)}`,
-            );
+            const msg = `Coupon ${couponCodeToUse.toUpperCase()} applied! Saved ₹${(
+              res.data.pricing.discount || 0
+            ).toFixed(0)}`;
+            setCouponSuccess(msg);
+            showSuccess('Coupon applied', msg, { dedupeKey: `coupon:${couponCodeToUse}` });
           }
         } else {
           setPricingError(
             res?.message || 'The server did not return an order quote.',
           );
           if (couponCodeToUse) {
-            setCouponError(
-              res?.message || 'Unable to apply this coupon.',
-            );
+            const errMsg = res?.message || 'Unable to apply this coupon.';
+            setCouponError(errMsg);
+            showError('Coupon rejected', errMsg, { dedupeKey: `coupon-err:${couponCodeToUse}` });
             setAppliedCoupon('');
           }
         }
@@ -200,13 +202,14 @@ export default function OrderSummaryScreen() {
         setPricingError(message);
         if (couponCodeToUse) {
           setCouponError(message);
+          showError('Coupon rejected', message, { dedupeKey: `coupon-err:${couponCodeToUse}` });
           setAppliedCoupon('');
         }
       } finally {
         setQuoting(false);
       }
     },
-    [orderItems, selectedAddress, selectedPayment, vendorId, vendorType],
+    [orderItems, selectedAddress, selectedPayment, vendorId, vendorType, showError, showSuccess],
   );
 
   useEffect(() => {

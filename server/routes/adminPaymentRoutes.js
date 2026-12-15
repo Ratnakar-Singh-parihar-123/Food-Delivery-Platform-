@@ -6,6 +6,13 @@ import {
 import {
   getPaymentOverview,
   getVendorSettlements,
+  getWeeklyVendorSettlements,
+  getVendorSettlementPreferences,
+  updateAdminVendorSettlementPreference,
+  generateWeeklyVendorSettlementBatches,
+  processWeeklyVendorSettlement,
+  reconcileWeeklyVendorSettlementStatus,
+  downloadWeeklyVendorSettlementReport,
   processVendorSettlement,
   reconcileVendorSettlementStatus,
   getRiderEarnings,
@@ -76,6 +83,32 @@ router.post(
   cancelEventSettlement,
 );
 router.get("/vendor-settlements", getVendorSettlements);
+router.get("/weekly-vendor-settlements", getWeeklyVendorSettlements);
+router.get("/vendor-settlement-preferences", getVendorSettlementPreferences);
+router.patch(
+  "/vendor-settlement-preferences/:vendorId",
+  requireAdminPermission("payments:manage"),
+  updateAdminVendorSettlementPreference,
+);
+router.post(
+  "/weekly-vendor-settlements/generate",
+  requireAdminPermission("payments:manage"),
+  generateWeeklyVendorSettlementBatches,
+);
+router.get(
+  "/weekly-vendor-settlements/:settlementId/report",
+  downloadWeeklyVendorSettlementReport,
+);
+router.post(
+  "/weekly-vendor-settlements/:settlementId/process",
+  requireAdminPermission("payments:manage"),
+  processWeeklyVendorSettlement,
+);
+router.post(
+  "/weekly-vendor-settlements/:settlementId/reconcile",
+  requireAdminPermission("payments:manage"),
+  reconcileWeeklyVendorSettlementStatus,
+);
 router.post(
   "/vendor-settlements/:settlementId/process",
   requireAdminPermission("payments:manage"),

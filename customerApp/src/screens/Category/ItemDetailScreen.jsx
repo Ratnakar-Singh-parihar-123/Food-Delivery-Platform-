@@ -1,18 +1,24 @@
 import AppText from '../../components/common/AppText';
+import HeartButton from '../../components/common/HeartButton';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
-import { View, Image, StyleSheet, StatusBar, ScrollView, Animated, TouchableOpacity, Pressable, Alert, Platform, TextInput, useWindowDimensions } from "react-native";
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, View, Image, StyleSheet, StatusBar, ScrollView, Animated, TouchableOpacity, Pressable, Platform, TextInput, useWindowDimensions } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 
 import { useAppUI } from '../../context/AppUIContext';
+import { useFeedback } from '../../context/FeedbackContext';
 import { useAppTheme } from '../../theme/ThemeContext';
 import DietaryBadge from '../../components/DietaryBadge';
 import RatingBadge from '../../components/RatingBadge';
+import { FadeInView, ScalePressable } from '../../components/common/MotionPrimitives';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
+import { getVendorDetailParams } from '../../utils/vendorNavigation';
 
 export default function ItemDetailScreen({ route, navigation }) {
+  const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { showError, showWarning } = useFeedback();
   const { width, height } = useWindowDimensions();
   const heroHeight = Math.min(Math.max(height * 0.44, 280), 440);
   const styles = useMemo(
@@ -153,9 +159,18 @@ export default function ItemDetailScreen({ route, navigation }) {
     });
   };
 
+  const isAvailable =
+    item?.isAvailable !== false &&
+    item?.available !== false &&
+    item?.inStock !== false;
+
   const handleAddToCart = () => {
     if (!itemId) {
-      Alert.alert('Error', 'Invalid dish item.');
+      showError('Invalid dish', 'Unable to identify this dish.');
+      return;
+    }
+    if (!isAvailable) {
+      showWarning('Currently unavailable', `${itemName} is out of stock right now.`);
       return;
     }
     const cartItem = {
@@ -168,7 +183,7 @@ export default function ItemDetailScreen({ route, navigation }) {
       customMessage: customMessage.trim(),
     };
     for (let i = 0; i < quantity; i++) {
-      addToCart(cartItem);
+      addToCart(cartItem, { silent: i > 0 });
     }
     Animated.sequence([
       Animated.timing(scaleAnim, {
@@ -188,8 +203,12 @@ export default function ItemDetailScreen({ route, navigation }) {
   };
 
   const handleBookNow = () => {
+    if (!isAvailable) {
+      showWarning('Currently unavailable', `${itemName} cannot be ordered right now.`);
+      return;
+    }
     if (!vendorId) {
-      Alert.alert('Notice', 'Kitchen information missing for this dish.');
+      showWarning('Kitchen unavailable', 'Kitchen information is missing for this dish.');
       return;
     }
     navigation.navigate('SelectAddress', {
@@ -251,9 +270,14 @@ export default function ItemDetailScreen({ route, navigation }) {
             </Pressable>
 
             <View style={styles.navRight}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Toggle favorite"
+              <HeartButton
+                isFav={isFavorite}
+                variant="overlay"
+                size={20}
+                buttonSize={42}
+                accessibilityLabel={
+                  isFavorite ? 'Remove from favourites' : 'Add to favourites'
+                }
                 onPress={() => {
                   toggleFavourite({
                     ...item,
@@ -266,26 +290,39 @@ export default function ItemDetailScreen({ route, navigation }) {
                     vendorName,
                   });
                 }}
-                style={styles.floatingNavBtn}
-              >
-                <Ionicons
-                  name={isFavorite ? 'heart' : 'heart-outline'}
-                  size={20}
-                  color={isFavorite ? colors.danger : '#FFFFFF'}
-                />
-              </Pressable>
+              />
             </View>
           </SafeAreaView>
         </View>
 
         {/* DETAILS CARD */}
-        <View style={styles.detailsCard}>
+        <FadeInView duration={380} distance={20} style={styles.detailsCard}>
           {/* Header row: dietary badge & rating */}
           <View style={styles.dishHeaderRow}>
             {typeof isVeg === 'boolean' ? (
               <DietaryBadge isVeg={isVeg} size={18} showLabel={true} />
             ) : null}
             {itemRating ? <RatingBadge rating={itemRating} size="md" /> : null}
+            {!isAvailable ? (
+              <View
+                style={{
+                  backgroundColor: colors.dangerLight,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderRadius: 999,
+                }}
+              >
+                <AppText
+                  style={{
+                    color: colors.danger,
+                    fontSize: 11,
+                    fontWeight: '800',
+                  }}
+                >
+                  Currently Unavailable
+                </AppText>
+              </View>
+            ) : null}
           </View>
 
           {/* Dish Title */}
@@ -296,12 +333,21 @@ export default function ItemDetailScreen({ route, navigation }) {
 
           {/* Restaurant attribution link */}
           {vendorId && (
-            <Pressable
+            <ScalePressable
               accessibilityRole="button"
               accessibilityLabel={`View kitchen ${vendorName}`}
-              onPress={() =>
-                navigation.navigate('VendorDetail', { vendorId, vendorType })
-              }
+              scaleTo={0.98}
+              onPress={() => {
+                const params = getVendorDetailParams(vendorId, vendorType);
+                if (!params) {
+                  Alert.alert(
+                    'Restaurant unavailable',
+                    'This item does not contain a valid restaurant ID.',
+                  );
+                  return;
+                }
+                navigation.navigate('VendorDetail', params);
+              }}
               style={styles.vendorAttribution}
             >
               <View style={styles.vendorAttributionIcon}>
@@ -318,7 +364,7 @@ export default function ItemDetailScreen({ route, navigation }) {
                 size={16}
                 color={colors.primary}
               />
-            </Pressable>
+            </ScalePressable>
           )}
 
           {/* Description */}
@@ -439,11 +485,16 @@ export default function ItemDetailScreen({ route, navigation }) {
           </View>
 
           <View style={{ height: 120 }} />
-        </View>
+        </FadeInView>
       </ScrollView>
 
       {/* FIXED STICKY ACTION BAR */}
-      <View style={styles.bottomBar}>
+      <View
+        style={[
+          styles.bottomBar,
+          { paddingBottom: Math.max(insets?.bottom || 0, 14) },
+        ]}
+      >
         <View style={styles.bottomBarLeft}>
           <AppText style={styles.bottomBarTotalLabel}>TOTAL</AppText>
           <AppText style={styles.bottomBarTotal}>₹{totalPrice.toFixed(0)}</AppText>
@@ -454,18 +505,28 @@ export default function ItemDetailScreen({ route, navigation }) {
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={handleAddToCart}
+              disabled={!isAvailable}
               style={[
                 styles.addToCartBtn,
-                isAdded && { backgroundColor: colors.success },
+                isAdded && {
+                  backgroundColor: colors.success,
+                  borderColor: colors.success,
+                },
+                !isAvailable && { opacity: 0.45 },
               ]}
             >
               <Ionicons
                 name={isAdded ? 'checkmark' : 'cart-outline'}
                 size={18}
-                color={colors.primary}
+                color={isAdded ? '#FFFFFF' : colors.primary}
               />
-              <AppText style={styles.addToCartText}>
-                {isAdded ? 'Added!' : 'Add to Cart'}
+              <AppText
+                style={[
+                  styles.addToCartText,
+                  isAdded && { color: '#FFFFFF' },
+                ]}
+              >
+                {!isAvailable ? 'Unavailable' : isAdded ? 'Added!' : 'Add to Cart'}
               </AppText>
             </TouchableOpacity>
           </Animated.View>
@@ -473,7 +534,8 @@ export default function ItemDetailScreen({ route, navigation }) {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={handleBookNow}
-            style={styles.orderNowBtn}
+            disabled={!isAvailable}
+            style={[styles.orderNowBtn, !isAvailable && { opacity: 0.45 }]}
           >
             <AppText style={styles.orderNowText}>Order Now</AppText>
             <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />

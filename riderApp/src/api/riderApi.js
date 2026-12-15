@@ -209,7 +209,7 @@ export const riderRejectOrder = async data => {
 //   return res.data;
 // };
 export const getRiderOrder = async orderId => {
-  const res = await api.get(`/orders/${orderId}`);
+  const res = await api.get(`/rider/orderDetails/${orderId}`);
   return res.data;
 };
 export const updateRiderProfile = async data => {

@@ -9,6 +9,11 @@ import { buildImageUrl } from '../../utils/imageUtils';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import EmptyState from '../../components/EmptyState';
+import {
+  ScalePressable,
+  StaggeredItem,
+} from '../../components/common/MotionPrimitives';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 
 function CategoryImage({ uri, icon, styles }) {
   const [imageFailed, setImageFailed] = useState(false);
@@ -68,29 +73,29 @@ export default function AllCategoriesScreen({ navigation }) {
     return categories.filter(c => c.name?.toLowerCase().includes(q));
   }, [categories, searchQuery]);
 
-  const renderItem = ({ item }) => {
+  const renderItem = ({ item, index }) => {
     const imageUrl = item.image ? buildImageUrl(item.image) : null;
 
     return (
-      <Pressable
-        style={({ pressed }) => [
-          styles.categoryCard,
-          pressed && styles.categoryCardPressed,
-        ]}
-        onPress={() =>
-          navigation.navigate('CategoryItems', {
-            categoryId: item._id,
-            categoryName: item.name,
-          })
-        }
-      >
-        <View style={styles.imageContainer}>
-          <CategoryImage uri={imageUrl} icon={item.icon} styles={styles} />
-        </View>
-        <AppText style={styles.name} numberOfLines={2}>
-          {item.name}
-        </AppText>
-      </Pressable>
+      <StaggeredItem index={index} stepMs={35} maxDelay={320} distance={14}>
+        <ScalePressable
+          scaleTo={0.94}
+          style={styles.categoryCard}
+          onPress={() =>
+            navigation.navigate('CategoryItems', {
+              categoryId: item._id,
+              categoryName: item.name,
+            })
+          }
+        >
+          <View style={styles.imageContainer}>
+            <CategoryImage uri={imageUrl} icon={item.icon} styles={styles} />
+          </View>
+          <AppText style={styles.name} numberOfLines={2}>
+            {item.name}
+          </AppText>
+        </ScalePressable>
+      </StaggeredItem>
     );
   };
 
@@ -147,10 +152,19 @@ export default function AllCategoriesScreen({ navigation }) {
         ListEmptyComponent={
           loading ? (
             <View style={styles.skeletonGrid}>
-              {[0, 1, 2, 3, 4, 5].map(item => (
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map(item => (
                 <View key={item} style={styles.skeletonCategory}>
-                  <View style={styles.skeletonImage} />
-                  <View style={styles.skeletonLabel} />
+                  <SkeletonBox
+                    width={cardSize}
+                    height={cardSize * 0.78}
+                    radius={18}
+                  />
+                  <SkeletonBox
+                    width="68%"
+                    height={12}
+                    radius={6}
+                    style={{ marginTop: 10 }}
+                  />
                 </View>
               ))}
             </View>

@@ -13,12 +13,16 @@ import {
   TextInput,
   View,
   Dimensions,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { riderVerifyOtp, riderSendOtp, storeToken } from '../../api/riderApi';
+import DevelopmentOtpCard from '../../components/DevelopmentOtpCard';
+import {
+  isDevelopmentOtpEnabled,
+  isSixDigitOtp,
+} from '../../utils/developmentOtp';
 
 const { width } = Dimensions.get('window');
 
@@ -39,13 +43,44 @@ const OTP_LENGTH = 6;
 
 export default function RiderOtpVerificationScreen({ navigation, route }) {
   // const { phoneNumber, riderId } = route.params || {};
-  const { phoneNumber, riderId, otp: generatedOtp } = route.params || {};
+  const { phoneNumber, riderId } = route.params || {};
+  const [developmentOtp, setDevelopmentOtp] = useState(() => {
+    const expiresAt = Date.parse(route.params?.developmentOtpExpiresAt);
+    return isDevelopmentOtpEnabled() &&
+      isSixDigitOtp(route.params?.developmentOtp) &&
+      expiresAt > Date.now()
+      ? route.params.developmentOtp
+      : null;
+  });
+  const [developmentOtpExpiresAt, setDevelopmentOtpExpiresAt] = useState(
+    () => route.params?.developmentOtpExpiresAt || null,
+  );
   const [otp, setOtp] = useState(Array(OTP_LENGTH).fill(''));
   const [loading, setLoading] = useState(false);
   const [seconds, setSeconds] = useState(30);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [focusedIndex, setFocusedIndex] = useState(0);
   const inputRefs = useRef([]);
+
+  useEffect(() => {
+    if (!isDevelopmentOtpEnabled() || !developmentOtp || !developmentOtpExpiresAt) {
+      return undefined;
+    }
+
+    const remaining = Date.parse(developmentOtpExpiresAt) - Date.now();
+    if (remaining <= 0) {
+      setDevelopmentOtp(null);
+      setDevelopmentOtpExpiresAt(null);
+      return undefined;
+    }
+
+    const timer = setTimeout(() => {
+      setDevelopmentOtp(null);
+      setDevelopmentOtpExpiresAt(null);
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [developmentOtp, developmentOtpExpiresAt]);
 
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const screenTranslateY = useRef(new Animated.Value(20)).current;
@@ -67,15 +102,8 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [screenOpacity, screenTranslateY]);
 
-  useEffect(() => {
-    if (generatedOtp) {
-      Alert.alert('OTP Generated', `Your OTP is: ${generatedOtp}`, [
-        { text: 'OK' },
-      ]);
-    }
-  }, [generatedOtp]);
   useEffect(() => {
     if (seconds <= 0) return;
     const timer = setInterval(() => setSeconds(s => s - 1), 1000);
@@ -112,7 +140,7 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
         }),
       ]).start();
     }
-  }, [error]);
+  }, [error, errorShake]);
 
   const handleOtpChange = (value, index) => {
     const cleaned = value.replace(/[^0-9]/g, '');
@@ -191,51 +219,28 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
     }
   };
 
-  // const handleResend = async () => {
-  //   if (seconds > 0) return;
-  //   try {
-  //     setLoading(true);
-  //     await riderSendOtp({ phone: `+91${phoneNumber}` });
-  //     setSeconds(30);
-  //     setOtp(Array(OTP_LENGTH).fill(''));
-  //     setError('');
-  //     inputRefs.current[0]?.focus();
-  //   } catch (err) {
-  //     setError('Failed to resend OTP. Please try again.');
-  //   } finally {
-  //     setLoading(false);
-  //   }
-  // };
   const handleResend = async () => {
     if (seconds > 0) return;
 
     try {
       setLoading(true);
 
-      const response = await riderSendOtp({
-        phone: `+91${phoneNumber}`,
-      });
-
-      console.log('📱 OTP Response:', response);
-
-      // 🧪 TESTING ONLY
-      // const generatedOtp = response?.data?.otp;
-
-      // if (generatedOtp) {
-      //   Alert.alert('OTP Generated', `Your OTP is: ${generatedOtp}`, [
-      //     { text: 'OK' },
-      //   ]);
-      // } else {
-      //   Alert.alert('OTP Error', 'OTP was not received from backend.');
-      // }
-      const newOtp = response?.data?.otp;
-
-      if (newOtp) {
-        Alert.alert('New OTP Generated', `Your new OTP is: ${newOtp}`, [
-          { text: 'OK' },
-        ]);
+      const response = await riderSendOtp({ phone: phoneNumber });
+      const resentOtp = response.data?.otp;
+      const expiresAt = response.data?.otpExpiresAt;
+      const validExpiry = Date.parse(expiresAt) > Date.now();
+      if (
+        isDevelopmentOtpEnabled() &&
+        isSixDigitOtp(resentOtp) &&
+        validExpiry
+      ) {
+        setDevelopmentOtp(resentOtp);
+        setDevelopmentOtpExpiresAt(expiresAt);
+      } else {
+        setDevelopmentOtp(null);
+        setDevelopmentOtpExpiresAt(null);
       }
-
+      setNotice('If your number is eligible, a new verification code has been sent.');
       setSeconds(30);
       setOtp(Array(OTP_LENGTH).fill(''));
       setError('');
@@ -243,8 +248,7 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
     } catch (err) {
       console.error('❌ Resend OTP Error:', err);
 
-      Alert.alert('Error', 'Failed to resend OTP. Please try again.');
-
+      setNotice('');
       setError('Failed to resend OTP. Please try again.');
     } finally {
       setLoading(false);
@@ -252,7 +256,7 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
   };
   const formattedPhone = phoneNumber
     ? `+91 ${phoneNumber.slice(0, 5)} ${phoneNumber.slice(5)}`
-    : '+91 00000 00000';
+    : 'your registered number';
 
   const isOtpComplete = otp.join('').length === OTP_LENGTH;
 
@@ -324,6 +328,10 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               </View>
             </View>
 
+            {isDevelopmentOtpEnabled() && developmentOtp ? (
+              <DevelopmentOtpCard otp={developmentOtp} />
+            ) : null}
+
             {/* OTP Input Form Section */}
             <View style={styles.formSection}>
               <Animated.View
@@ -368,6 +376,12 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
                     color={COLORS.danger}
                   />
                   <Text style={styles.errorText}>{error}</Text>
+                </View>
+              ) : null}
+              {notice ? (
+                <View style={styles.noticeWrapper}>
+                  <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
+                  <Text style={styles.noticeText}>{notice}</Text>
                 </View>
               ) : null}
 
@@ -592,6 +606,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  noticeWrapper: { marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  noticeText: { color: COLORS.success, fontSize: 12, fontWeight: '600' },
   resendContainer: {
     flexDirection: 'row',
     alignItems: 'center',

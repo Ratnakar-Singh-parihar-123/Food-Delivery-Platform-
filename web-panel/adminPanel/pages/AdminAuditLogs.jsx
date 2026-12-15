@@ -227,7 +227,16 @@ export default function AdminAuditLogs() {
                 {logs.map((log) => (
                   <tr
                     key={log._id}
-                    className="border-b border-gray-100 last:border-0 hover:bg-gray-50"
+                    onClick={() => setSelectedLog(log)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedLog(log);
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    className="cursor-pointer border-b border-gray-100 last:border-0 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-orange-400"
                   >
                     <td className="px-5 py-4">
                       <p className="text-sm font-bold text-gray-900">

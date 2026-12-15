@@ -13,51 +13,11 @@ import LinearGradient from 'react-native-linear-gradient';
 
 import AppText from './common/AppText';
 import DietaryBadge from './DietaryBadge';
+import HeartButton from './common/HeartButton';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getCartItemIdentity } from '../context/AppUIContext';
 import { useAppTheme } from '../theme/ThemeContext';
-
-/** ─── Animated heart button ───────────────────────────────────────────────── */
-function HeartButton({ isFav, onPress }) {
-  const scale = useRef(new Animated.Value(1)).current;
-
-  const handlePress = () => {
-    Animated.sequence([
-      Animated.spring(scale, {
-        toValue: 1.4,
-        tension: 200,
-        friction: 5,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scale, {
-        toValue: 1,
-        tension: 200,
-        friction: 7,
-        useNativeDriver: true,
-      }),
-    ]).start();
-    onPress?.();
-  };
-
-  return (
-    <Pressable
-      onPress={handlePress}
-      hitSlop={10}
-      accessibilityRole="button"
-      accessibilityLabel={isFav ? 'Remove from favourites' : 'Add to favourites'}
-      style={styles.heartBtn}
-    >
-      <Animated.View style={{ transform: [{ scale }] }}>
-        <Ionicons
-          name={isFav ? 'heart' : 'heart-outline'}
-          size={18}
-          color={isFav ? '#E84B3C' : 'rgba(255,255,255,0.9)'}
-        />
-      </Animated.View>
-    </Pressable>
-  );
-}
 
 /** ─── ADD / Quantity control ──────────────────────────────────────────────── */
 function AddControl({ quantity, onAdd, onIncrease, onDecrease, colors }) {
@@ -309,6 +269,7 @@ export default function FoodCard({
           {/* heart */}
           <HeartButton
             isFav={isFav}
+            style={styles.heartBtn}
             onPress={() =>
               onToggleFavourite?.({ ...item, id: foodId, vendorId, vendorType })
             }

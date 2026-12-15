@@ -98,7 +98,7 @@ export default function RiderUploadDocumentsScreen({ navigation, route }) {
     if (!isPickerAvailable) {
       setError('Image picker module not found. Please install dependencies.');
     }
-  }, []);
+  }, [isPickerAvailable, screenOpacity, slideUp]);
 
   const openPickerModal = docKey => {
     if (!riderId) {

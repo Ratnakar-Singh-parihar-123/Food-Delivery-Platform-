@@ -1,4 +1,5 @@
 import AppText from '../../components/common/AppText';
+import HeartButton from '../../components/common/HeartButton';
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
   Animated,
@@ -35,9 +36,11 @@ import DietaryBadge from '../../components/DietaryBadge';
 import FloatingCartBar from '../FloatingCartBar';
 import QuantityStepper from '../../components/QuantityStepper';
 import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
+import { useFeedback } from '../../context/FeedbackContext';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
+import { normalizeVendorId } from '../../utils/vendorNavigation';
 import {
   getActiveMenuCategoryId,
   getMenuCategoryScrollOffset,
@@ -136,12 +139,14 @@ const GALLERY_RESUME_DELAY = 6000;
 
 export default function VendorDetailScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
+  const { showError } = useFeedback();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
   const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const isFocused = useIsFocused();
-  const { vendorId, vendorType = 'vendor' } = route.params || {};
+  const { vendorId: rawVendorId, vendorType = 'vendor' } = route.params || {};
+  const vendorId = normalizeVendorId(rawVendorId);
   const {
     addToCart,
     cartItems,
@@ -154,6 +159,7 @@ export default function VendorDetailScreen({ navigation, route }) {
 
   const [vendor, setVendor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [detailError, setDetailError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [failedImages, setFailedImages] = useState({});
   const [loadingImages, setLoadingImages] = useState({});
@@ -205,6 +211,7 @@ export default function VendorDetailScreen({ navigation, route }) {
       requestController.current = controller;
       if (!vendorId) {
         setVendor(null);
+        setDetailError('This restaurant link does not contain a valid vendor ID.');
         setSelectedCategoryId(null);
         setCategorySections({});
         setMenuSectionsLoading(false);
@@ -214,16 +221,25 @@ export default function VendorDetailScreen({ navigation, route }) {
         return;
       }
       try {
-        if (showLoading) setLoading(true);
+        setDetailError('');
+        if (showLoading) {
+          setLoading(true);
+          setVendor(null);
+        }
         else setRefreshing(true);
         setCategorySections({});
         setMenuSectionsLoading(false);
         const response = isTiffinHouse
-          ? await getPublicTiffinHouseById(vendorId)
+          ? await getPublicTiffinHouseById(vendorId, {
+              signal: controller.signal,
+            })
           : await getVendorById(vendorId, {
               params: { includeMenuItems: 'false' },
               signal: controller.signal,
             });
+        if (response?.success !== true) {
+          throw new Error('The details service returned an unsuccessful response.');
+        }
         const meals = Array.isArray(response?.data?.meals)
           ? response.data.meals
           : [];
@@ -242,6 +258,10 @@ export default function VendorDetailScreen({ navigation, route }) {
                 : [],
             }
           : response?.data?.vendor || response?.vendor || {};
+        const responseVendorId = normalizeVendorId(vendorData);
+        if (!responseVendorId || responseVendorId !== vendorId) {
+          throw new Error('The details service returned an unexpected vendor.');
+        }
         if (
           requestId === requestSequence.current &&
           !controller.signal.aborted
@@ -259,7 +279,10 @@ export default function VendorDetailScreen({ navigation, route }) {
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          console.error('Failed to fetch vendor details:', error);
+          console.warn(
+            'Failed to fetch vendor details:',
+            error?.response?.status || error?.message || error,
+          );
         }
         if (
           requestId === requestSequence.current &&
@@ -269,10 +292,15 @@ export default function VendorDetailScreen({ navigation, route }) {
           setVendor(null);
         }
         if (requestId === requestSequence.current && !controller.signal.aborted) {
-          Alert.alert(
-            'Error',
-            `Unable to load ${isTiffinHouse ? 'Tiffin House' : 'restaurant'} details.`,
+          const status = error?.response?.status;
+          setDetailError(
+            status === 404
+              ? `This ${isTiffinHouse ? 'Tiffin House' : 'restaurant'} is no longer available.`
+              : error?.response
+                ? `Could not load ${isTiffinHouse ? 'Tiffin House' : 'restaurant'} details. Please try again.`
+                : 'Could not connect to the details service. Check your connection and try again.',
           );
+          showError('Unable to load kitchen', 'See the message on this page and try again.');
         }
       } finally {
         if (requestId === requestSequence.current && !controller.signal.aborted) {
@@ -281,7 +309,7 @@ export default function VendorDetailScreen({ navigation, route }) {
         }
       }
     },
-    [isTiffinHouse, vendorId],
+    [isTiffinHouse, vendorId, showError],
   );
 
   useEffect(() => {
@@ -1041,10 +1069,14 @@ export default function VendorDetailScreen({ navigation, route }) {
         </View>
         <EmptyState
           icon="restaurant-outline"
-          title={`${isTiffinHouse ? 'Tiffin House' : 'Restaurant'} not found`}
-          subtitle="This place might be temporarily unavailable or closed."
-          actionLabel="Browse"
-          onAction={() => navigation.goBack()}
+          title={
+            detailError.includes('no longer available')
+              ? `${isTiffinHouse ? 'Tiffin House' : 'Restaurant'} not found`
+              : `Unable to load ${isTiffinHouse ? 'Tiffin House' : 'restaurant'}`
+          }
+          subtitle={detailError || 'This place might be temporarily unavailable or closed.'}
+          actionLabel={vendorId ? 'Try Again' : 'Go Back'}
+          onAction={() => (vendorId ? fetchVendor(true) : navigation.goBack())}
         />
       </SafeAreaView>
     );
@@ -1317,26 +1349,20 @@ export default function VendorDetailScreen({ navigation, route }) {
             </TouchableOpacity>
 
             <View style={styles.headerRightActions}>
-              <TouchableOpacity
-                accessibilityRole="button"
+              <HeartButton
+                isFav={isLiked}
+                variant="overlay"
+                size={20}
+                buttonSize={40}
                 accessibilityLabel={
                   isLiked
                     ? 'Remove restaurant from favorites'
                     : 'Save restaurant to favorites'
                 }
-                accessibilityState={{ selected: isLiked }}
                 onPress={() => {
                   if (favouriteVendor) toggleFavourite(favouriteVendor);
                 }}
-                style={styles.glassBtn}
-                activeOpacity={0.8}
-              >
-                <Ionicons
-                  name={isLiked ? 'heart' : 'heart-outline'}
-                  size={20}
-                  color={isLiked ? '#FF385C' : '#FFFFFF'}
-                />
-              </TouchableOpacity>
+              />
               <TouchableOpacity
                 onPress={handleShare}
                 style={styles.glassBtn}

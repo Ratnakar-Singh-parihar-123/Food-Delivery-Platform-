@@ -10,10 +10,15 @@ import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
+import {
+  ScalePressable,
+  StaggeredItem,
+} from '../../components/common/MotionPrimitives';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { SOCKET_BASE } from '../../config/api';
 import { useAppUI } from '../../context/AppUIContext';
 import { getAddressServiceabilityParams } from '../../utils/locationUtils';
+import { getVendorDetailParams } from '../../utils/vendorNavigation';
 import formatVendorTypeLabel from '../../utils/vendorTypeLabel';
 
 const buildImageUrl = imagePath => {
@@ -202,18 +207,28 @@ export default function NearbyVendorsScreen({ navigation, route }) {
     );
   }, [vendors, debouncedQuery]);
 
-  const renderVendor = ({ item }) => {
+  const renderVendor = ({ item, index }) => {
     const imageKey = `${item.id}:${item.image}`;
     const showImage = item.image && !failedImageKeys[imageKey];
+    const openDetails = () => {
+      const params = getVendorDetailParams(item);
+      if (!params) {
+        Alert.alert(
+          'Restaurant unavailable',
+          'This listing does not contain a valid restaurant ID. Refresh the list and try again.',
+        );
+        return;
+      }
+      navigation.navigate('VendorDetail', params);
+    };
 
     return (
-      <Pressable
-        style={({ pressed }) => [
-          styles.vendorCard,
-          pressed && styles.vendorPressed,
-        ]}
-        onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
-      >
+      <StaggeredItem index={index} stepMs={45} distance={14}>
+        <ScalePressable
+          scaleTo={0.975}
+          style={styles.vendorCard}
+          onPress={openDetails}
+        >
       <View
         style={[
           styles.vendorImage,
@@ -306,7 +321,8 @@ export default function NearbyVendorsScreen({ navigation, route }) {
           </View>
         </View>
       </View>
-      </Pressable>
+        </ScalePressable>
+      </StaggeredItem>
     );
   };
 

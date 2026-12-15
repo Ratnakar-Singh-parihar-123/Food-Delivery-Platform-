@@ -1,7 +1,7 @@
 import AppText from '../../components/common/AppText';
 import AppTextInput from '../../components/common/AppTextInput';
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, FlatList, Pressable, StyleSheet, ActivityIndicator, StatusBar, TouchableOpacity } from "react-native";
+import { Alert, View, FlatList, Pressable, StyleSheet, ActivityIndicator, StatusBar, TouchableOpacity } from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@react-native-vector-icons/ionicons';
@@ -13,9 +13,14 @@ import { useAppTheme } from '../../theme/ThemeContext';
 import { useAppUI } from '../../context/AppUIContext';
 import RatingBadge from '../../components/RatingBadge';
 import EmptyState from '../../components/EmptyState';
+import {
+  ScalePressable,
+  StaggeredItem,
+} from '../../components/common/MotionPrimitives';
 import ImageWithFallback from '../../components/common/ImageWithFallback';
 import { getFormattedDistance } from '../../utils/distanceUtils';
 import { getAddressServiceabilityParams } from '../../utils/locationUtils';
+import { getVendorDetailParams } from '../../utils/vendorNavigation';
 
 export default function FastDeliveryListScreen({ navigation }) {
   const { colors, isDark } = useAppTheme();
@@ -108,11 +113,26 @@ export default function FastDeliveryListScreen({ navigation }) {
     );
   }, [vendors, searchQuery]);
 
-  const renderItem = ({ item }) => (
-    <Pressable
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-      onPress={() => navigation.navigate('VendorDetail', { vendorId: item.id })}
-    >
+  const renderItem = ({ item, index }) => {
+    const openDetails = () => {
+      const params = getVendorDetailParams(item);
+      if (!params) {
+        Alert.alert(
+          'Restaurant unavailable',
+          'This listing does not contain a valid restaurant ID. Refresh the list and try again.',
+        );
+        return;
+      }
+      navigation.navigate('VendorDetail', params);
+    };
+
+    return (
+      <StaggeredItem index={index} stepMs={45} distance={14}>
+        <ScalePressable
+          scaleTo={0.975}
+          style={styles.card}
+          onPress={openDetails}
+        >
       <View style={styles.imageWrap}>
         <ImageWithFallback
           uri={item.image}
@@ -168,8 +188,10 @@ export default function FastDeliveryListScreen({ navigation }) {
           </View>
         </View>
       </View>
-    </Pressable>
-  );
+        </ScalePressable>
+      </StaggeredItem>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>

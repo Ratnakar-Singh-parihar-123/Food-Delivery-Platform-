@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { MotionConfig } from "framer-motion";
 import { useEffect, useLayoutEffect } from "react";
 
@@ -101,6 +101,9 @@ import AdminSupportTickets from "../adminPanel/pages/AdminSupportTickets";
 import AllTiffinHouses from "../adminPanel/pages/tiffin/AllTiffinHouses";
 import AdminNotificationCenter from "../adminPanel/pages/AdminNotificationCenter";
 import AdminForgotPassword from "../adminPanel/pages/AdminForgotPassword";
+import AdminRegistrationFees from "../adminPanel/pages/Payments/AdminRegistrationFees";
+import AdminServiceAreaRequests from "../adminPanel/pages/AdminServiceAreaRequests";
+import AdminEventCancellations from "../adminPanel/pages/AdminEventCancellations";
 
 /* ================================
    LANDING PAGE
@@ -248,6 +251,10 @@ function App() {
           <Route path="restaurants" element={<RestaurantsList />} />
           <Route path="gallery/review" element={<AdminGalleryReview />} />
           <Route path="service/areas" element={<AdminServiceAreas />} />
+          <Route
+            path="service-area-requests"
+            element={<AdminServiceAreaRequests />}
+          />
           <Route path="dhabas" element={<DhabasList />} />
           <Route path="bakeries" element={<BakeriesList />} />
           <Route path="cafes" element={<CafesList />} />
@@ -276,6 +283,10 @@ function App() {
           <Route
             path="financial-settings"
             element={<AdminFinancialSettings />}
+          />
+          <Route
+            path="registration-fees"
+            element={<AdminRegistrationFees />}
           />
           <Route
             path="vendor-payout-accounts"
@@ -331,10 +342,22 @@ function App() {
               />
             }
           />
-          <Route path="analytics-overview" element={<AdminAnalytics />} />
-          <Route path="sales-analytics" element={<AdminSalesAnalytics />} />
-          <Route path="order-analytics" element={<AdminOrderAnalytics />} />
-          <Route path="reports" element={<AdminAnalytics />} />
+          <Route
+            path="analytics-overview"
+            element={<Navigate to="/admin/analytics/overview" replace />}
+          />
+          <Route
+            path="sales-analytics"
+            element={<Navigate to="/admin/sales/analytics" replace />}
+          />
+          <Route
+            path="order-analytics"
+            element={<Navigate to="/admin/order/analytics" replace />}
+          />
+          <Route
+            path="reports"
+            element={<Navigate to="/admin/analytics/overview" replace />}
+          />
           <Route
             path="admin-staff"
             element={<Placeholder title="Admin Staff" />}
@@ -346,7 +369,7 @@ function App() {
           <Route path="audit-logs" element={<AdminAuditLogs />} />
           <Route
             path="cancellations"
-            element={<AdminAllOrders initialStatus="cancelled" />}
+            element={<AdminEventCancellations />}
           />
         </Route>
 

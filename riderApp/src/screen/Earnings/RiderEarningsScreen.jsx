@@ -11,7 +11,6 @@ import {
   Alert,
   Modal,
   TextInput,
-  Dimensions,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,8 +24,6 @@ import {
   createRiderCashSettlementPaymentOrder,
   verifyRiderCashSettlementPayment,
 } from '../../api/riderApi';
-
-const { width } = Dimensions.get('window');
 
 const COLORS = {
   primary: '#FF6B35',
@@ -312,7 +309,7 @@ export default function RiderEarningsScreen({ navigation }) {
             <View style={[styles.statIconBg, { backgroundColor: '#EDE9FE' }]}>
               <Ionicons name="calendar-outline" size={18} color="#7C3AED" />
             </View>
-            <Text style={styles.statValue}>₹{earnings?.thisWeek || 0}</Text>
+            <Text style={styles.statValue}>₹{earnings?.week || earnings?.thisWeek || 0}</Text>
             <Text style={styles.statLabel}>This Week</Text>
           </View>
 
@@ -320,14 +317,14 @@ export default function RiderEarningsScreen({ navigation }) {
             <View style={[styles.statIconBg, { backgroundColor: '#DCFCE7' }]}>
               <Ionicons name="stats-chart-outline" size={18} color="#16A34A" />
             </View>
-            <Text style={styles.statValue}>₹{earnings?.thisMonth || 0}</Text>
-            <Text style={styles.statLabel}>This Month</Text>
+            <Text style={styles.statValue}>{earnings?.deliveries || 0}</Text>
+            <Text style={styles.statLabel}>Deliveries</Text>
           </View>
         </View>
 
         <View style={styles.codSection}>
           <View style={styles.historyHeaderRow}>
-            <View>
+            <View style={styles.codHeaderCopy}>
               <Text style={styles.historyTitle}>COD cash ledger</Text>
               <Text style={styles.codSubtext}>
                 Settle collected COD online. Balances clear after provider
@@ -866,7 +863,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 9,
+    flexShrink: 0,
   },
+  codHeaderCopy: { flex: 1, minWidth: 0 },
   depositButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
   codStatsRow: { flexDirection: 'row', gap: 8, marginVertical: 16 },
   codStatCard: {

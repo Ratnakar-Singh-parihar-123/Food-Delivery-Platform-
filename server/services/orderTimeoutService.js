@@ -2,6 +2,7 @@ import Order from "../models/order.js";
 import { requestRefundForOrder } from "./orderFinancialService.js";
 import { reconcileDeliveredRiderEarnings } from "./riderFinancialService.js";
 import { generateWeeklyRiderPayouts } from "./riderPayoutService.js";
+import { generateDueWeeklyVendorSettlements } from "./weeklyVendorSettlementService.js";
 import { transitionParentedSubOrder } from "./multiVendorOrderService.js";
 
 let processing = false;
@@ -92,6 +93,14 @@ export const processExpiredVendorOrders = async () => {
       await generateWeeklyRiderPayouts(now);
     } catch (error) {
       console.error("Could not generate weekly rider payouts:", error);
+    }
+    try {
+      await generateDueWeeklyVendorSettlements(now);
+    } catch (error) {
+      console.error("Could not generate weekly vendor settlements:", {
+        errorName: error.name,
+        errorCode: error.code,
+      });
     }
 
     return { cancelled, reconciled: capturedCancelledOrders.length };

@@ -9,12 +9,19 @@ import React, {
 } from 'react';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getAddresses, getCustomerProfile } from '../api/customerApi';
+import {
+  addFavorite,
+  getAddresses,
+  getCustomerProfile,
+  getFavorites,
+  removeFavorite,
+} from '../api/customerApi';
 import {
   getCustomerToken,
   subscribeToCustomerSession,
 } from '../utils/authStorage';
 import { getAddressCoordinates } from '../utils/locationUtils';
+import { useFeedback } from './FeedbackContext';
 
 const CART_VISIBILITY_KEY = '@khaoji/show-floating-cart';
 const CART_KEY = '@khaoji/cart'; // new
@@ -105,7 +112,27 @@ export const getCartItemIdentity = item => {
   return `${vendorType}:${String(vendorId)}:${String(itemId)}:${addons}:${customMessage}`;
 };
 
-export const getFavouriteItemIdentity = item => getCartItemIdentity(item);
+export const getFavouriteItemIdentity = item => {
+  const itemId = item?.id || item?._id || item?.itemId;
+  if (!itemId) return '';
+  const favoriteType = item.favoriteType || 'dish';
+  const vendorType =
+    item.vendorType ||
+    item.vendor?.vendorType ||
+    (item.tiffinHouse ? 'tiffinHouse' : 'vendor');
+  const vendorId =
+    favoriteType === 'restaurant'
+      ? item.vendorId || itemId
+      : item.vendorId ||
+        (typeof item.vendor === 'object'
+          ? item.vendor?._id || item.vendor?.id
+          : item.vendor) ||
+        (typeof item.tiffinHouse === 'object'
+          ? item.tiffinHouse?._id || item.tiffinHouse?.id
+          : item.tiffinHouse) ||
+        '';
+  return `${favoriteType}:${vendorType}:${String(vendorId)}:${String(itemId)}`;
+};
 
 const getUniqueFavourites = items => {
   const seen = new Set();
@@ -117,14 +144,64 @@ const getUniqueFavourites = items => {
   });
 };
 
+const getConfirmedFavourites = response => {
+  const list = response?.data?.favourites;
+  if (response?.success !== true || !Array.isArray(list)) {
+    throw new Error('Favorites service returned an invalid response.');
+  }
+  if (
+    list.some(
+      favourite => !(favourite.itemId || favourite.id || favourite._id),
+    )
+  ) {
+    throw new Error('Favorites service returned an item without an ID.');
+  }
+  return getUniqueFavourites(
+    list.map(favourite => ({
+      ...favourite,
+      id: String(favourite.itemId || favourite.id || favourite._id),
+      _id: String(favourite.itemId || favourite.id || favourite._id),
+      vendorId: favourite.vendorId ? String(favourite.vendorId) : undefined,
+      vendorType: favourite.vendorType || 'vendor',
+      favoriteType: favourite.favoriteType || 'dish',
+    })),
+  );
+};
+
+const getFavoriteErrorMessage = (error, operation = 'mutation') => {
+  const status = error?.response?.status;
+  if (status === 401) return 'Sign in again to access your favorites.';
+  if (status === 404) {
+    return operation === 'list'
+      ? 'Your favorites could not be found for this account.'
+      : 'This item is no longer available.';
+  }
+  if (status === 409) return 'This item is currently unavailable.';
+  if (status === 400) {
+    return error.response?.data?.message || 'This item could not be saved.';
+  }
+  if (!error?.response) {
+    return 'Check your internet connection and try again.';
+  }
+  return error.response?.data?.message || 'Please try again in a moment.';
+};
+
+const favoriteDiagnosticsEnabled =
+  typeof __DEV__ !== 'undefined' &&
+  __DEV__ &&
+  !(typeof process !== 'undefined' && process.env?.NODE_ENV === 'test');
+
 const AppUIContext = createContext(null);
 
 export function AppUIProvider({ children }) {
+  const { showSuccess, showInfo, showError } = useFeedback();
   const [showFloatingCart, setShowFloatingCartState] = useState(true);
   const [cartItems, setCartItems] = useState([]);
   const [savedPayments, setSavedPaymentsState] = useState([]);
   const [orders, setOrdersState] = useState([]);
   const [favourites, setFavouritesState] = useState([]);
+  const [isFavouritesLoading, setIsFavouritesLoading] = useState(false);
+  const [favouritesError, setFavouritesError] = useState('');
   const [locationCoords, setLocationCoordsState] = useState(null);
   const [selectedAddress, setSelectedAddressState] = useState(null);
   const [customerId, setCustomerId] = useState(null);
@@ -133,7 +210,25 @@ export function AppUIProvider({ children }) {
   const [isStorageHydrated, setIsStorageHydrated] = useState(false);
   const customerIdRef = useRef(null);
   const sessionRequestId = useRef(0);
+  const favouritesRefreshRequestId = useRef(0);
   const pendingAddressRef = useRef(null);
+  const favouritesRef = useRef([]);
+  const favouriteDataVersionRef = useRef(0);
+  const favouriteMutationQueueRef = useRef(Promise.resolve());
+  const pendingFavouriteIdentitiesRef = useRef(new Set());
+  const cartItemsRef = useRef([]);
+  const isStorageHydratedRef = useRef(false);
+
+  favouritesRef.current = favourites;
+  cartItemsRef.current = cartItems;
+  isStorageHydratedRef.current = isStorageHydrated;
+
+  const replaceFavourites = useCallback(nextFavourites => {
+    const uniqueFavourites = getUniqueFavourites(nextFavourites);
+    favouritesRef.current = uniqueFavourites;
+    setFavouritesState(uniqueFavourites);
+    return uniqueFavourites;
+  }, []);
 
   // ─── Load all persisted data ──────────────────────────────
   useEffect(() => {
@@ -146,13 +241,11 @@ export function AppUIProvider({ children }) {
           cartValue,
           savedPaymentsValue,
           ordersValue,
-          favouritesValue,
         ] = await Promise.all([
           AsyncStorage.getItem(CART_VISIBILITY_KEY),
           AsyncStorage.getItem(CART_KEY),
           AsyncStorage.getItem(SAVED_PAYMENTS_KEY),
           AsyncStorage.getItem(ORDERS_KEY),
-          AsyncStorage.getItem(FAVOURITES_KEY),
         ]);
         await Promise.all([
           AsyncStorage.removeItem(SELECTED_ADDRESS_KEY).catch(error =>
@@ -213,12 +306,6 @@ export function AppUIProvider({ children }) {
             setOrdersState(parsedOrders);
           }
         }
-        if (favouritesValue) {
-          const parsedFavourites = JSON.parse(favouritesValue);
-          if (Array.isArray(parsedFavourites)) {
-            setFavouritesState(getUniqueFavourites(parsedFavourites));
-          }
-        }
         setIsStorageHydrated(true);
       } catch (error) {
         console.warn('Unable to load FoodMitra app data:', error);
@@ -241,13 +328,22 @@ export function AppUIProvider({ children }) {
 
     const activateCustomer = async token => {
       const requestId = ++sessionRequestId.current;
+      favouriteDataVersionRef.current += 1;
+      const sessionFavoriteVersion = favouriteDataVersionRef.current;
+      const favoriteRefreshRequestId = ++favouritesRefreshRequestId.current;
       customerIdRef.current = null;
       setCustomerId(null);
+      replaceFavourites([]);
+      setIsFavouritesLoading(Boolean(token));
+      setFavouritesError('');
       setSelectedAddressState(null);
       setLocationCoordsState(null);
       setIsAddressReady(!token);
 
-      if (!token) return;
+      if (!token) {
+        setIsFavouritesLoading(false);
+        return;
+      }
 
       try {
         const profileResponse = await getCustomerProfile();
@@ -274,6 +370,46 @@ export function AppUIProvider({ children }) {
         const customerKey = String(id);
         customerIdRef.current = customerKey;
         setCustomerId(customerKey);
+
+        try {
+          const favoritesResponse = await getFavorites();
+          if (
+            mounted &&
+            requestId === sessionRequestId.current &&
+            favoriteRefreshRequestId === favouritesRefreshRequestId.current &&
+            sessionFavoriteVersion === favouriteDataVersionRef.current
+          ) {
+            const persisted = getConfirmedFavourites(favoritesResponse);
+            replaceFavourites(persisted);
+            setFavouritesError('');
+            AsyncStorage.setItem(
+              getUserStorageKey(FAVOURITES_KEY, customerKey),
+              JSON.stringify(persisted),
+            ).catch(error =>
+              console.warn('Unable to cache confirmed favorites:', error),
+            );
+          }
+        } catch (error) {
+          if (
+            mounted &&
+            requestId === sessionRequestId.current &&
+            favoriteRefreshRequestId === favouritesRefreshRequestId.current
+          ) {
+            setFavouritesError(getFavoriteErrorMessage(error, 'list'));
+            console.warn(
+              'Unable to refresh persisted favorites:',
+              error.response?.status || error.message,
+            );
+          }
+        } finally {
+          if (
+            mounted &&
+            requestId === sessionRequestId.current &&
+            favoriteRefreshRequestId === favouritesRefreshRequestId.current
+          ) {
+            setIsFavouritesLoading(false);
+          }
+        }
 
         let cachedAddress = null;
         if (storedAddress) {
@@ -384,7 +520,14 @@ export function AppUIProvider({ children }) {
         }
       } catch (error) {
         if (mounted && requestId === sessionRequestId.current) {
-          console.warn("Unable to load this customer's saved address:", error);
+          if (favoriteRefreshRequestId === favouritesRefreshRequestId.current) {
+            setIsFavouritesLoading(false);
+            setFavouritesError(getFavoriteErrorMessage(error, 'list'));
+          }
+          console.warn(
+            'Unable to load customer session data:',
+            error.response?.status || error.message,
+          );
         }
       } finally {
         if (mounted && requestId === sessionRequestId.current) {
@@ -401,7 +544,11 @@ export function AppUIProvider({ children }) {
       .then(activateCustomer)
       .catch(error => {
         console.warn('Unable to read customer session for address loading:', error);
-        if (mounted) setIsAddressReady(true);
+        if (mounted) {
+          setIsAddressReady(true);
+          setIsFavouritesLoading(false);
+          setFavouritesError(getFavoriteErrorMessage(error, 'list'));
+        }
       });
 
     return () => {
@@ -409,7 +556,7 @@ export function AppUIProvider({ children }) {
       sessionRequestId.current += 1;
       unsubscribe();
     };
-  }, []);
+  }, [replaceFavourites]);
 
   // ─── Persist cart items whenever they change ──────────────
   useEffect(() => {
@@ -421,8 +568,11 @@ export function AppUIProvider({ children }) {
 
   useEffect(() => {
     if (!isStorageHydrated) return;
-    AsyncStorage.setItem(FAVOURITES_KEY, JSON.stringify(favourites)).catch(
-      error => console.warn('Unable to save favourites:', error),
+    const activeCustomerId = customerIdRef.current;
+    if (!activeCustomerId) return;
+    const key = getUserStorageKey(FAVOURITES_KEY, activeCustomerId);
+    AsyncStorage.setItem(key, JSON.stringify(favourites)).catch(error =>
+      console.warn('Unable to save favourites:', error),
     );
   }, [favourites, isStorageHydrated]);
 
@@ -502,23 +652,41 @@ export function AppUIProvider({ children }) {
     }
   }, []);
 
-  const addToCart = useCallback(item => {
-    if (!item?.id) return;
-    setCartItems(current => {
+  const addToCart = useCallback(
+    (item, options = {}) => {
+      if (!item?.id) return;
+      const itemName = item?.name || 'Item';
       const identity = getCartItemIdentity(item);
-      const existing = current.find(
+      const isNewItem = !cartItemsRef.current.some(
         cartItem => getCartItemIdentity(cartItem) === identity,
       );
-      if (existing) {
-        return current.map(cartItem =>
-          getCartItemIdentity(cartItem) === identity
-            ? { ...cartItem, quantity: Number(cartItem.quantity || 0) + 1 }
-            : cartItem,
+      setCartItems(current => {
+        const existing = current.find(
+          cartItem => getCartItemIdentity(cartItem) === identity,
+        );
+        if (existing) {
+          return current.map(cartItem =>
+            getCartItemIdentity(cartItem) === identity
+              ? { ...cartItem, quantity: Number(cartItem.quantity || 0) + 1 }
+              : cartItem,
+          );
+        }
+        return [...current, { ...item, quantity: Number(item.quantity || 1) }];
+      });
+      if (!options?.silent) {
+        showSuccess(
+          isNewItem ? 'Added to cart' : 'Cart updated',
+          itemName,
+          {
+            icon: 'bag-check',
+            dedupeKey: `cart:${item.id}`,
+            duration: 2000,
+          },
         );
       }
-      return [...current, { ...item, quantity: Number(item.quantity || 1) }];
-    });
-  }, []);
+    },
+    [showSuccess],
+  );
 
   const decreaseCartItem = useCallback(itemOrId => {
     const identity =
@@ -536,78 +704,240 @@ export function AppUIProvider({ children }) {
     );
   }, []);
 
-  const removeFromCart = useCallback(itemOrId => {
-    const identity =
-      typeof itemOrId === 'object' ? getCartItemIdentity(itemOrId) : null;
-    setCartItems(current =>
-      current.filter(item =>
-        identity
-          ? getCartItemIdentity(item) !== identity
-          : item.id !== itemOrId,
-      ),
-    );
-  }, []);
+  const removeFromCart = useCallback(
+    (itemOrId, options = {}) => {
+      const identity =
+        typeof itemOrId === 'object' ? getCartItemIdentity(itemOrId) : null;
+      const itemName =
+        typeof itemOrId === 'object' ? itemOrId?.name || 'Item' : 'Item';
+      setCartItems(current =>
+        current.filter(item =>
+          identity
+            ? getCartItemIdentity(item) !== identity
+            : item.id !== itemOrId,
+        ),
+      );
+      if (!options?.silent) {
+        showInfo('Removed from cart', itemName, {
+          icon: 'trash-outline',
+          dedupeKey: `cart-remove:${identity || itemOrId}`,
+          duration: 2000,
+        });
+      }
+    },
+    [showInfo],
+  );
 
   const clearCart = useCallback(() => {
     setCartItems([]);
   }, []);
 
-  const setFavourites = useCallback(updater => {
-    setFavouritesState(current => {
-      const nextFavourites =
-        typeof updater === 'function' ? updater(current) : updater;
-      return Array.isArray(nextFavourites)
-        ? getUniqueFavourites(nextFavourites)
-        : current;
-    });
-  }, []);
-
   const toggleFavourite = useCallback(
-    item => {
-      if (!item?.id && !item?._id) return;
+    (item, { suppressFeedback = false } = {}) => {
+      if (!item?.id && !item?._id) {
+        return Promise.resolve({ success: false });
+      }
       const itemId = String(item.id || item._id);
       const identity = getFavouriteItemIdentity({ ...item, id: itemId });
-      setFavourites(current => {
-        const exists = current.some(
-          favourite => {
-            const favouriteId = String(favourite.id || favourite._id || '');
-            const favouriteIdentity = getFavouriteItemIdentity(favourite);
-            return (
-              favouriteIdentity === identity ||
-              (favouriteId === itemId &&
-                !favourite.vendorId &&
-                !favourite.vendor &&
-                !favourite.tiffinHouse)
+      const itemName = item?.name || item?.title || 'Dish';
+      if (pendingFavouriteIdentitiesRef.current.has(identity)) {
+        return Promise.resolve({ success: false, duplicate: true });
+      }
+
+      const matchesItem = favourite => {
+        return getFavouriteItemIdentity(favourite) === identity;
+      };
+
+      const vendorType =
+        item.vendorType ||
+        item.vendor?.vendorType ||
+        (item.tiffinHouse ? 'tiffinHouse' : 'vendor');
+      const vendorId =
+        item.vendorId ||
+        (typeof item.vendor === 'object'
+          ? item.vendor?._id || item.vendor?.id
+          : item.vendor) ||
+        (typeof item.tiffinHouse === 'object'
+          ? item.tiffinHouse?._id || item.tiffinHouse?.id
+          : item.tiffinHouse);
+      pendingFavouriteIdentitiesRef.current.add(identity);
+      const mutate = async () => {
+        try {
+          const token = await getCustomerToken();
+          if (!token) {
+            const error = new Error('Authentication is required.');
+            error.code = 'AUTH_REQUIRED';
+            throw error;
+          }
+
+          const exists = favouritesRef.current.some(matchesItem);
+          const favoriteType = item.favoriteType || 'dish';
+          const action = exists ? 'remove' : 'add';
+          if (favoriteDiagnosticsEnabled) {
+            console.info('[Favorites] button action', {
+              action,
+              itemId,
+              vendorId: vendorId ? String(vendorId) : undefined,
+              vendorType,
+              favoriteType,
+            });
+          }
+          const response = exists
+            ? await removeFavorite(itemId, { vendorType, favoriteType })
+            : await addFavorite({
+                itemId,
+                vendorType,
+                favoriteType,
+                ...(vendorId ? { vendorId } : {}),
+              });
+          const confirmed = getConfirmedFavourites(response);
+          const itemIsPresent = confirmed.some(matchesItem);
+          if (exists === itemIsPresent) {
+            throw new Error(
+              exists
+                ? 'Favorites service did not confirm removal.'
+                : 'Favorites service did not confirm the saved item.',
             );
-          },
-        );
-        if (exists) {
-          return current.filter(
-            favourite => {
-              const favouriteId = String(favourite.id || favourite._id || '');
-              const favouriteIdentity = getFavouriteItemIdentity(favourite);
-              return !(
-                favouriteIdentity === identity ||
-                (favouriteId === itemId &&
-                  !favourite.vendorId &&
-                !favourite.vendor &&
-                !favourite.tiffinHouse)
-              );
-            },
+          }
+          if ((await getCustomerToken()) !== token) {
+            return { success: false, stale: true };
+          }
+
+          favouriteDataVersionRef.current += 1;
+          favouritesRefreshRequestId.current += 1;
+          replaceFavourites(confirmed);
+          setFavouritesError('');
+          const activeCustomerId = customerIdRef.current;
+          if (isStorageHydratedRef.current && activeCustomerId) {
+            AsyncStorage.setItem(
+              getUserStorageKey(FAVOURITES_KEY, activeCustomerId),
+              JSON.stringify(confirmed),
+            ).catch(error =>
+              console.warn('Unable to cache confirmed favorites:', error),
+            );
+          }
+
+          if (!suppressFeedback) {
+            if (exists) {
+              showInfo('Removed from favorites', itemName, {
+                icon: 'heart-dislike-outline',
+                dedupeKey: `fav-rem:${identity}`,
+                duration: 2200,
+              });
+            } else {
+              showSuccess('Added to your favorites ❤️', itemName, {
+                icon: 'heart',
+                dedupeKey: `fav-add:${identity}`,
+                duration: 2400,
+              });
+            }
+          }
+          return { success: true, added: !exists, itemName };
+        } catch (error) {
+          if (error.code !== 'AUTH_REQUIRED') {
+            console.warn('Unable to update favorites:', error.response?.status || error.message);
+          }
+          showError(
+            'Could not update favorites',
+            error.code === 'AUTH_REQUIRED'
+              ? 'Sign in to save or remove favorites.'
+              : getFavoriteErrorMessage(error),
+            { dedupeKey: `fav-err:${identity}` },
           );
+          return { success: false, error };
         }
-        return [
-          {
-            ...item,
-            id: itemId,
-            savedAt: new Date().toISOString(),
-          },
-          ...current,
-        ];
+      };
+
+      const queuedMutation = favouriteMutationQueueRef.current.then(
+        mutate,
+        mutate,
+      );
+      favouriteMutationQueueRef.current = queuedMutation.catch(() => {});
+      return queuedMutation.finally(() => {
+        pendingFavouriteIdentitiesRef.current.delete(identity);
       });
     },
-    [setFavourites],
+    [replaceFavourites, showError, showInfo, showSuccess],
   );
+
+  const refreshFavourites = useCallback(async () => {
+    let token;
+    try {
+      token = await getCustomerToken();
+    } catch (error) {
+      setFavouritesError('Favorites could not be refreshed. Please try again.');
+      console.warn(
+        'Unable to read customer session for favorite refresh:',
+        error.message,
+      );
+      return { success: false, error };
+    }
+
+    const activeCustomerId = customerIdRef.current;
+    if (!token || !activeCustomerId) {
+      setFavouritesError('Sign in to view your favorites.');
+      return { success: false };
+    }
+
+    const requestId = ++favouritesRefreshRequestId.current;
+    const dataVersion = favouriteDataVersionRef.current;
+    setIsFavouritesLoading(true);
+    setFavouritesError('');
+
+    const isCurrentRequest = () =>
+      requestId === favouritesRefreshRequestId.current &&
+      dataVersion === favouriteDataVersionRef.current &&
+      customerIdRef.current === activeCustomerId;
+
+    try {
+      const response = await getFavorites();
+      if (!isCurrentRequest() || (await getCustomerToken()) !== token) {
+        return { success: false, stale: true };
+      }
+
+      const confirmed = getConfirmedFavourites(response);
+      replaceFavourites(confirmed);
+      setFavouritesError('');
+      AsyncStorage.setItem(
+        getUserStorageKey(FAVOURITES_KEY, activeCustomerId),
+        JSON.stringify(confirmed),
+      ).catch(error =>
+        console.warn('Unable to cache confirmed favorites:', error),
+      );
+      return { success: true };
+    } catch (error) {
+      const currentToken = await getCustomerToken().catch(() => null);
+      if (isCurrentRequest() && currentToken === token) {
+        setFavouritesError(getFavoriteErrorMessage(error, 'list'));
+        console.warn(
+          'Unable to refresh favorites:',
+          error.response?.status || error.message,
+        );
+      }
+      return { success: false, error };
+    } finally {
+      if (requestId === favouritesRefreshRequestId.current) {
+        setIsFavouritesLoading(false);
+      }
+    }
+  }, [replaceFavourites]);
+
+  const clearFavourites = useCallback(async () => {
+    let removedCount = 0;
+    for (const favourite of [...favouritesRef.current]) {
+      const result = await toggleFavourite(favourite, {
+        suppressFeedback: true,
+      });
+      if (!result.success) {
+        return { success: false, removedCount };
+      }
+      removedCount += 1;
+    }
+    if (removedCount > 0) {
+      showInfo('Favourites cleared', 'All saved items were removed.');
+    }
+    return { success: true, removedCount };
+  }, [showInfo, toggleFavourite]);
 
   const isFavourite = useCallback(
     itemOrId => {
@@ -805,8 +1135,11 @@ export function AppUIProvider({ children }) {
       clearCart,
 
       favourites,
-      setFavourites,
+      isFavouritesLoading,
+      favouritesError,
+      refreshFavourites,
       toggleFavourite,
+      clearFavourites,
       isFavourite,
 
       savedPayments,
@@ -841,8 +1174,11 @@ export function AppUIProvider({ children }) {
       removeFromCart,
       clearCart,
       favourites,
-      setFavourites,
+      isFavouritesLoading,
+      favouritesError,
+      refreshFavourites,
       toggleFavourite,
+      clearFavourites,
       isFavourite,
       savedPayments,
       setSavedPayments,

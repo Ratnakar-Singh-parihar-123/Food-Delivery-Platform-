@@ -1,10 +1,10 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, Alert, Image, PermissionsAndroid, Platform, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import Icon from 'react-native-vector-icons/Ionicons';
 import Geolocation from 'react-native-geolocation-service';
 import {Asset} from 'react-native-image-picker';
 import {useAuth} from '../../auth/AuthContext';
-import {vendorAuthApi, vendorStoreApi, vendorApi} from '../../api/vendorApi';
+import {vendorAuthApi, vendorStoreApi, vendorApi, vendorServiceAreaApi} from '../../api/vendorApi';
 import {removeVendorPushToken} from '../../services/realtime';
 import {resolveOrderItemImage} from '../../utils/orderPresentation';
 import {ImagePickerSheet} from '../../components/ImagePickerSheet';
@@ -68,6 +68,15 @@ export default function ProfileScreen({navigation}: any) {
   const [imageUploading, setImageUploading] = useState(false);
   const [imagePickerVisible, setImagePickerVisible] = useState(false);
   const [profileImageDraft, setProfileImageDraft] = useState<Asset | null>(null);
+  const [serviceAreaRequests, setServiceAreaRequests] = useState<any[]>([]);
+  const [serviceAreaLoading, setServiceAreaLoading] = useState(false);
+  const [serviceAreaError, setServiceAreaError] = useState('');
+  const [serviceAreaForm, setServiceAreaForm] = useState({
+    name: '',
+    radiusMetres: '5000',
+    pinCodes: '',
+    localities: '',
+  });
 
   useEffect(() => {
     setOnline(Boolean(vendor?.isOnline));
@@ -95,6 +104,60 @@ export default function ProfileScreen({navigation}: any) {
       isClosed: Boolean(storedTimings.find((item: any) => item.day === day)?.isClosed),
     })));
   }, [vendor]);
+
+  const loadServiceAreaRequests = useCallback(async () => {
+    setServiceAreaLoading(true);
+    setServiceAreaError('');
+    try {
+      const result = await vendorServiceAreaApi.list();
+      setServiceAreaRequests(result?.requests || []);
+    } catch (error: any) {
+      setServiceAreaError(error?.message || 'Unable to load service-area requests.');
+    } finally {
+      setServiceAreaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadServiceAreaRequests();
+  }, [loadServiceAreaRequests]);
+
+  const submitServiceAreaRequest = async () => {
+    const radiusMetres = Number(serviceAreaForm.radiusMetres);
+    if (!serviceAreaForm.name.trim()) {
+      Alert.alert('Service area name required', 'Enter a name for this coverage area.');
+      return;
+    }
+    if (!Number.isSafeInteger(radiusMetres) || radiusMetres < 100 || radiusMetres > 50000) {
+      Alert.alert('Invalid radius', 'Radius must be between 100 metres and 50 kilometres.');
+      return;
+    }
+    if (!coordinates) {
+      Alert.alert('Business location required', 'Save your business coordinates before submitting a request.');
+      return;
+    }
+    try {
+      await vendorServiceAreaApi.submit({
+        name: serviceAreaForm.name.trim(),
+        latitude: coordinates.latitude,
+        longitude: coordinates.longitude,
+        radiusMetres,
+        pinCodes: serviceAreaForm.pinCodes
+          .split(',')
+          .map((value: string) => value.trim())
+          .filter(Boolean),
+        localities: serviceAreaForm.localities
+          .split(',')
+          .map((value: string) => value.trim())
+          .filter(Boolean),
+      });
+      setServiceAreaForm({name: '', radiusMetres: '5000', pinCodes: '', localities: ''});
+      Alert.alert('Request submitted', 'Your service-area request is pending Admin review.');
+      await loadServiceAreaRequests();
+    } catch (error: any) {
+      Alert.alert('Unable to submit', error?.message || 'The server rejected this request.');
+    }
+  };
 
   const runSave = async (key: string, operation: () => Promise<unknown>) => {
     setSaving(key);
@@ -446,7 +509,40 @@ export default function ProfileScreen({navigation}: any) {
           pincode: address.pincode || address.postalCode || '',
           ...(coordinates ? {latitude: coordinates.latitude, longitude: coordinates.longitude} : {}),
         }))} />
-        <Text style={styles.note}>Service-area configuration is not available in the current vendor API.</Text>
+      </Surface>
+
+      <SectionHeading title="Service areas" />
+      <Surface style={styles.card}>
+        <Text style={styles.note}>Submit a radius for your saved business location. Platform restrictions always take priority.</Text>
+        <Field label="Area name" value={serviceAreaForm.name} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, name: value})} />
+        <Field label="Radius metres" value={serviceAreaForm.radiusMetres} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, radiusMetres: value.replace(/\D/g, '')})} keyboardType="number-pad" />
+        <Field label="PIN codes (comma separated)" value={serviceAreaForm.pinCodes} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, pinCodes: value})} keyboardType="number-pad" />
+        <Field label="Localities (comma separated)" value={serviceAreaForm.localities} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, localities: value})} />
+        <ActionButton title="Submit for Admin review" onPress={submitServiceAreaRequest} />
+        {serviceAreaLoading ? (
+          <ActivityIndicator style={{marginTop: spacing.md}} color={colors.brand} />
+        ) : serviceAreaError ? (
+          <View style={styles.errorBox}>
+            <Text style={styles.error}>{serviceAreaError}</Text>
+            <TouchableOpacity onPress={loadServiceAreaRequests}><Text style={styles.linkText}>Retry</Text></TouchableOpacity>
+          </View>
+        ) : serviceAreaRequests.length ? (
+          <View style={styles.requestList}>
+            {serviceAreaRequests.map((request: any) => (
+              <View key={request._id} style={styles.requestRow}>
+                <View style={{flex: 1}}>
+                  <Text style={styles.rowTitle}>{request.name}</Text>
+                  <Text style={styles.rowMeta}>{(Number(request.radiusMetres || 0) / 1000).toFixed(1)} km · {request.status}</Text>
+                  {request.status === 'rejected' && !!request.rejectionReason ? (
+                    <Text style={[styles.rowMeta, {color: colors.danger}]}>Reason: {request.rejectionReason}</Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.emptyText}>No service-area requests submitted yet.</Text>
+        )}
       </Surface>
 
       <SectionHeading title="Opening hours" />
@@ -551,4 +647,10 @@ const styles = StyleSheet.create({
   timeDash: {color: colors.textSecondary},
   closed: {color: colors.textTertiary, fontWeight: '700', paddingRight: spacing.lg},
   activity: {marginTop: spacing.sm},
+  requestList: {borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth, marginTop: spacing.sm},
+  requestRow: {borderBottomColor: colors.line, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: spacing.sm},
+  errorBox: {backgroundColor: colors.dangerSoft, borderRadius: radii.sm, marginTop: spacing.sm, padding: spacing.sm},
+  error: {color: colors.danger, fontSize: 12},
+  linkText: {color: colors.brand, fontSize: 12, fontWeight: '900', marginTop: 6},
+  emptyText: {color: colors.textSecondary, fontSize: 12, marginTop: spacing.sm, textAlign: 'center'},
 });

@@ -6,6 +6,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 
 import ScreenHeader from '../../components/ScreenHeader';
 import SettingRow from '../../components/SettingRow';
+import { FadeInView } from '../../components/common/MotionPrimitives';
 import { useAppUI } from '../../context/AppUIContext';
 import { useAppTheme } from '../../theme/ThemeContext';
 
@@ -57,7 +58,7 @@ export default function SettingsScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
       >
         <AppText style={styles.sectionTitle}>App preferences</AppText>
-        <View style={styles.card}>
+        <FadeInView duration={360} distance={12} style={styles.card}>
           <SettingRow
             icon="cart-outline"
             label="Floating cart bar"
@@ -90,7 +91,7 @@ export default function SettingsScreen({ navigation }) {
               )
             }
           />
-        </View>
+        </FadeInView>
 
         <View style={styles.footerContainer}>
           <AppText style={styles.versionText}>FoodMitra</AppText>
