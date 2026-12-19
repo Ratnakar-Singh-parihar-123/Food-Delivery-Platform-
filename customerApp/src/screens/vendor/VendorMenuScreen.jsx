@@ -28,6 +28,7 @@ import DietaryBadge from '../../components/DietaryBadge';
 import HeartButton from '../../components/common/HeartButton';
 import QuantityStepper from '../../components/QuantityStepper';
 import EmptyState from '../../components/EmptyState';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 import FloatingCartBar from '../FloatingCartBar';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { SOCKET_BASE } from '../../config/api';
@@ -591,9 +592,30 @@ export default function VendorMenuScreen({ navigation, route }) {
           </AppText>
           <View style={{ width: 36 }} />
         </View>
-        <View style={styles.loaderContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <AppText style={styles.loadingText}>Loading menu...</AppText>
+        <View style={{ padding: 16, gap: 14 }}>
+          <SkeletonBox height={116} radius={18} />
+          <SkeletonBox width="55%" height={18} radius={8} />
+          {[0, 1, 2, 3].map(item => (
+            <View
+              key={item}
+              style={{
+                flexDirection: 'row',
+                padding: 14,
+                borderRadius: 16,
+                backgroundColor: COLORS.surface,
+                borderWidth: 1,
+                borderColor: COLORS.borderLight,
+                gap: 12,
+              }}
+            >
+              <View style={{ flex: 1, gap: 8 }}>
+                <SkeletonBox width="70%" height={14} radius={6} />
+                <SkeletonBox width="90%" height={11} radius={6} />
+                <SkeletonBox width="35%" height={13} radius={6} />
+              </View>
+              <SkeletonBox width={84} height={84} radius={14} />
+            </View>
+          ))}
         </View>
       </SafeAreaView>
     );

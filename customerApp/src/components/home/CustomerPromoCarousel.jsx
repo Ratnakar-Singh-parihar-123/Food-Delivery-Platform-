@@ -24,9 +24,9 @@ import { mapCustomerBanners } from '../../data/customerHomePromos';
 import { hasBannerCta } from '../../utils/bannerDestination';
 
 const HORIZONTAL_GUTTER = 16;
-const ACTIVE_DOT_WIDTH = 20;
+const ACTIVE_DOT_WIDTH = 22;
 const INACTIVE_DOT_WIDTH = 6;
-const AUTOPLAY_DELAY = 4000;
+const AUTOPLAY_DELAY = 4200;
 const SCROLL_SETTLE_DELAY = 400;
 
 const resolveImageSource = image => {
@@ -61,8 +61,8 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
   const isFocused = useIsFocused();
   const carouselWidth = Math.max(0, screenWidth - HORIZONTAL_GUTTER * 2);
   const bannerHeight = Math.max(
-    158,
-    Math.min(174, Math.round(carouselWidth * 0.43)),
+    164,
+    Math.min(182, Math.round(carouselWidth * 0.45)),
   );
   const [slides, setSlides] = useState([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -207,8 +207,7 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
 
     const timer = setTimeout(() => {
       const nextIndex = (activeIndex + 1) % slides.length;
-      const physicalIndex =
-        nextIndex === 0 ? slides.length + 1 : nextIndex + 1;
+      const physicalIndex = nextIndex === 0 ? slides.length + 1 : nextIndex + 1;
       const offset = physicalIndex * carouselWidth;
 
       activeIndexRef.current = nextIndex;
@@ -315,8 +314,8 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
             ) : null}
             {item.overlay !== false && (
               <LinearGradient
-                colors={['rgba(24,16,10,0.12)', 'rgba(24,16,10,0.78)']}
-                locations={[0.08, 1]}
+                colors={['rgba(18,12,8,0.10)', 'rgba(18,12,8,0.84)']}
+                locations={[0.05, 1]}
                 style={StyleSheet.absoluteFill}
                 pointerEvents="none"
               />
@@ -332,13 +331,11 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
                   </>
                 ) : (
                   <>
-                    <Ionicons
-                      name="image-outline"
-                      size={14}
-                      color="#FFFFFF"
-                    />
+                    <Ionicons name="image-outline" size={14} color="#FFFFFF" />
                     <AppText style={styles.imageStatusText}>
-                      {hasImageUrl ? 'Image could not load' : 'Image URL unavailable'}
+                      {hasImageUrl
+                        ? 'Image could not load'
+                        : 'Image URL unavailable'}
                     </AppText>
                     {hasImageUrl && (
                       <Pressable
@@ -374,7 +371,9 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
               {hasBannerCta(item) && (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${item.ctaLabel} for ${item.title || 'promotion'}`}
+                  accessibilityLabel={`${item.ctaLabel} for ${
+                    item.title || 'promotion'
+                  }`}
                   onPress={() => handlePromoPress(item)}
                   style={({ pressed }) => [
                     styles.cta,
@@ -490,7 +489,7 @@ export default function CustomerPromoCarousel({ onPromoPress }) {
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 14,
+    marginTop: 16,
     marginBottom: 4,
   },
   carousel: {
@@ -499,12 +498,12 @@ const styles = StyleSheet.create({
   statusCard: {
     minHeight: 62,
     marginHorizontal: HORIZONTAL_GUTTER,
-    marginTop: 10,
-    paddingHorizontal: 12,
+    marginTop: 12,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: 14,
+    borderRadius: 16,
     backgroundColor: '#FFF7EF',
     borderWidth: 1,
     borderColor: '#F4E3D4',
@@ -527,7 +526,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   slideShadow: {
-    borderRadius: 20,
+    borderRadius: 22,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.16,
@@ -537,8 +536,8 @@ const styles = StyleSheet.create({
   slide: {
     flex: 1,
     overflow: 'hidden',
-    borderRadius: 20,
-    backgroundColor: '#3B2114',
+    borderRadius: 22,
+    backgroundColor: '#2B180E',
     justifyContent: 'flex-end',
   },
   imageStatus: {
@@ -554,7 +553,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderRadius: 15,
-    backgroundColor: 'rgba(30,22,18,0.72)',
+    backgroundColor: 'rgba(30,22,18,0.75)',
   },
   imageStatusText: {
     color: '#FFFFFF',
@@ -576,11 +575,11 @@ const styles = StyleSheet.create({
   brandPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
     marginBottom: 7,
     borderRadius: 12,
-    backgroundColor: 'rgba(255,107,0,0.94)',
+    backgroundColor: 'rgba(255,107,0,0.95)',
   },
   brandDot: {
     width: 5,
@@ -592,16 +591,17 @@ const styles = StyleSheet.create({
   brandText: {
     color: '#FFFFFF',
     fontSize: 9,
-    fontWeight: '800',
-    letterSpacing: 0.7,
+    fontWeight: '900',
+    letterSpacing: 0.75,
   },
   title: {
-    maxWidth: '90%',
+    maxWidth: '92%',
     color: '#FFFFFF',
     fontSize: 21,
     lineHeight: 25,
-    fontWeight: '800',
-    textShadowColor: 'rgba(0,0,0,0.42)',
+    fontWeight: '900',
+    letterSpacing: -0.3,
+    textShadowColor: 'rgba(0,0,0,0.45)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 4,
   },
@@ -612,7 +612,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '500',
-    textShadowColor: 'rgba(0,0,0,0.42)',
+    textShadowColor: 'rgba(0,0,0,0.4)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
@@ -621,13 +621,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 7,
     marginTop: 10,
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 14,
     backgroundColor: '#FF6B00',
   },
+  ctaText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
+  },
   ctaPressed: {
-    opacity: 0.82,
+    opacity: 0.85,
     transform: [{ scale: 0.98 }],
   },
   pagination: {

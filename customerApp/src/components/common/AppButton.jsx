@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import Ionicons from '@react-native-vector-icons/ionicons';
+import LinearGradient from 'react-native-linear-gradient';
 import AppText from './AppText';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { RADII, SPACING } from '../../theme/theme';
@@ -31,9 +32,10 @@ export default function AppButton({
   textStyle,
   accessibilityLabel,
 }) {
-  const { colors } = useAppTheme();
+  const { colors, gradients } = useAppTheme();
   const scale = useRef(new Animated.Value(1)).current;
   const isDisabled = disabled || loading;
+  const isPrimaryGradient = variant === 'primary';
 
   const sizeConfig = SIZE_MAP[size] || SIZE_MAP.md;
 
@@ -124,16 +126,71 @@ export default function AppButton({
           styles.button,
           {
             minHeight: sizeConfig.height,
-            paddingHorizontal: sizeConfig.paddingHorizontal,
+            paddingHorizontal: isPrimaryGradient ? 0 : sizeConfig.paddingHorizontal,
             borderRadius: sizeConfig.radius,
-            backgroundColor: variantStyle.bg,
+            backgroundColor: isPrimaryGradient ? 'transparent' : variantStyle.bg,
             borderColor: variantStyle.border,
             borderWidth: variantStyle.borderWidth,
-            opacity: isDisabled ? 0.55 : pressed ? 0.9 : 1,
+            opacity: isDisabled ? 0.55 : pressed ? 0.92 : 1,
+            overflow: 'hidden',
+          },
+          isPrimaryGradient && !isDisabled && {
+            shadowColor: colors.primaryShadow || colors.primary,
+            shadowOffset: { width: 0, height: 6 },
+            shadowOpacity: 0.24,
+            shadowRadius: 12,
+            elevation: 5,
           },
         ]}
       >
-        {loading ? (
+        {isPrimaryGradient ? (
+          <LinearGradient
+            colors={gradients?.primary || [colors.primary, colors.primaryDark || colors.primary]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={[
+              styles.gradientFill,
+              {
+                minHeight: sizeConfig.height,
+                paddingHorizontal: sizeConfig.paddingHorizontal,
+                borderRadius: sizeConfig.radius,
+              },
+            ]}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={variantStyle.text} />
+            ) : (
+              <View style={styles.content}>
+                {leftIcon ? (
+                  <Ionicons
+                    name={leftIcon}
+                    size={sizeConfig.iconSize}
+                    color={variantStyle.text}
+                    style={styles.leftIcon}
+                  />
+                ) : null}
+                <AppText
+                  numberOfLines={1}
+                  style={[
+                    styles.label,
+                    { fontSize: sizeConfig.fontSize, color: variantStyle.text },
+                    textStyle,
+                  ]}
+                >
+                  {title}
+                </AppText>
+                {rightIcon ? (
+                  <Ionicons
+                    name={rightIcon}
+                    size={sizeConfig.iconSize}
+                    color={variantStyle.text}
+                    style={styles.rightIcon}
+                  />
+                ) : null}
+              </View>
+            )}
+          </LinearGradient>
+        ) : loading ? (
           <ActivityIndicator size="small" color={variantStyle.text} />
         ) : (
           <View style={styles.content}>
@@ -175,6 +232,11 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   button: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gradientFill: {
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },

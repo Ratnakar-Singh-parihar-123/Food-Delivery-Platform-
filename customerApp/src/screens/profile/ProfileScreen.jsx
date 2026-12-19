@@ -22,6 +22,7 @@ import { useAppTheme } from '../../theme/ThemeContext';
 import { useNotificationBadge } from '../../context/NotificationBadgeContext';
 import { useFeedback } from '../../context/FeedbackContext';
 import ConfirmationSheet from '../../components/common/ConfirmationSheet';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 import {
   FadeInView,
   ScalePressable,
@@ -269,8 +270,15 @@ export default function ProfileScreen({ navigation }) {
           barStyle={isDark ? 'light-content' : 'dark-content'}
           backgroundColor={colors.background}
         />
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <ActivityIndicator size="large" color={colors.primary} />
+        <View style={{ padding: 16, gap: 16 }}>
+          <SkeletonBox height={132} radius={24} />
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {[0, 1, 2, 3].map(i => (
+              <SkeletonBox key={i} width="23%" height={76} radius={16} />
+            ))}
+          </View>
+          <SkeletonBox height={160} radius={20} />
+          <SkeletonBox height={160} radius={20} />
         </View>
       </SafeAreaView>
     );

@@ -13,6 +13,8 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppText from '../components/common/AppText';
 import ScreenHeader from '../components/ScreenHeader';
+import EmptyState from '../components/EmptyState';
+import { SkeletonBox } from '../components/common/SkeletonBox';
 import {
   cancelTableBooking,
   getMyTableBookings,
@@ -119,39 +121,27 @@ export default function MyTableBookingsScreen({ navigation }) {
         showsVerticalScrollIndicator={false}
       >
         {loading ? (
-          <View style={styles.state}>
-            <ActivityIndicator size="large" color={colors.primary} />
-            <AppText style={styles.stateText}>Loading reservations…</AppText>
+          <View style={{ gap: 12 }}>
+            {[0, 1, 2].map(item => (
+              <SkeletonBox key={item} height={138} radius={18} />
+            ))}
           </View>
         ) : error ? (
-          <View style={styles.state}>
-            <Ionicons name="alert-circle-outline" size={30} color={colors.danger} />
-            <AppText style={styles.errorText}>{error}</AppText>
-            <Pressable onPress={() => loadBookings()} style={styles.retryButton}>
-              <AppText style={styles.retryText}>Try again</AppText>
-            </Pressable>
-          </View>
+          <EmptyState
+            icon="cloud-offline-outline"
+            title="Could not load reservations"
+            subtitle={error}
+            actionLabel="Try again"
+            onAction={() => loadBookings()}
+          />
         ) : bookings.length === 0 ? (
-          <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <Ionicons
-                name="restaurant-outline"
-                size={30}
-                color={colors.primary}
-              />
-            </View>
-            <AppText style={styles.emptyTitle}>No reservations yet</AppText>
-            <AppText style={styles.emptySubtitle}>
-              When you reserve a table at a participating restaurant, it will
-              appear here.
-            </AppText>
-            <Pressable
-              onPress={() => navigation.navigate('MainTabs', { screen: 'Home' })}
-              style={styles.browseButton}
-            >
-              <AppText style={styles.browseText}>Explore restaurants</AppText>
-            </Pressable>
-          </View>
+          <EmptyState
+            icon="restaurant-outline"
+            title="No reservations yet"
+            subtitle="When you reserve a table at a participating restaurant, it will appear here."
+            actionLabel="Explore restaurants"
+            onAction={() => navigation.navigate('MainTabs', { screen: 'Home' })}
+          />
         ) : (
           <>
             {bookings.map(booking => {

@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 
 import {
   registerCustomer,
@@ -49,6 +50,27 @@ import {
   registerCustomerPushToken,
   removeCustomerPushToken,
 } from "../controllers/notificationController.js";
+import { queryFoodAssistant } from "../controllers/foodAssistantController.js";
+
+const parsedFoodAssistantLimit = Number.parseInt(
+  String(process.env.FOOD_ASSISTANT_RATE_LIMIT_MAX || "30"),
+  10,
+);
+const foodAssistantLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit:
+    Number.isFinite(parsedFoodAssistantLimit) && parsedFoodAssistantLimit > 0
+      ? parsedFoodAssistantLimit
+      : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    req.customer?._id ? `customer:${req.customer._id}` : "customer:anonymous",
+  message: {
+    success: false,
+    message: "Too many Food Guide requests. Please try again later.",
+  },
+});
 
 const router = express.Router();
 
@@ -132,6 +154,7 @@ router.get("/favorites", getFavourites);
 router.post("/favorites", addFavourite);
 router.delete("/favorites/:itemId", removeFavourite);
 router.get("/popular/foods/nearby", getNearbyPopularFoods);
+router.post("/food-assistant", foodAssistantLimiter, queryFoodAssistant);
 
 // ─── Address routes ──────────────────────────────────────
 router.get("/addresses", getAddresses);

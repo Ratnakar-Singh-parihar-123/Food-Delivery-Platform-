@@ -11,6 +11,7 @@ import Geolocation from '@react-native-community/geolocation';
 import { PERMISSIONS, request, check, RESULTS } from 'react-native-permissions';
 
 import ScreenHeader from '../../components/ScreenHeader';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 import {
   getAddresses,
   addAddress,
@@ -757,10 +758,10 @@ export default function AddressesScreen({ navigation, route }) {
           title="Saved addresses"
           subtitle="Loading your addresses..."
         />
-        <View
-          style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}
-        >
-          <ActivityIndicator size="large" color={COLORS.primary} />
+        <View style={{ padding: 16, gap: 12 }}>
+          {[0, 1, 2].map(item => (
+            <SkeletonBox key={item} height={116} radius={18} />
+          ))}
         </View>
       </SafeAreaView>
     );

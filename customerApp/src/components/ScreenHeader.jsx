@@ -10,11 +10,13 @@ export default function ScreenHeader({
   subtitle,
   rightIcon,
   onRightPress,
+  rightComponent,
+  transparent = false,
 }) {
   const { colors } = useAppTheme();
   const styles = useMemo(
-    () => createStyles(colors),
-    [colors],
+    () => createStyles(colors, transparent),
+    [colors, transparent],
   );
 
   return (
@@ -26,7 +28,7 @@ export default function ScreenHeader({
         style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       >
-        <Ionicons name="arrow-back" size={20} color={colors.primary} />
+        <Ionicons name="arrow-back" size={20} color={colors.title} />
       </Pressable>
 
       <View style={styles.content}>
@@ -40,7 +42,7 @@ export default function ScreenHeader({
         ) : null}
       </View>
 
-      {rightIcon ? (
+      {rightComponent || (rightIcon ? (
         <Pressable
           accessibilityRole="button"
           onPress={onRightPress}
@@ -51,28 +53,28 @@ export default function ScreenHeader({
         </Pressable>
       ) : (
         <View style={styles.placeholder} />
-      )}
+      ))}
     </View>
   );
 }
 
-const createStyles = colors =>
+const createStyles = (colors, transparent) =>
   StyleSheet.create({
     header: {
-      minHeight: 72,
-      paddingHorizontal: 18,
-      paddingTop: 10,
-      paddingBottom: 12,
+      minHeight: 64,
+      paddingHorizontal: 16,
+      paddingTop: 8,
+      paddingBottom: 10,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: colors.background,
-      borderBottomWidth: StyleSheet.hairlineWidth,
+      backgroundColor: transparent ? 'transparent' : colors.background,
+      borderBottomWidth: transparent ? 0 : StyleSheet.hairlineWidth,
       borderBottomColor: colors.borderLight,
     },
     button: {
-      width: 42,
-      height: 42,
-      borderRadius: 14,
+      width: 40,
+      height: 40,
+      borderRadius: 13,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: colors.surface,
@@ -89,7 +91,7 @@ const createStyles = colors =>
       opacity: 0.85,
     },
     placeholder: {
-      width: 42,
+      width: 40,
     },
     content: {
       flex: 1,
@@ -97,9 +99,9 @@ const createStyles = colors =>
     },
     title: {
       color: colors.title,
-      fontSize: 20,
+      fontSize: 19,
       fontWeight: '800',
-      letterSpacing: -0.45,
+      letterSpacing: -0.4,
     },
     subtitle: {
       marginTop: 2,

@@ -170,7 +170,11 @@ export default function HomeSearchResults({
       {categories.length === 0 && items.length === 0 && vendors.length === 0 ? (
         <EmptyState
           icon="search-outline"
-          title={vegFilterEnabled ? 'No dishes marked vegetarian' : 'No matching food found'}
+          title={
+            vegFilterEnabled
+              ? 'No dishes marked vegetarian'
+              : 'No matching food found'
+          }
           subtitle={
             vegFilterEnabled
               ? 'Try another search or turn off the veg filter to see unclassified and other dishes.'
@@ -201,10 +205,7 @@ export default function HomeSearchResults({
               )?.quantity || 0;
             const isVeg = getFoodIsVegetarian(item);
             return (
-              <View
-                key={itemId}
-                style={styles.searchItemRow}
-              >
+              <View key={itemId} style={styles.searchItemRow}>
                 <SearchFoodImage item={item} styles={styles} />
                 <View style={styles.searchItemLeft}>
                   <View style={styles.searchItemNameRow}>

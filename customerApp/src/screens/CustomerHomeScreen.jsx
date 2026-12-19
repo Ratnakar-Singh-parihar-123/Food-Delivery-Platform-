@@ -59,6 +59,7 @@ import useCustomerHomeData from '../hooks/useCustomerHomeData';
 import useCustomerHomeSearch from '../hooks/useCustomerHomeSearch';
 import DietaryBadge from '../components/DietaryBadge';
 import SectionHeader from '../components/SectionHeader';
+import { SkeletonBox } from '../components/common/SkeletonBox';
 import {
   FadeInView,
   ScalePressable,
@@ -70,7 +71,6 @@ import { getVendorDetailParams } from '../utils/vendorNavigation';
 import { performBannerDestination } from '../utils/bannerDestination';
 import { createCustomerHomeStyles } from './CustomerHomeScreen.styles';
 
-// ─── Location permission helper ──────────────────────────────
 const requestLocationPermission = async () => {
   try {
     const permission =
@@ -168,7 +168,6 @@ export default function CustomerHomeScreen({ navigation }) {
     [colors, isDark, liveWidth],
   );
 
-  // ── States ──
   const [filterVisible, setFilterVisible] = useState(false);
   const [vendorFoodType, setVendorFoodType] = useState('all');
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
@@ -224,11 +223,10 @@ export default function CustomerHomeScreen({ navigation }) {
 
   const SEARCH_PLACEHOLDERS = useMemo(
     () => [
-      'Search for food',
-      'Search for restaurants',
-      'Search for biryani',
-      'Search for pizza',
-      'Search for homely tiffins',
+      'Search biryani, pizza, thali...',
+      'Search nearby restaurants...',
+      'Craving homely tiffin meals?',
+      'Search paneer, rolls, desserts...',
     ],
     [],
   );
@@ -236,7 +234,6 @@ export default function CustomerHomeScreen({ navigation }) {
   const [placeholderIdx, setPlaceholderIdx] = useState(0);
   const placeholderAnim = useRef(new Animated.Value(1)).current;
 
-  // Dynamic placeholder animation
   useEffect(() => {
     const interval = setInterval(() => {
       Animated.sequence([
@@ -256,7 +253,6 @@ export default function CustomerHomeScreen({ navigation }) {
     return () => clearInterval(interval);
   }, [placeholderAnim, SEARCH_PLACEHOLDERS.length]);
 
-  // Smooth search-focus border animation
   useEffect(() => {
     Animated.timing(searchFocusAnim, {
       toValue: searchFocused || isListening ? 1 : 0,
@@ -268,7 +264,7 @@ export default function CustomerHomeScreen({ navigation }) {
   const searchBorderColor = searchFocusAnim.interpolate({
     inputRange: [0, 1],
     outputRange: [
-      isDark ? 'rgba(255,255,255,0.10)' : 'rgba(0,0,0,0.05)',
+      isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.05)',
       colors.primary,
     ],
   });
@@ -363,7 +359,7 @@ export default function CustomerHomeScreen({ navigation }) {
   );
 
   const screenOpacity = useRef(new Animated.Value(0)).current;
-  const screenTranslateY = useRef(new Animated.Value(16)).current;
+  const screenTranslateY = useRef(new Animated.Value(14)).current;
   const scrollY = useRef(new Animated.Value(0)).current;
   const modalTranslateY = useRef(new Animated.Value(400)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -400,11 +396,12 @@ export default function CustomerHomeScreen({ navigation }) {
       subtitle,
     };
   }, [profile?.firstName]);
+
   useEffect(() => {
     Animated.parallel([
       Animated.timing(screenOpacity, {
         toValue: 1,
-        duration: 400,
+        duration: 380,
         useNativeDriver: true,
       }),
       Animated.spring(screenTranslateY, {
@@ -416,7 +413,6 @@ export default function CustomerHomeScreen({ navigation }) {
     ]).start();
   }, [screenOpacity, screenTranslateY]);
 
-  // Modal animation
   useEffect(() => {
     if (filterVisible) {
       Animated.parallel([
@@ -650,8 +646,12 @@ export default function CustomerHomeScreen({ navigation }) {
         Array.isArray(rawCoordinates) && rawCoordinates.length === 2
           ? rawCoordinates
           : null;
-      const lat = coordinates ? Number(coordinates[1]) : Number(address?.latitude);
-      const lng = coordinates ? Number(coordinates[0]) : Number(address?.longitude);
+      const lat = coordinates
+        ? Number(coordinates[1])
+        : Number(address?.latitude);
+      const lng = coordinates
+        ? Number(coordinates[0])
+        : Number(address?.longitude);
       const hasCoordinates =
         Number.isFinite(lat) &&
         Number.isFinite(lng) &&
@@ -661,7 +661,10 @@ export default function CustomerHomeScreen({ navigation }) {
         lng <= 180 &&
         !(lat === 0 && lng === 0);
 
-      if ((coordinates || address?.latitude || address?.longitude) && !hasCoordinates) {
+      if (
+        (coordinates || address?.latitude || address?.longitude) &&
+        !hasCoordinates
+      ) {
         setLocationError(
           'This saved address has an invalid map location. Edit it and try again.',
         );
@@ -689,11 +692,7 @@ export default function CustomerHomeScreen({ navigation }) {
         );
       }
     },
-    [
-      closeLocationPicker,
-      setLocationCoords,
-      setSelectedAddress,
-    ],
+    [closeLocationPicker, setLocationCoords, setSelectedAddress],
   );
 
   useEffect(() => {
@@ -739,9 +738,7 @@ export default function CustomerHomeScreen({ navigation }) {
 
   useEffect(() => {
     loadInitialData();
-  }, [
-    loadInitialData,
-  ]);
+  }, [loadInitialData]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -755,68 +752,71 @@ export default function CustomerHomeScreen({ navigation }) {
     } finally {
       setRefreshing(false);
     }
-  }, [
-    loadInitialData,
-    loadLocationDependentData,
-    locationCoords,
-  ]);
+  }, [loadInitialData, loadLocationDependentData, locationCoords]);
 
-  // ─── Render helpers ───
-  const renderCategory = ({ item, index }) => (
-    <StaggeredItem index={index} stepMs={35} maxDelay={280} distance={10}>
-      <ScalePressable
-        accessibilityRole="button"
-        accessibilityLabel={`Browse ${item.name}`}
-        accessibilityState={{ selected: selectedCategoryId === item._id }}
-        scaleTo={0.93}
-        style={[
-          styles.categoryItem,
-          selectedCategoryId === item._id && styles.categoryItemSelected,
-        ]}
-        onPress={() => {
-          setSelectedCategoryId(item._id);
-          navigation.navigate('CategoryItems', {
-            categoryId: item._id,
-            categoryName: item.name,
-          });
-        }}
-      >
-        <View style={styles.categoryCircle}>
-          {item.image && !categoryImageErrors[item._id] ? (
-            <Image
-              source={{ uri: buildImageUrl(item.image) }}
-              style={styles.categoryImg}
-              resizeMode="cover"
-              onError={() =>
-                setCategoryImageErrors(previous => ({
-                  ...previous,
-                  [item._id]: true,
-                }))
-              }
-            />
-          ) : (
-            <View style={styles.categoryPlaceholder}>
-              <AppText style={styles.categoryEmoji}>{item.icon || '🍛'}</AppText>
-            </View>
-          )}
-        </View>
-        <AppText
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
+  const renderCategory = ({ item, index }) => {
+    const isSelected = selectedCategoryId === item._id;
+    return (
+      <StaggeredItem index={index} stepMs={35} maxDelay={280} distance={10}>
+        <ScalePressable
+          accessibilityRole="button"
+          accessibilityLabel={`Browse ${item.name}`}
+          accessibilityState={{ selected: isSelected }}
+          scaleTo={0.93}
           style={[
-            styles.categoryLabel,
-            selectedCategoryId === item._id && styles.categoryLabelSelected,
+            styles.categoryItem,
+            isSelected && styles.categoryItemSelected,
           ]}
+          onPress={() => {
+            setSelectedCategoryId(item._id);
+            navigation.navigate('CategoryItems', {
+              categoryId: item._id,
+              categoryName: item.name,
+            });
+          }}
         >
-          {item.name}
-        </AppText>
-        {selectedCategoryId === item._id && (
-          <View style={styles.categorySelectedIndicator} />
-        )}
-      </ScalePressable>
-    </StaggeredItem>
-  );
+          <View
+            style={[
+              styles.categoryCircle,
+              isSelected && styles.categoryCircleSelected,
+            ]}
+          >
+            {item.image && !categoryImageErrors[item._id] ? (
+              <Image
+                source={{ uri: buildImageUrl(item.image) }}
+                style={styles.categoryImg}
+                resizeMode="cover"
+                onError={() =>
+                  setCategoryImageErrors(previous => ({
+                    ...previous,
+                    [item._id]: true,
+                  }))
+                }
+              />
+            ) : (
+              <View style={styles.categoryPlaceholder}>
+                <AppText style={styles.categoryEmoji}>
+                  {item.icon || '🍛'}
+                </AppText>
+              </View>
+            )}
+          </View>
+          <AppText
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={[
+              styles.categoryLabel,
+              isSelected && styles.categoryLabelSelected,
+            ]}
+          >
+            {item.name}
+          </AppText>
+          {isSelected && <View style={styles.categorySelectedIndicator} />}
+        </ScalePressable>
+      </StaggeredItem>
+    );
+  };
 
   const renderActiveOrders = () => (
     <ActiveOrdersSection
@@ -959,11 +959,7 @@ export default function CustomerHomeScreen({ navigation }) {
                 style={styles.homeSeeAllButton}
               >
                 <AppText style={styles.homeSeeAllText}>See all</AppText>
-                <Ionicons
-                  name="chevron-forward"
-                  size={13}
-                  color="#FF6B00"
-                />
+                <Ionicons name="chevron-forward" size={13} color="#FF6B00" />
               </Pressable>
             )}
           </View>
@@ -981,15 +977,12 @@ export default function CustomerHomeScreen({ navigation }) {
             <Pressable
               key={filter.id}
               onPress={() => handleDataFilter(active ? null : filter.id)}
-              style={[
-                styles.filterChip,
-                active && styles.filterChipActive,
-              ]}
+              style={[styles.filterChip, active && styles.filterChipActive]}
             >
               <Ionicons
                 name={filter.icon || 'star'}
                 size={13}
-                color={active ? '#FFFFFF' : colors.text}
+                color={active ? '#FFFFFF' : colors.primary}
               />
               <AppText
                 style={[
@@ -1005,9 +998,7 @@ export default function CustomerHomeScreen({ navigation }) {
       </ScrollView>
 
       <View style={styles.restaurantsContainer}>
-        {!appliedFilter &&
-        vendorFoodType === 'all' &&
-        nearbyVendorsLoading ? (
+        {!appliedFilter && vendorFoodType === 'all' && nearbyVendorsLoading ? (
           <View style={styles.tiffinSkeletonRow}>
             {[0, 1].map(item => (
               <View key={item} style={styles.tiffinSkeletonCard}>
@@ -1017,9 +1008,7 @@ export default function CustomerHomeScreen({ navigation }) {
               </View>
             ))}
           </View>
-        ) : !appliedFilter &&
-          vendorFoodType === 'all' &&
-          nearbyVendorsError ? (
+        ) : !appliedFilter && vendorFoodType === 'all' && nearbyVendorsError ? (
           <View style={styles.emptyVendors}>
             <View style={styles.emptyVendorsIcon}>
               <Ionicons
@@ -1031,9 +1020,7 @@ export default function CustomerHomeScreen({ navigation }) {
             <AppText style={styles.emptyVendorsTitle}>
               Could not load kitchens
             </AppText>
-            <AppText
-              style={[styles.emptyVendorsText, { color: colors.muted }]}
-            >
+            <AppText style={[styles.emptyVendorsText, { color: colors.muted }]}>
               {nearbyVendorsError}
             </AppText>
             <Pressable
@@ -1069,9 +1056,7 @@ export default function CustomerHomeScreen({ navigation }) {
             <View style={styles.emptyVendorsIcon}>
               <Ionicons
                 name={
-                  locationCoords
-                    ? 'restaurant-outline'
-                    : 'location-outline'
+                  locationCoords ? 'restaurant-outline' : 'location-outline'
                 }
                 size={26}
                 color="#FF6B00"
@@ -1082,9 +1067,7 @@ export default function CustomerHomeScreen({ navigation }) {
                 ? 'No kitchens found'
                 : 'Choose your delivery area'}
             </AppText>
-            <AppText
-              style={[styles.emptyVendorsText, { color: colors.muted }]}
-            >
+            <AppText style={[styles.emptyVendorsText, { color: colors.muted }]}>
               {locationCoords
                 ? 'Try another filter or refresh to discover more local kitchens.'
                 : 'Set a location to see restaurants serving nearby.'}
@@ -1125,7 +1108,6 @@ export default function CustomerHomeScreen({ navigation }) {
     </>
   );
 
-  // ── Veg-filter applied food lists ──
   const displayedPopularFoods = useMemo(
     () => applyVegFilter(nearbyPopularFoods),
     [applyVegFilter, nearbyPopularFoods],
@@ -1170,12 +1152,12 @@ export default function CustomerHomeScreen({ navigation }) {
             />
           }
         >
-          {/* ─── HEADER ─── */}
+          {/* ─── HERO HEADER ─── */}
           <LinearGradient
             colors={
               isDark
-                ? ['#3A1E13', '#22130D', '#16110E']
-                : ['#7C2D12', '#C2410C', '#F97316']
+                ? ['#2D160D', '#1B100B', '#121212']
+                : ['#8F320A', '#D9480A', '#FF6B00']
             }
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -1297,7 +1279,11 @@ export default function CustomerHomeScreen({ navigation }) {
               </View>
             </View>
 
-            <FadeInView duration={360} distance={8} style={styles.heroGreetingRow}>
+            <FadeInView
+              duration={360}
+              distance={8}
+              style={styles.heroGreetingRow}
+            >
               <View>
                 <AppText style={styles.heroGreetingText} numberOfLines={1}>
                   {greetingMeta.heading}
@@ -1317,7 +1303,7 @@ export default function CustomerHomeScreen({ navigation }) {
                 ]}
               >
                 <View style={styles.searchIcon}>
-                  <Ionicons name="search" size={19} color={colors.primary} />
+                  <Ionicons name="search" size={18} color={colors.primary} />
                 </View>
                 <View style={styles.inputFlexWrap}>
                   <AppTextInput
@@ -1460,9 +1446,7 @@ export default function CustomerHomeScreen({ navigation }) {
                 })
               }
               onClearSearch={clearSearch}
-              onVendorPress={vendor =>
-                openVendorDetails(vendor)
-              }
+              onVendorPress={vendor => openVendorDetails(vendor)}
               removeFromCart={removeFromCart}
               results={searchResults}
               searchError={searchError}
@@ -1471,11 +1455,8 @@ export default function CustomerHomeScreen({ navigation }) {
             />
           ) : (
             <>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickHubScroll}
-              >
+              {/* 2x2 Quick Discovery Bento Grid */}
+              <View style={styles.quickHubGrid}>
                 {[
                   {
                     key: 'fast',
@@ -1533,7 +1514,7 @@ export default function CustomerHomeScreen({ navigation }) {
                   <StaggeredItem
                     key={hub.key}
                     index={idx}
-                    stepMs={50}
+                    stepMs={45}
                     distance={10}
                   >
                     <ScalePressable
@@ -1549,18 +1530,20 @@ export default function CustomerHomeScreen({ navigation }) {
                           },
                         ]}
                       >
-                        <Ionicons name={hub.icon} size={18} color={hub.color} />
+                        <Ionicons name={hub.icon} size={19} color={hub.color} />
                       </View>
-                      <View>
-                        <AppText style={styles.quickHubTitle}>
+                      <View style={{ flex: 1 }}>
+                        <AppText style={styles.quickHubTitle} numberOfLines={1}>
                           {hub.title}
                         </AppText>
-                        <AppText style={styles.quickHubSub}>{hub.sub}</AppText>
+                        <AppText style={styles.quickHubSub} numberOfLines={1}>
+                          {hub.sub}
+                        </AppText>
                       </View>
                     </ScalePressable>
                   </StaggeredItem>
                 ))}
-              </ScrollView>
+              </View>
 
               <CustomerPromoCarousel
                 onPromoPress={slide => {
@@ -1569,10 +1552,7 @@ export default function CustomerHomeScreen({ navigation }) {
                       navigation.navigate(route, params),
                     openExternal: url =>
                       Linking.openURL(url).catch(error => {
-                        console.warn(
-                          'Unable to open promotional link:',
-                          error,
-                        );
+                        console.warn('Unable to open promotional link:', error);
                         Alert.alert(
                           'Unable to open promotion',
                           'Please try again later.',
@@ -1641,13 +1621,19 @@ export default function CustomerHomeScreen({ navigation }) {
                   {popularFoodsLoading && nearbyPopularFoods.length === 0 ? (
                     <View style={styles.popularDishSkeletonRow}>
                       {[0, 1, 2].map(item => (
-                        <View
-                          key={item}
-                          style={styles.popularDishSkeletonCard}
-                        >
-                          <View style={styles.popularDishSkeletonImage} />
-                          <View style={styles.popularDishSkeletonLine} />
-                          <View style={styles.popularDishSkeletonShortLine} />
+                        <View key={item} style={styles.popularDishSkeletonCard}>
+                          <SkeletonBox
+                            height={112}
+                            radius={14}
+                            style={{ marginBottom: 10 }}
+                          />
+                          <SkeletonBox
+                            width="78%"
+                            height={13}
+                            radius={6}
+                            style={{ marginBottom: 6 }}
+                          />
+                          <SkeletonBox width="48%" height={11} radius={6} />
                         </View>
                       ))}
                     </View>
@@ -1720,9 +1706,18 @@ export default function CustomerHomeScreen({ navigation }) {
               <View style={styles.featuredRestaurantsContainer}>
                 {topFoodSpotsLoading ? (
                   <View style={styles.featuredSkeleton}>
-                    <View style={styles.featuredSkeletonImage} />
-                    <View style={styles.featuredSkeletonTitle} />
-                    <View style={styles.featuredSkeletonSubtitle} />
+                    <SkeletonBox
+                      height={106}
+                      radius={14}
+                      style={{ marginBottom: 10 }}
+                    />
+                    <SkeletonBox
+                      width="68%"
+                      height={14}
+                      radius={7}
+                      style={{ marginBottom: 6 }}
+                    />
+                    <SkeletonBox width="46%" height={10} radius={5} />
                   </View>
                 ) : topFoodSpotsError ? (
                   <View style={styles.featuredEmptyState}>
@@ -1766,9 +1761,7 @@ export default function CustomerHomeScreen({ navigation }) {
                   <View style={styles.featuredEmptyState}>
                     <Ionicons
                       name={
-                        locationCoords
-                          ? 'sparkles-outline'
-                          : 'location-outline'
+                        locationCoords ? 'sparkles-outline' : 'location-outline'
                       }
                       size={22}
                       color={colors.primary}
@@ -1937,7 +1930,6 @@ export default function CustomerHomeScreen({ navigation }) {
                   )}
                 </>
               )}
-
             </>
           )}
 

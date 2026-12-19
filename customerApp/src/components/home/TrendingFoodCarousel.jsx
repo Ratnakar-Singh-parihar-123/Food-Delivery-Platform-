@@ -24,9 +24,9 @@ import { useAppUI } from '../../context/AppUIContext';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 
-const AUTO_ADVANCE_MS = 7000;
-const CARD_GAP = 12;
-const CARD_RADIUS = 20;
+const AUTO_ADVANCE_MS = 6500;
+const CARD_GAP = 14;
+const CARD_RADIUS = 24;
 
 const getFoodFromPopularItem = item => item?.menuItem || item?.product || item;
 
@@ -89,8 +89,8 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
   const dragReleaseTimer = useRef(null);
   const scrollX = useRef(new Animated.Value(0)).current;
 
-  const cardWidth = width * 0.68;
-  const cardHeight = Math.round(Math.max(320, Math.min(350, height * 0.43)));
+  const cardWidth = width * 0.7;
+  const cardHeight = Math.round(Math.max(324, Math.min(358, height * 0.44)));
   const snapInterval = cardWidth + CARD_GAP;
 
   const foods = useMemo(() => {
@@ -156,12 +156,8 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
 
   useEffect(
     () => () => {
-      if (autoAdvanceTimer.current) {
-        clearTimeout(autoAdvanceTimer.current);
-      }
-      if (dragReleaseTimer.current) {
-        clearTimeout(dragReleaseTimer.current);
-      }
+      if (autoAdvanceTimer.current) clearTimeout(autoAdvanceTimer.current);
+      if (dragReleaseTimer.current) clearTimeout(dragReleaseTimer.current);
     },
     [],
   );
@@ -180,9 +176,7 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
 
   const handleScrollEndDrag = event => {
     const offset = event.nativeEvent.contentOffset.x;
-    if (dragReleaseTimer.current) {
-      clearTimeout(dragReleaseTimer.current);
-    }
+    if (dragReleaseTimer.current) clearTimeout(dragReleaseTimer.current);
     dragReleaseTimer.current = setTimeout(() => {
       finishScrollAtOffset(offset);
       dragReleaseTimer.current = null;
@@ -222,7 +216,7 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
     ];
     const scale = scrollX.interpolate({
       inputRange,
-      outputRange: [0.94, 1, 0.94],
+      outputRange: [0.93, 1, 0.93],
       extrapolate: 'clamp',
     });
     const opacity = scrollX.interpolate({
@@ -282,7 +276,7 @@ export default function TrendingFoodCarousel({ items = [], loading = false }) {
         {loading ? (
           <ActivityIndicator size="small" color="#FFE2C9" />
         ) : (
-          <Ionicons name="flame-outline" size={27} color={colors.primary} />
+          <Ionicons name="flame-outline" size={28} color={colors.primary} />
         )}
         <AppText style={styles.emptyTitle}>
           {loading ? 'Finding dishes near you' : 'Trending dishes'}
@@ -355,13 +349,13 @@ function FoodCardOverlay({ item, isFavorite, onToggleFavorite, colors }) {
       <View style={styles.trendingBadge}>
         <Ionicons name="flame" size={13} color={colors.primaryDark} />
         <AppText style={[styles.trendingLabel, { color: colors.title }]}>
-          Trending
+          TRENDING NOW
         </AppText>
       </View>
       <View style={styles.foodInfoOverlay}>
         <LinearGradient
           pointerEvents="none"
-          colors={['transparent', 'rgba(20, 12, 8, 0.84)']}
+          colors={['transparent', 'rgba(16, 10, 6, 0.88)']}
           style={styles.bottomGradient}
         />
         <View style={styles.foodInfoRow}>
@@ -369,7 +363,9 @@ function FoodCardOverlay({ item, isFavorite, onToggleFavorite, colors }) {
             <AppText style={styles.foodName} numberOfLines={1}>
               {item.name}
             </AppText>
-            <AppText style={styles.foodPrice}>{item.priceLabel}</AppText>
+            <View style={styles.pricePill}>
+              <AppText style={styles.foodPrice}>{item.priceLabel}</AppText>
+            </View>
           </View>
           {onToggleFavorite ? (
             <Pressable
@@ -402,14 +398,14 @@ function FoodCardOverlay({ item, isFavorite, onToggleFavorite, colors }) {
 
 const styles = {
   carouselContainer: {
-    marginTop: 12,
+    marginTop: 14,
   },
   cardShell: {
     marginRight: CARD_GAP,
     borderRadius: CARD_RADIUS,
     shadowColor: '#120A05',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.24,
+    shadowOpacity: 0.25,
     shadowRadius: 16,
     elevation: 8,
   },
@@ -418,7 +414,7 @@ const styles = {
     overflow: 'hidden',
     borderRadius: CARD_RADIUS,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.32)',
+    borderColor: 'rgba(255,255,255,0.3)',
     backgroundColor: '#241A14',
   },
   poster: {
@@ -433,7 +429,7 @@ const styles = {
   overlay: {
     flex: 1,
     justifyContent: 'space-between',
-    padding: 12,
+    padding: 13,
   },
   trendingBadge: {
     alignSelf: 'flex-start',
@@ -441,21 +437,21 @@ const styles = {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
-    borderRadius: 16,
+    borderRadius: 14,
     backgroundColor: 'rgba(255,250,244,0.96)',
   },
   trendingLabel: {
     marginLeft: 4,
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.1,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
   },
   foodInfoOverlay: {
-    marginHorizontal: -12,
-    marginBottom: -12,
-    paddingHorizontal: 12,
-    paddingTop: 38,
-    paddingBottom: 12,
+    marginHorizontal: -13,
+    marginBottom: -13,
+    paddingHorizontal: 14,
+    paddingTop: 42,
+    paddingBottom: 14,
     overflow: 'hidden',
   },
   bottomGradient: {
@@ -471,21 +467,28 @@ const styles = {
   foodText: {
     flex: 1,
     marginRight: 12,
+    alignItems: 'flex-start',
   },
   foodName: {
     color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-    textShadowColor: 'rgba(0,0,0,0.26)',
+    fontSize: 19,
+    fontWeight: '900',
+    letterSpacing: -0.35,
+    textShadowColor: 'rgba(0,0,0,0.3)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
   },
+  pricePill: {
+    marginTop: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 9,
+    backgroundColor: 'rgba(255,107,0,0.92)',
+  },
   foodPrice: {
-    marginTop: 3,
-    color: '#FFF1E4',
-    fontSize: 14,
-    fontWeight: '700',
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '900',
   },
   favoriteButton: {
     width: 42,
@@ -495,7 +498,7 @@ const styles = {
     borderRadius: 21,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.45)',
-    backgroundColor: 'rgba(34,24,18,0.5)',
+    backgroundColor: 'rgba(34,24,18,0.52)',
   },
   favoriteButtonPressed: {
     opacity: 0.82,
@@ -509,13 +512,13 @@ const styles = {
     gap: 5,
   },
   paginationDot: {
-    width: 5,
-    height: 5,
+    width: 6,
+    height: 6,
     borderRadius: 3,
     backgroundColor: 'rgba(255,255,255,0.36)',
   },
   paginationDotActive: {
-    width: 16,
+    width: 18,
     backgroundColor: '#FFE2C9',
   },
   emptyCarousel: {

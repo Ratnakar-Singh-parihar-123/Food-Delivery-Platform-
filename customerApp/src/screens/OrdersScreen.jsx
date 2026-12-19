@@ -22,6 +22,7 @@ import { useOrderBadge } from '../context/OrderBadgeContext.jsx';
 import { useFeedback } from '../context/FeedbackContext';
 import { useAppTheme } from '../theme/ThemeContext';
 import EmptyState from '../components/EmptyState';
+import { SkeletonBox } from '../components/common/SkeletonBox';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import { PulseDot, ScalePressable } from '../components/common/MotionPrimitives';
 import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
@@ -345,9 +346,10 @@ export default function OrdersScreen({ navigation }) {
         <View style={styles.header}>
           <AppText style={styles.headerTitle}>My Orders</AppText>
         </View>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <AppText style={styles.loadingText}>Fetching your orders...</AppText>
+        <View style={{ padding: 16, gap: 14 }}>
+          {[0, 1, 2].map(item => (
+            <SkeletonBox key={item} height={156} radius={18} />
+          ))}
         </View>
       </SafeAreaView>
     );

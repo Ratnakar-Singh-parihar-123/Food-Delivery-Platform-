@@ -9,6 +9,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 
 import ScreenHeader from '../../components/ScreenHeader';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 
 import {
   getCustomerNotifications,
@@ -489,9 +490,10 @@ export default function NotificationsScreen({ navigation }) {
       </View>
 
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <AppText style={styles.loadingText}>Loading notifications...</AppText>
+        <View style={{ padding: 16, gap: 12 }}>
+          {[0, 1, 2, 3].map(item => (
+            <SkeletonBox key={item} height={88} radius={16} />
+          ))}
         </View>
       ) : (
         <FlatList

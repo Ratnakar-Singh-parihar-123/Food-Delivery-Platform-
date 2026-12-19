@@ -197,25 +197,6 @@ app.use(cors(corsOptions));
 
 // Explicit preflight handling
 app.options(/.*/, cors(corsOptions));
-
-// export const corsOptions = {
-//   origin: (origin, callback) => {
-//     // Allow requests without an Origin header (e.g. server-to-server)
-//     if (!origin || allowedOrigins.includes(origin)) {
-//       return callback(null, true);
-//     }
-
-//     console.error(`❌ CORS blocked origin: ${origin}`);
-//     return callback(new Error("Not allowed by CORS"));
-//   },
-
-//   credentials: true,
-
-//   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-
-//   allowedHeaders: ["Content-Type", "Authorization"],
-// };
-
 app.use(cors(corsOptions));
 
 /* =================================================
@@ -327,10 +308,6 @@ app.get("/api/2026/ready", (req, res) => {
 });
 
 /* =================================================
-   ROUTES
-================================================= */
-
-/* =================================================
    ADMIN
 ================================================= */
 
@@ -356,10 +333,7 @@ app.use("/api/2026/admin/payments", adminPaymentRoutes);
 app.use("/api/2026/admin/receiving-accounts", adminReceivingAccountRoutes);
 app.use("/api/2026/admin/financial-config", adminFinancialConfigurationRoutes);
 app.use("/api/2026/admin/registration-fees", adminRegistrationFeeRoutes);
-app.use(
-  "/api/2026/admin/service-area-requests",
-  adminServiceAreaRequestRoutes,
-);
+app.use("/api/2026/admin/service-area-requests", adminServiceAreaRequestRoutes);
 
 /*
    Generic admin route LAST
@@ -372,17 +346,6 @@ app.use("/api/2026/payments", paymentRoutes);
 /* =================================================
    VENDOR
 ================================================= */
-
-/*
-   IMPORTANT:
-
-   Specific vendor routes MUST come before:
-
-   app.use("/api/2026/vendors", vendorRoutes);
-
-   Otherwise vendorRoutes' /:vendorId
-   can catch "notifications", "panel", etc.
-*/
 
 // Vendor categories (Global & My Categories)
 app.use("/api/2026/vendors", vendorCategoryRoutes);
@@ -405,21 +368,13 @@ app.use("/api/2026/vendors/bakery", vendorBakeryRoutes);
 
 // Vendor location
 app.use("/api/2026/vendors/location", vendorLocationRoutes);
-app.use(
-  "/api/2026/vendors/service-areas",
-  vendorServiceAreaRoutes,
-);
+app.use("/api/2026/vendors/service-areas", vendorServiceAreaRoutes);
 app.use("/api/2026/vendors/cod", vendorCodRoutes);
 app.use("/api/2026/platform", platformConfigurationRoutes);
 
 /* =================================================
    VENDOR MENU & CATEGORY ROUTES
 ================================================= */
-
-/*
-   Public:
-   Get all items for a vendor
-*/
 
 app.get(
   "/api/2026/vendors/:vendorId/items",

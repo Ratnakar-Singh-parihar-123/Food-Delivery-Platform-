@@ -20,6 +20,7 @@ import {
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import { useFeedback } from '../../context/FeedbackContext';
+import { SkeletonBox } from '../../components/common/SkeletonBox';
 import { SOCKET_BASE } from '../../config/api';
 import {
   getIndianNationalPhone,
@@ -464,9 +465,12 @@ export default function PersonalInformationScreen({ navigation }) {
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.loader}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <AppText style={styles.loaderText}>Loading profile...</AppText>
+        <View style={{ padding: 16, gap: 14 }}>
+          <SkeletonBox width={96} height={96} radius={48} style={{ alignSelf: 'center', marginVertical: 12 }} />
+          <SkeletonBox height={58} radius={14} />
+          <SkeletonBox height={58} radius={14} />
+          <SkeletonBox height={58} radius={14} />
+          <SkeletonBox height={58} radius={14} />
         </View>
       </SafeAreaView>
     );

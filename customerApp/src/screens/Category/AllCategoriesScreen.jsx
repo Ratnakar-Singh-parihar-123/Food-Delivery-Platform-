@@ -1,7 +1,16 @@
 import AppText from '../../components/common/AppText';
 import AppTextInput from '../../components/common/AppTextInput';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, FlatList, Image, Pressable, StyleSheet, StatusBar, TouchableOpacity, useWindowDimensions } from "react-native";
+import {
+  View,
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  StatusBar,
+  TouchableOpacity,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { getFoodCategories } from '../../api/customerApi';
@@ -9,6 +18,7 @@ import { buildImageUrl } from '../../utils/imageUtils';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import EmptyState from '../../components/EmptyState';
+import ScreenHeader from '../../components/ScreenHeader';
 import {
   ScalePressable,
   StaggeredItem,
@@ -103,25 +113,14 @@ export default function AllCategoriesScreen({ navigation }) {
     <SafeAreaView style={styles.container}>
       <StatusBar
         barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={COLORS.surface}
+        backgroundColor={COLORS.background}
       />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.backBtn}
-        >
-          <Ionicons name="arrow-back" size={20} color={COLORS.title} />
-        </TouchableOpacity>
-        <View style={styles.headerTitleWrap}>
-          <AppText style={styles.headerTitle}>All Categories</AppText>
-          <AppText style={styles.headerSubtitle}>
-            {categories.length} Food categories
-          </AppText>
-        </View>
-        <View style={{ width: 38 }} />
-      </View>
+      <ScreenHeader
+        navigation={navigation}
+        title="All Categories"
+        subtitle={`${categories.length} Food categories`}
+      />
 
       {/* Search Bar */}
       <View style={styles.searchContainer}>

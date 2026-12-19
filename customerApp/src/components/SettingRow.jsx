@@ -12,6 +12,8 @@ export default function SettingRow({
   switchValue,
   onSwitchChange,
   danger = false,
+  isLast = false,
+  rightText,
 }) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -25,6 +27,7 @@ export default function SettingRow({
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
+        isLast && styles.lastRow,
         pressed && !hasSwitch && styles.pressed,
       ]}
     >
@@ -49,8 +52,15 @@ export default function SettingRow({
           thumbColor={switchValue ? colors.primary : colors.surface}
         />
       ) : (
-        <View style={styles.chevronWrapper}>
-          <Ionicons name="chevron-forward" size={18} color={colors.subtle} />
+        <View style={styles.rightCluster}>
+          {rightText ? (
+            <View style={styles.rightBadge}>
+              <AppText style={styles.rightBadgeText}>{rightText}</AppText>
+            </View>
+          ) : null}
+          <View style={styles.chevronWrapper}>
+            <Ionicons name="chevron-forward" size={18} color={colors.subtle} />
+          </View>
         </View>
       )}
     </Pressable>
@@ -60,14 +70,33 @@ export default function SettingRow({
 const createStyles = colors =>
   StyleSheet.create({
     row: {
-      minHeight: 72,
+      minHeight: 68,
       paddingHorizontal: 16,
       paddingVertical: 12,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: colors.surface,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: colors.borderLight,
+    },
+    lastRow: {
+      borderBottomWidth: 0,
+    },
+    rightCluster: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    rightBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: colors.primaryLight,
+    },
+    rightBadgeText: {
+      color: colors.primary,
+      fontSize: 11,
+      fontWeight: '700',
     },
     pressed: {
       backgroundColor: colors.elevatedSurface,

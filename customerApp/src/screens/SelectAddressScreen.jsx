@@ -6,6 +6,7 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 
 import ScreenHeader from '../components/ScreenHeader';
+import { SkeletonBox } from '../components/common/SkeletonBox';
 import { useAppUI } from '../context/AppUIContext';
 import { getAddresses } from '../api/customerApi';
 import { useAppTheme } from '../theme/ThemeContext';
@@ -157,9 +158,10 @@ export default function SelectAddressScreen() {
     return (
       <SafeAreaView style={styles.safeArea}>
         <ScreenHeader navigation={navigation} title="Select Address" />
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <AppText style={styles.loadingText}>Loading saved addresses...</AppText>
+        <View style={{ padding: 16, gap: 12 }}>
+          {[0, 1, 2].map(item => (
+            <SkeletonBox key={item} height={96} radius={16} />
+          ))}
         </View>
       </SafeAreaView>
     );

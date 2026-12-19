@@ -23,8 +23,8 @@ function FavoriteButton({ active, label, onPress, style }) {
       onPress={onPress}
       accessibilityLabel={label}
       variant="overlay"
-      size={17}
-      buttonSize={32}
+      size={16}
+      buttonSize={30}
       style={[styles.favoriteButton, style]}
     />
   );
@@ -95,9 +95,7 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
           minute: '2-digit',
         })
       : null;
-  const orderNumber = order.orderNumber
-    ? `Order #${order.orderNumber}`
-    : null;
+  const orderNumber = order.orderNumber ? `Order #${order.orderNumber}` : null;
   const statusSteps = [0, 1, 2, 3];
 
   return (
@@ -118,9 +116,11 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
           </AppText>
         </View>
         {estimatedDeliveryTime ? (
-          <AppText style={styles.activeOrderEtaText}>
-            ETA {estimatedDeliveryTime}
-          </AppText>
+          <View style={styles.activeOrderEtaBadge}>
+            <AppText style={styles.activeOrderEtaText}>
+              ETA {estimatedDeliveryTime}
+            </AppText>
+          </View>
         ) : null}
       </View>
       <View style={styles.activeOrderBody}>
@@ -129,7 +129,9 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
             <ActiveOrderThumbnail
               key={`${item?._id || item?.id || 'order-item'}-${index}`}
               item={item}
-              extraCount={index === 2 ? Math.max(summary.items.length - 3, 0) : 0}
+              extraCount={
+                index === 2 ? Math.max(summary.items.length - 3, 0) : 0
+              }
               styles={styles}
             />
           ))}
@@ -166,30 +168,27 @@ export function ActiveOrderCard({ order, colors, styles, onPress }) {
       ) : null}
       <View style={styles.activeOrderFooter}>
         <View style={styles.activeOrderActionBtn}>
-          <AppText style={styles.activeOrderActionText}>Track order</AppText>
-          <Ionicons name="arrow-forward" size={14} color={colors.primary} />
+          <AppText style={styles.activeOrderActionText}>Track live</AppText>
+          <Ionicons name="arrow-forward" size={13} color={colors.primary} />
         </View>
       </View>
     </ScalePressable>
   );
 }
 
-export function ActiveOrdersSection({
-  orders,
-  colors,
-  styles,
-  onPressOrder,
-}) {
+export function ActiveOrdersSection({ orders, colors, styles, onPressOrder }) {
   const trackableOrders = getTrackableOrders(orders);
   if (trackableOrders.length === 0) return null;
 
   return (
     <View style={styles.activeOrderSection}>
       <View style={styles.activeOrderSectionHeader}>
-        <AppText style={styles.activeOrderSectionTitle}>Track your orders</AppText>
+        <AppText style={styles.activeOrderSectionTitle}>
+          Track your orders
+        </AppText>
         <AppText style={styles.activeOrderCount}>
           {trackableOrders.length}{' '}
-          {trackableOrders.length === 1 ? 'active order' : 'active orders'}
+          {trackableOrders.length === 1 ? 'active' : 'active orders'}
         </AppText>
       </View>
       <FlatList
@@ -292,7 +291,7 @@ export function PopularFoodCard({
             </Pressable>
             {dietaryType !== null ? (
               <View style={styles.foodDietBadge}>
-                <DietaryBadge isVeg={dietaryType} size={15} />
+                <DietaryBadge isVeg={dietaryType} size={14} />
               </View>
             ) : null}
             {rating ? (
@@ -423,7 +422,7 @@ export function RestaurantCard({
           </View>
           {item.time ? (
             <View style={styles.restaurantDiscoveryPrep}>
-              <Ionicons name="time-outline" size={12} color={colors.primary} />
+              <Ionicons name="time-outline" size={11} color={colors.primary} />
               <AppText style={styles.restaurantDiscoveryPrepText}>
                 {item.time}
               </AppText>
@@ -462,7 +461,9 @@ export function FeaturedRestaurantCard({
     <View style={styles.featuredRestaurantCard}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`View featured restaurant ${item.name || ''}`.trim()}
+        accessibilityLabel={`View featured restaurant ${
+          item.name || ''
+        }`.trim()}
         onPress={onPress}
         style={({ pressed }) => pressed && styles.cardPressed}
       >
@@ -491,10 +492,7 @@ export function FeaturedRestaurantCard({
           </View>
         </View>
         <View style={styles.featuredRestaurantCopy}>
-          <AppText
-            numberOfLines={1}
-            style={styles.featuredRestaurantName}
-          >
+          <AppText numberOfLines={1} style={styles.featuredRestaurantName}>
             {item.name || 'Restaurant'}
           </AppText>
           {item.categoryLabel ? (
@@ -607,7 +605,8 @@ export function TiffinHouseCard({
               {item.time ? (
                 <AppText style={styles.tiffinMetaText}>{item.time}</AppText>
               ) : null}
-              {Number.isFinite(item.availableMeals) && item.availableMeals > 0 ? (
+              {Number.isFinite(item.availableMeals) &&
+              item.availableMeals > 0 ? (
                 <AppText style={styles.tiffinMetaText}>
                   {item.availableMeals} meals
                 </AppText>
@@ -697,9 +696,9 @@ export function FastDeliveryCard({
 
 const styles = StyleSheet.create({
   favoriteButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.96)',
@@ -708,9 +707,5 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 8,
     elevation: 4,
-  },
-  favoriteButtonPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.92 }],
   },
 });

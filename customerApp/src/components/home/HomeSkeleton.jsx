@@ -6,136 +6,80 @@ import {
   View,
 } from 'react-native';
 import { useAppTheme } from '../../theme/ThemeContext';
+import { SkeletonBox } from '../common/SkeletonBox';
 
 export default function HomeSkeleton() {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
+  const hubWidth = Math.floor((width - 32 - 10) / 2);
 
   return (
     <View style={styles.container}>
+      {/* 2x2 Quick Hub Skeleton */}
+      <View style={styles.hubGrid}>
+        {[0, 1, 2, 3].map(key => (
+          <SkeletonBox key={key} width={hubWidth} height={58} radius={18} />
+        ))}
+      </View>
+
+      {/* Banner Skeleton */}
+      <SkeletonBox height={164} radius={22} style={{ marginTop: 14 }} />
+
+      {/* Categories */}
       <View style={styles.sectionHeading}>
-        <View
-          style={[
-            styles.headingLine,
-            { backgroundColor: colors.elevatedSurface },
-          ]}
-        />
-        <View
-          style={[
-            styles.headingAction,
-            { backgroundColor: colors.elevatedSurface },
-          ]}
-        />
+        <SkeletonBox width="45%" height={17} radius={8} />
+        <SkeletonBox width={52} height={12} radius={6} />
       </View>
       <View style={styles.categoryRow}>
         {[1, 2, 3, 4].map(key => (
           <View key={key} style={styles.categoryColumn}>
-            <View
-              style={[
-                styles.categoryTile,
-                { backgroundColor: colors.elevatedSurface },
-              ]}
-            />
-            <View
-              style={[
-                styles.categoryLabel,
-                { backgroundColor: colors.elevatedSurface },
-              ]}
+            <SkeletonBox width={60} height={60} radius={22} />
+            <SkeletonBox
+              width={48}
+              height={9}
+              radius={4}
+              style={{ marginTop: 7 }}
             />
           </View>
         ))}
       </View>
+
+      {/* Restaurants */}
       <View style={styles.sectionHeading}>
-        <View
-          style={[
-            styles.headingLine,
-            { backgroundColor: colors.elevatedSurface },
-          ]}
-        />
-        <View
-          style={[
-            styles.headingAction,
-            { backgroundColor: colors.elevatedSurface },
-          ]}
-        />
+        <SkeletonBox width="42%" height={17} radius={8} />
+        <SkeletonBox width={52} height={12} radius={6} />
       </View>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.restaurantRow}
       >
-        {[0, 1, 2].map(key => (
+        {[0, 1].map(key => (
           <View
             key={key}
             style={[
               styles.restaurantCard,
               {
-                backgroundColor: colors.elevatedSurface,
-                width: Math.min((width - 48) / 2, 188),
+                backgroundColor: colors.surface,
+                width: Math.min((width - 44) / 1.8, 196),
               },
             ]}
           >
-            <View
-              style={[
-                styles.restaurantImage,
-                { backgroundColor: colors.background },
-              ]}
+            <SkeletonBox
+              height={102}
+              radius={14}
+              style={{ marginBottom: 10 }}
             />
-            <View
-              style={[
-                styles.restaurantName,
-                { backgroundColor: colors.background },
-              ]}
+            <SkeletonBox
+              width="75%"
+              height={13}
+              radius={6}
+              style={{ marginBottom: 6 }}
             />
-            <View
-              style={[
-                styles.restaurantSubline,
-                { backgroundColor: colors.background },
-              ]}
-            />
+            <SkeletonBox width="50%" height={10} radius={5} />
           </View>
         ))}
       </ScrollView>
-      <View style={styles.sectionHeading}>
-        <View
-          style={[
-            styles.headingLine,
-            { backgroundColor: colors.elevatedSurface },
-          ]}
-        />
-      </View>
-      <View style={styles.nearbyRow}>
-        {[1, 2].map(key => (
-          <View
-            key={key}
-            style={[
-              styles.nearbyCard,
-              { backgroundColor: colors.elevatedSurface },
-            ]}
-          >
-            <View
-              style={[
-                styles.nearbyImage,
-                { backgroundColor: colors.background },
-              ]}
-            />
-            <View style={styles.nearbyCopy}>
-              <View
-                style={[
-                  styles.restaurantName,
-                  { backgroundColor: colors.background },
-                ]}
-              />
-              <View
-                style={[
-                  styles.restaurantSubline,
-                  { backgroundColor: colors.background },
-                ]}
-              />
-            </View>
-          </View>
-        ))}
-      </View>
     </View>
   );
 }
@@ -143,90 +87,34 @@ export default function HomeSkeleton() {
 const styles = StyleSheet.create({
   container: {
     paddingHorizontal: 16,
-    marginTop: 4,
+    paddingTop: 14,
+  },
+  hubGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
   },
   sectionHeading: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 14,
-    marginBottom: 8,
-  },
-  headingLine: {
-    width: '43%',
-    height: 17,
-    borderRadius: 8,
-  },
-  headingAction: {
-    width: 56,
-    height: 12,
-    borderRadius: 6,
+    marginTop: 20,
+    marginBottom: 10,
   },
   categoryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 3,
   },
   categoryColumn: {
     alignItems: 'center',
-    width: 68,
-  },
-  categoryTile: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-  },
-  categoryLabel: {
-    width: 50,
-    height: 8,
-    borderRadius: 4,
-    marginTop: 8,
+    width: 72,
   },
   restaurantRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
   },
   restaurantCard: {
-    height: 166,
-    borderRadius: 16,
-    padding: 8,
-  },
-  restaurantImage: {
-    height: 92,
-    borderRadius: 12,
-    marginBottom: 8,
-  },
-  restaurantName: {
-    width: '76%',
-    height: 12,
-    borderRadius: 6,
-    marginBottom: 6,
-  },
-  restaurantSubline: {
-    width: '52%',
-    height: 9,
-    borderRadius: 5,
-  },
-  nearbyRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  nearbyCard: {
-    flex: 1,
-    minHeight: 92,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 8,
-    borderRadius: 14,
-  },
-  nearbyImage: {
-    width: 62,
-    height: 62,
-    borderRadius: 11,
-  },
-  nearbyCopy: {
-    flex: 1,
-    gap: 8,
-    marginLeft: 9,
+    borderRadius: 20,
+    padding: 9,
   },
 });

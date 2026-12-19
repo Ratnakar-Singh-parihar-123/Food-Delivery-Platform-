@@ -28,6 +28,8 @@ import { socket } from '../services/socket.js';
 import { useAppTheme } from '../theme/ThemeContext';
 import { useFeedback } from '../context/FeedbackContext';
 import ConfirmationSheet from '../components/common/ConfirmationSheet';
+import EmptyState from '../components/EmptyState';
+import { SkeletonBox } from '../components/common/SkeletonBox';
 import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import ImageWithFallback from '../components/common/ImageWithFallback';
 import {
@@ -386,8 +388,10 @@ export default function TrackOrderScreen({ navigation, route }) {
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.loader}>
-          <ActivityIndicator size="large" color={colors.primary} />
+        <View style={{ padding: 16, gap: 14 }}>
+          <SkeletonBox height={220} radius={20} />
+          <SkeletonBox height={110} radius={18} />
+          <SkeletonBox height={140} radius={18} />
         </View>
       </SafeAreaView>
     );
@@ -396,9 +400,13 @@ export default function TrackOrderScreen({ navigation, route }) {
   if (!order) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.loader}>
-          <AppText>Order not found</AppText>
-        </View>
+        <EmptyState
+          icon="receipt-outline"
+          title="Order not found"
+          subtitle="We could not locate this order. It may have been removed or is unavailable."
+          actionLabel="Go Back"
+          onAction={() => navigation.goBack()}
+        />
       </SafeAreaView>
     );
   }

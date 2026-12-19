@@ -35,6 +35,7 @@ export function HomeLocationModal({
       <View style={styles.locationModalRoot}>
         <Pressable style={styles.locationModalBackdrop} onPress={onClose} />
         <View style={styles.locationModalCard}>
+          <View style={styles.modalHandle} />
           <View style={styles.locationModalHeader}>
             <View>
               <AppText style={styles.locationModalTitle}>
@@ -64,15 +65,13 @@ export function HomeLocationModal({
               pressed && styles.cardPressed,
             ]}
           >
-            {isFetchingLocation ? (
-              <ActivityIndicator color={colors.primary} />
-            ) : (
-              <Ionicons
-                name="locate-outline"
-                size={21}
-                color={colors.primary}
-              />
-            )}
+            <View style={styles.locationIconCircle}>
+              {isFetchingLocation ? (
+                <ActivityIndicator color={colors.primary} />
+              ) : (
+                <Ionicons name="locate" size={20} color={colors.primary} />
+              )}
+            </View>
             <View style={styles.locationOptionCopy}>
               <AppText style={styles.locationOptionTitle}>
                 Use current location
