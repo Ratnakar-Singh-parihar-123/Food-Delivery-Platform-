@@ -1,5 +1,5 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {Alert, Image, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import RazorpayCheckout from 'react-native-razorpay';
 import {useAuth} from '../../auth/AuthContext';
@@ -21,6 +21,7 @@ export default function VendorRegistrationStatusScreen() {
   const [error, setError] = useState('');
   const [fee, setFee] = useState<any>(null);
   const [feeLoading, setFeeLoading] = useState(false);
+  const paymentIdempotencyKey = useRef('');
 
   useEffect(() => {
     if (!vendor) {
@@ -54,10 +55,12 @@ export default function VendorRegistrationStatusScreen() {
     setFeeLoading(true);
     setError('');
     try {
-      const idempotencyKey = `vendor-fee-${String(vendor?._id)}-${Date.now()}`;
+      if (!paymentIdempotencyKey.current) {
+        paymentIdempotencyKey.current = `vendor-fee-${String(vendor?._id)}-${Date.now()}`;
+      }
       const result = await vendorRegistrationFeeApi.createPaymentOrder({
         paymentMethod: 'razorpay',
-        idempotencyKey,
+        idempotencyKey: paymentIdempotencyKey.current,
       });
       const payment = result?.payment;
       if (!result?.keyId || !payment?.providerOrderId) {
@@ -77,6 +80,7 @@ export default function VendorRegistrationStatusScreen() {
         razorpayPaymentId: callback.razorpay_payment_id,
         razorpaySignature: callback.razorpay_signature,
       });
+      paymentIdempotencyKey.current = '';
       Alert.alert('Payment verified', 'Your registration fee is verified. FoodMitra approval is still required.');
       await loadFeeStatus();
       await refreshProfile();
@@ -85,7 +89,11 @@ export default function VendorRegistrationStatusScreen() {
         paymentError?.code === 2 ||
         /cancelled|closed/i.test(paymentError?.description || '');
       if (!cancelled) {
-        setError(paymentError?.message || 'Registration fee payment was not verified.');
+        setError(
+          paymentError?.description ||
+            paymentError?.message ||
+            'Registration fee payment was not verified.',
+        );
       }
     } finally {
       setFeeLoading(false);
@@ -118,6 +126,8 @@ export default function VendorRegistrationStatusScreen() {
   const documents = vendor?.documents || {};
   const statusColor = rejected ? colors.danger : colors.warning;
   const statusBackground = rejected ? colors.dangerSoft : colors.warningSoft;
+  const canPayWithRazorpay =
+    fee?.availablePaymentMethods?.includes('razorpay') === true;
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -161,17 +171,7 @@ export default function VendorRegistrationStatusScreen() {
               <Text style={styles.reasonText}>
                 Status: {fee.status === 'verified' ? 'Paid and verified' : 'Payment required'}
               </Text>
-              {!!fee.configuration?.upiId && (
-                <Text style={styles.reasonText}>UPI: {fee.configuration.upiId}</Text>
-              )}
-              {!!fee.configuration?.qrImageUrl && (
-                <Image
-                  source={{uri: fee.configuration.qrImageUrl}}
-                  style={styles.qr}
-                  resizeMode="contain"
-                />
-              )}
-              {fee.status !== 'verified' && (
+              {fee.status !== 'verified' && canPayWithRazorpay && (
                 <AppButton
                   title="Pay with Razorpay"
                   icon="card-outline"
@@ -179,6 +179,11 @@ export default function VendorRegistrationStatusScreen() {
                   onPress={payRegistrationFee}
                   style={styles.button}
                 />
+              )}
+              {fee.status !== 'verified' && !canPayWithRazorpay && (
+                <Text style={styles.error}>
+                  Online payment is unavailable right now. Please contact FoodMitra Admin.
+                </Text>
               )}
             </View>
           ) : (
@@ -263,5 +268,4 @@ const styles = StyleSheet.create({
   signOutText: {color: colors.textSecondary, fontWeight: '800'},
   feeBox: {backgroundColor: colors.surfaceMuted, borderRadius: radii.md, marginTop: spacing.sm, padding: spacing.md},
   feeAmount: {color: colors.text, fontSize: 20, fontWeight: '900'},
-  qr: {alignSelf: 'center', height: 180, marginTop: spacing.sm, width: 180},
 });

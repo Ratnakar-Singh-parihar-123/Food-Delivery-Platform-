@@ -51,6 +51,12 @@ const buildImageUrl = (path) => {
     : `${STATIC_BASE}/${path}`;
 };
 
+const formatRoadDistance = (meters) => {
+  if (!Number.isFinite(meters) || meters < 0) return null;
+  const km = (meters / 1000).toFixed(2).replace(/\.?0+$/, "");
+  return `${km} km (${Math.round(meters).toLocaleString("en-IN")} m)`;
+};
+
 const STATUS_OPTIONS = [
   { value: "placed", label: "Placed" },
   { value: "confirmed", label: "Confirmed" },
@@ -146,6 +152,16 @@ function OrderDetailModal({ order, onClose, onUpdateStatus }) {
   if (!order) return null;
 
   const vendorImage = buildImageUrl(order.vendor?.profileImage);
+  const routeRows = Array.isArray(order.pricing?.delivery?.vendors)
+    ? order.pricing.delivery.vendors
+    : Number.isFinite(order.pricing?.delivery?.distanceMeters) &&
+        order.pricing.delivery.distanceMeters >= 0
+      ? [{
+          businessName: order.vendor?.businessName || "Vendor",
+          distanceMeters: order.pricing.delivery.distanceMeters,
+          delivery: order.pricing.delivery,
+        }]
+      : [];
 
   const handleStatusUpdate = async () => {
     if (status === order.status) return;
@@ -461,6 +477,65 @@ function OrderDetailModal({ order, onClose, onUpdateStatus }) {
             </div>
           </div>
         </motion.div>
+
+        <motion.section
+          variants={modalItem}
+          className="p-4 bg-white border rounded-2xl border-slate-200"
+        >
+          <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500">
+            Delivery route snapshot
+          </h3>
+          {routeRows.length ? (
+            <div className="mt-3 space-y-3">
+              {routeRows.map((route, index) => {
+                const distance = formatRoadDistance(
+                  route.distanceMeters ?? route.delivery?.distanceMeters,
+                );
+                if (!distance) return null;
+                const delivery = route.delivery || route;
+                return (
+                  <div
+                    key={`${route.vendorId || route.businessName}-${index}`}
+                    className="rounded-xl bg-slate-50 p-3"
+                  >
+                    <p className="text-sm font-semibold text-slate-900">
+                      {route.businessName || "Vendor"} · {distance}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Customer fee: base ₹{Number(delivery.baseFee || 0).toFixed(2)}
+                      {" + "}distance ₹
+                      {Number(delivery.additionalDistanceCharge || 0).toFixed(2)}
+                      {" · minimum ₹"}
+                      {Number(delivery.minimumFee || 0).toFixed(2)}
+                      {" · final ₹"}
+                      {Number(delivery.finalCharge || 0).toFixed(2)}
+                    </p>
+                    {Number(delivery.serviceArea?.radiusMeters) > 0 ? (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Eligibility coverage:{" "}
+                        {Number(delivery.serviceArea.radiusMeters / 1000)
+                          .toFixed(1)
+                          .replace(/\.0$/, "")}{" "}
+                        km radius
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-2 text-xs text-slate-500">
+              This historical order has no saved road-route distance.
+            </p>
+          )}
+          {Number.isSafeInteger(order.financialSnapshot?.riderDeliveryFeePaise) ? (
+            <p className="mt-3 text-xs font-medium text-slate-700">
+              Rider earning snapshot: ₹
+              {(order.financialSnapshot.riderDeliveryFeePaise / 100).toFixed(2)}
+              {" · separate from the customer delivery fee"}
+            </p>
+          ) : null}
+        </motion.section>
 
         {/* ─── Marketplace Allocation ─────────────── */}
         <motion.section

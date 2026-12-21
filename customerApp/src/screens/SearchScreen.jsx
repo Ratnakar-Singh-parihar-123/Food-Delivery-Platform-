@@ -18,6 +18,9 @@ import {
   ActivityIndicator,
   RefreshControl,
   Alert,
+  Animated,
+  Easing,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
@@ -48,6 +51,7 @@ const MAX_RECENT_SEARCHES = 8;
 export default function SearchScreen({ navigation, route }) {
   const { colors, isDark } = useAppTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const { width: screenWidth } = useWindowDimensions();
   const { vegFilterEnabled, applyVegFilter, toggleVegFilter, setVegFilter } =
     useVegFilter();
   const {
@@ -74,7 +78,7 @@ export default function SearchScreen({ navigation, route }) {
       ? route.params.foodType
       : 'both',
   );
-  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'dishes' | 'restaurants'
+  const [activeTab, setActiveTab] = useState('all');
   const [error, setError] = useState('');
   const [errorKind, setErrorKind] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,6 +87,7 @@ export default function SearchScreen({ navigation, route }) {
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [categoriesError, setCategoriesError] = useState('');
   const [recentSearches, setRecentSearches] = useState([]);
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const searchTimeout = useRef(null);
   const scrollViewRef = useRef(null);
@@ -90,6 +95,21 @@ export default function SearchScreen({ navigation, route }) {
   const recentSearchesRef = useRef([]);
   const searchRequestSequence = useRef(0);
   const categoriesRequest = useRef(null);
+
+  // ─── AI card side-slide animation (spring, premium feel) ──────
+  // Only the AI card animates. Everything else stays static.
+  const aiSlideAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    aiSlideAnim.setValue(0);
+    Animated.spring(aiSlideAnim, {
+      toValue: 1,
+      delay: 200,
+      tension: 55,
+      friction: 11,
+      useNativeDriver: true,
+    }).start();
+  }, [aiSlideAnim]);
 
   useEffect(() => {
     let isMounted = true;
@@ -230,7 +250,6 @@ export default function SearchScreen({ navigation, route }) {
     return () => categoriesRequest.current?.abort();
   }, [fetchBrowseCategories]);
 
-  // ─── Perform search ──────────────────────────────────────────
   const performSearch = useCallback(
     async (query, foodTypeFilter = foodType) => {
       if (!query.trim() && !selectedCategory) {
@@ -314,7 +333,6 @@ export default function SearchScreen({ navigation, route }) {
     ],
   );
 
-  // ─── Debounced search ────────────────────────────────────────
   useEffect(() => {
     if (searchTimeout.current) clearTimeout(searchTimeout.current);
     if (searchValue.trim() || selectedCategory) {
@@ -334,13 +352,6 @@ export default function SearchScreen({ navigation, route }) {
   const chooseCategory = item => {
     setSelectedCategory(item);
     setSearchValue(item.name);
-  };
-
-  const handlePopularSearch = term => {
-    setSelectedCategory(null);
-    setActiveTab('all');
-    setSearchValue(term);
-    saveRecentSearch(term);
   };
 
   const handleQueryChange = value => {
@@ -426,7 +437,6 @@ export default function SearchScreen({ navigation, route }) {
     });
   };
 
-  // ─── Render Restaurant Card ─────────────────────────────────
   const renderVendor = item => {
     const imageUrl = buildImageUrl(item.profileImage);
     const preparationTime = Number(item.averagePreparationTime);
@@ -488,7 +498,6 @@ export default function SearchScreen({ navigation, route }) {
     );
   };
 
-  // ─── Render Food Item Card ──────────────────────────────────
   const renderItem = item => {
     const fId = item._id || item.id;
     const imageUrl = getFoodItemImageUri(item);
@@ -563,7 +572,6 @@ export default function SearchScreen({ navigation, route }) {
     );
   };
 
-  // ─── Render Category Card ───────────────────────────────────
   const renderCategory = ({ item }) => {
     const active =
       String(selectedCategory?._id || selectedCategory?.id || '') ===
@@ -617,6 +625,12 @@ export default function SearchScreen({ navigation, route }) {
     [results?.categories],
   );
 
+  // AI card slide-in transform — full-width offset so it starts off-screen
+  const aiTranslateX = aiSlideAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [screenWidth, 0],
+  });
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar
@@ -630,15 +644,15 @@ export default function SearchScreen({ navigation, route }) {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Back to home"
-            onPress={() =>
-              navigation.navigate('MainTabs', { screen: 'Home' })
-            }
+            onPress={() => navigation.navigate('MainTabs', { screen: 'Home' })}
             hitSlop={8}
             style={styles.backButton}
           >
             <Ionicons name="arrow-back" size={21} color={colors.title} />
           </Pressable>
-          <View style={styles.searchBar}>
+          <View
+            style={[styles.searchBar, searchFocused && styles.searchBarFocused]}
+          >
             <Ionicons
               name="search"
               size={20}
@@ -650,6 +664,8 @@ export default function SearchScreen({ navigation, route }) {
               value={searchValue}
               onChangeText={handleQueryChange}
               onSubmitEditing={handleSubmitSearch}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               placeholder="Search food, restaurants, cuisines..."
               placeholderTextColor={colors.subtle}
               returnKeyType="search"
@@ -680,31 +696,46 @@ export default function SearchScreen({ navigation, route }) {
         </View>
       </View>
 
-      <ScalePressable
-        accessibilityRole="button"
-        accessibilityLabel="Food Guide setup information"
-        onPress={() => navigation.navigate('FoodAssistant')}
-        scaleTo={0.98}
-        style={styles.foodGuideShortcut}
+      {/* ─── AI FOOD GUIDE SHORTCUT (spring slide from side) ── */}
+      <Animated.View
+        style={{
+          opacity: aiSlideAnim,
+          transform: [{ translateX: aiTranslateX }],
+        }}
       >
         <LinearGradient
-          colors={colors.gradients?.plum || ['#8B5CF6', '#6D28D9']}
+          colors={['#C4B5FD', '#A78BFA', '#8B5CF6']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={styles.foodGuideIcon}
+          style={styles.foodGuideBorder}
         >
-          <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+          <ScalePressable
+            accessibilityRole="button"
+            accessibilityLabel="Food Guide setup information"
+            onPress={() => navigation.navigate('FoodAssistant')}
+            scaleTo={0.98}
+            style={styles.foodGuideShortcut}
+          >
+            <LinearGradient
+              colors={colors.gradients?.plum || ['#8B5CF6', '#6D28D9']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.foodGuideIcon}
+            >
+              <Ionicons name="sparkles" size={18} color="#FFFFFF" />
+            </LinearGradient>
+            <View style={styles.foodGuideCopy}>
+              <AppText style={styles.foodGuideTitle}>
+                Need a little inspiration?
+              </AppText>
+              <AppText style={styles.foodGuideSubtitle}>
+                Get a thoughtful recommendation for your next meal.
+              </AppText>
+            </View>
+            <Ionicons name="arrow-forward" size={17} color={colors.primary} />
+          </ScalePressable>
         </LinearGradient>
-        <View style={styles.foodGuideCopy}>
-          <AppText style={styles.foodGuideTitle}>
-            Need a little inspiration?
-          </AppText>
-          <AppText style={styles.foodGuideSubtitle}>
-            Get a thoughtful recommendation for your next meal.
-          </AppText>
-        </View>
-        <Ionicons name="arrow-forward" size={17} color={colors.primary} />
-      </ScalePressable>
+      </Animated.View>
 
       {/* ─── FOOD TYPE TOGGLE BAR ────────────────────────────── */}
       <View style={styles.dietaryRow}>
@@ -819,7 +850,6 @@ export default function SearchScreen({ navigation, route }) {
           </View>
         </View>
       ) : hasActiveSearch ? (
-        /* RESULTS VIEW */
         <ScrollView
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -847,7 +877,6 @@ export default function SearchScreen({ navigation, route }) {
             />
           ) : (
             <>
-              {/* TAB SELECTOR */}
               {(items.length > 0 || vendors.length > 0) && (
                 <View style={styles.resultTabsRow}>
                   {[
@@ -885,7 +914,6 @@ export default function SearchScreen({ navigation, route }) {
                 </View>
               )}
 
-              {/* MATCHING CATEGORIES */}
               {categories.length > 0 && activeTab === 'all' && (
                 <View style={styles.sectionWrap}>
                   <AppText style={styles.sectionHeading}>Categories</AppText>
@@ -929,7 +957,6 @@ export default function SearchScreen({ navigation, route }) {
                   />
                 )}
 
-              {/* DISHES LIST */}
               {items.length > 0 &&
                 (activeTab === 'all' || activeTab === 'dishes') && (
                   <View style={styles.sectionWrap}>
@@ -940,7 +967,6 @@ export default function SearchScreen({ navigation, route }) {
                   </View>
                 )}
 
-              {/* RESTAURANTS LIST */}
               {vendors.length > 0 &&
                 (activeTab === 'all' || activeTab === 'restaurants') && (
                   <View style={styles.sectionWrap}>
@@ -955,7 +981,6 @@ export default function SearchScreen({ navigation, route }) {
           <View style={styles.bottomSpacer} />
         </ScrollView>
       ) : (
-        /* INITIAL EXPLORE VIEW */
         <ScrollView
           ref={scrollViewRef}
           showsVerticalScrollIndicator={false}
@@ -970,30 +995,6 @@ export default function SearchScreen({ navigation, route }) {
             />
           }
         >
-          {/* QUICK CATEGORY SUGGESTIONS (from real categories API) */}
-          {browseCategories.length > 0 ? (
-            <View style={{ marginBottom: 16 }}>
-              <View style={styles.sectionTitleRow}>
-                <AppText style={styles.sectionTitle}>Quick Discovery</AppText>
-              </View>
-              <View style={styles.popularGrid}>
-                {browseCategories.slice(0, 8).map(cat => (
-                  <Pressable
-                    key={cat._id || cat.id || cat.name}
-                    onPress={() => handlePopularSearch(cat.name)}
-                    style={({ pressed }) => [
-                      styles.popularPill,
-                      pressed && styles.cardPressed,
-                    ]}
-                  >
-                    <Ionicons name="restaurant-outline" size={14} color={colors.primary} />
-                    <AppText style={styles.popularName}>{cat.name}</AppText>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ) : null}
-
           {recentSearches.length > 0 ? (
             <View style={styles.recentSearchSection}>
               <View style={styles.sectionTitleRow}>
@@ -1043,7 +1044,6 @@ export default function SearchScreen({ navigation, route }) {
             </View>
           ) : null}
 
-          {/* BROWSE CATEGORIES */}
           <View style={[styles.sectionTitleRow, styles.sectionTitleRowSpaced]}>
             <AppText style={styles.sectionTitle}>
               Browse Food Categories
@@ -1086,7 +1086,6 @@ export default function SearchScreen({ navigation, route }) {
         </ScrollView>
       )}
 
-      {/* ─── VOICE SEARCH MODAL ──────────────────────────────── */}
       <VoiceSearchModal
         visible={voiceModalVisible}
         onClose={() => setVoiceModalVisible(false)}
@@ -1138,15 +1137,33 @@ const createStyles = (colors, isDark) =>
       shadowRadius: 9,
       elevation: 2,
     },
-    foodGuideShortcut: {
-      minHeight: 62,
+    searchBarFocused: {
+      shadowColor: colors.primary,
+      shadowOpacity: isDark ? 0.32 : 0.14,
+      shadowRadius: 14,
+      elevation: 4,
+    },
+
+    // ─── AI SHORTCUT (gradient border + premium shadow) ─────────
+    foodGuideBorder: {
       marginHorizontal: 16,
       marginBottom: 10,
+      borderRadius: 19,
+      padding: 2,
+      shadowColor: '#8B5CF6',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: isDark ? 0.42 : 0.18,
+      shadowRadius: 14,
+      elevation: 5,
+    },
+    foodGuideShortcut: {
+      minHeight: 58,
       paddingHorizontal: 12,
       flexDirection: 'row',
       alignItems: 'center',
       borderRadius: 17,
       backgroundColor: colors.primaryLight,
+      overflow: 'hidden',
     },
     foodGuideIcon: {
       width: 38,
@@ -1167,6 +1184,7 @@ const createStyles = (colors, isDark) =>
       color: colors.muted,
       fontSize: 11,
     },
+
     searchIcon: {
       marginRight: 10,
     },
@@ -1185,7 +1203,6 @@ const createStyles = (colors, isDark) =>
       marginLeft: 4,
     },
 
-    // ─── DIETARY BAR ───────────────────────────────────────────
     dietaryRow: {
       flexDirection: 'row',
       paddingHorizontal: 16,
@@ -1218,7 +1235,6 @@ const createStyles = (colors, isDark) =>
       color: '#FFFFFF',
     },
 
-    // ─── INITIAL CONTENT ───────────────────────────────────────
     initialContent: {
       paddingHorizontal: 16,
       paddingTop: 8,
@@ -1238,47 +1254,8 @@ const createStyles = (colors, isDark) =>
       color: colors.title,
       letterSpacing: -0.2,
     },
-    trendingBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? colors.elevatedSurface : colors.primaryLight,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: colors.primaryBorder,
-    },
-    trendingBadgeText: {
-      fontSize: 10,
-      fontWeight: '800',
-      color: colors.primary,
-      marginLeft: 3,
-      letterSpacing: 0.4,
-    },
-    popularGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 8,
-    },
-    popularPill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 14,
-      backgroundColor: colors.elevatedSurface,
-    },
-    popularEmoji: {
-      fontSize: 14,
-      marginRight: 6,
-    },
-    popularName: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.title,
-    },
     recentSearchSection: {
-      marginTop: 24,
+      marginTop: 8,
     },
     clearRecentText: {
       fontSize: 12,
@@ -1322,7 +1299,6 @@ const createStyles = (colors, isDark) =>
       fontWeight: '600',
     },
 
-    // ─── CATEGORY GRID ─────────────────────────────────────────
     categoryGridRow: {
       justifyContent: 'space-between',
       marginBottom: 12,
@@ -1372,7 +1348,6 @@ const createStyles = (colors, isDark) =>
       fontWeight: '800',
     },
 
-    // ─── RESULTS VIEW ──────────────────────────────────────────
     resultsContent: {
       paddingHorizontal: 16,
       paddingTop: 4,
@@ -1391,6 +1366,8 @@ const createStyles = (colors, isDark) =>
       paddingVertical: 7,
       borderRadius: 18,
       backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
     },
     resultTabBtnActive: {
       backgroundColor: colors.primary,
@@ -1430,7 +1407,6 @@ const createStyles = (colors, isDark) =>
       marginRight: 4,
     },
 
-    // ─── DISH CARD ─────────────────────────────────────────────
     dishCard: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1482,7 +1458,6 @@ const createStyles = (colors, isDark) =>
       marginTop: -14,
     },
 
-    // ─── RESTAURANT CARD ───────────────────────────────────────
     restaurantCard: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1548,7 +1523,6 @@ const createStyles = (colors, isDark) =>
       marginLeft: 3,
     },
 
-    // ─── LOADING ───────────────────────────────────────────────
     loadingContainer: {
       flex: 1,
       paddingHorizontal: 16,

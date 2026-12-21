@@ -378,7 +378,7 @@ const commitPaidWeeklySettlement = async (
           },
         },
         {
-          new: true,
+          returnDocument: "after",
           session,
           arrayFilters: [{ "attempt.attemptId": attemptId, "attempt.status": "processing" }],
         },
@@ -471,7 +471,7 @@ const updatePayoutFailure = async (
       },
       $setOnInsert: {},
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!latest) return WeeklyVendorSettlement.findById(batch._id);
   await WeeklyVendorSettlement.updateOne(
@@ -512,7 +512,7 @@ const commitReversedWeeklySettlement = async (batch, payout) => {
             failureReason: "RazorpayX confirmed that the weekly payout was reversed.",
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!current) {
         updated = await WeeklyVendorSettlement.findById(batch._id).session(session);
@@ -686,7 +686,7 @@ export const initiateWeeklyVendorSettlement = async ({
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!claimed) throw new ApiError(409, "Weekly payout was claimed by another request");
   await VendorSettlement.updateMany(
@@ -835,7 +835,7 @@ export const applyRazorpayXPayoutUpdate = async (payout) => {
           providerUtr: normalized.utr || batch.providerUtr,
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
   }
   if (attempt.status !== "processing" || batch.status !== "processing") {
@@ -871,7 +871,7 @@ export const applyRazorpayXPayoutUpdate = async (payout) => {
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       arrayFilters: [{ "attempt.attemptId": attempt.attemptId }],
     },
   );

@@ -30,6 +30,58 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
       flex: 1,
       backgroundColor: colors.background,
     },
+
+    quickHubRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      paddingHorizontal: 14,
+      paddingTop: 15,
+      paddingBottom: 18,
+      columnGap: 6,
+    },
+
+    quickHubItem: {
+      flex: 1,
+      minWidth: 0,
+    },
+
+    quickHubButton: {
+      width: '100%',
+      alignItems: 'center',
+      justifyContent: 'flex-start',
+      paddingVertical: 4,
+      borderRadius: 18,
+    },
+
+    quickHubCircle: {
+      width: 60,
+      height: 60,
+      borderRadius: 21,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      marginBottom: 9,
+      shadowColor: '#000',
+      shadowOffset: {
+        width: 0,
+        height: 4,
+      },
+      shadowOpacity: 0.09,
+      shadowRadius: 9,
+      elevation: 3,
+    },
+
+    quickHubLabel: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      textAlign: 'center',
+      letterSpacing: -0.2,
+      lineHeight: 14,
+      width: '100%',
+      includeFontPadding: false,
+    },
+
     statusBarBackdrop: {
       position: 'absolute',
       top: 0,
@@ -1475,6 +1527,9 @@ export const createCustomerHomeStyles = (colors, isDark, screenWidth = 400) => {
     },
     manageAddressButton: {
       alignItems: 'center',
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: 8,
       paddingVertical: 13,
       borderRadius: 15,
       borderWidth: 1.5,

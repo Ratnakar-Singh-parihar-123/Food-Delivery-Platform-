@@ -377,7 +377,16 @@ const testNearbyTiffinHouseEligibilityAndLocationQuery = async () => {
       },
     ];
   };
-  ServiceArea.find = () => ({ lean: async () => [] });
+  ServiceArea.find = () => ({
+    lean: async () => [
+      {
+        isActive: true,
+        vendorId: null,
+        location: { type: "Point", coordinates: [73.8, 18.5] },
+        radius: 10000,
+      },
+    ],
+  });
   try {
     const response = responseRecorder();
     await invokeHandler(
@@ -724,7 +733,16 @@ const testTiffinDiscoveryRadiusConfigurationAndDiagnostics = async () => {
       TiffinHouse.findById = originalFindById;
     }
   };
-  ServiceArea.find = () => ({ lean: async () => [] });
+  ServiceArea.find = () => ({
+    lean: async () => [
+      {
+        isActive: true,
+        vendorId: null,
+        location: { type: "Point", coordinates: [73.8, 18.5] },
+        radius: 10000,
+      },
+    ],
+  });
   console.info = (event, details) => {
     if (event === "tiffin_discovery") discoveryLog = details;
   };

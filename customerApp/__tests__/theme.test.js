@@ -57,7 +57,8 @@ describe('theme preference', () => {
     });
   });
 
-  it('uses the device scheme for the system preference', async () => {
+  it('defaults to light and does not follow the device scheme', async () => {
+    jest.spyOn(require('react-native'), 'useColorScheme').mockReturnValue('dark');
     let renderer;
     await act(async () => {
       renderer = TestRenderer.create(
@@ -68,13 +69,13 @@ describe('theme preference', () => {
       await Promise.resolve();
     });
 
-    expect(currentTheme.preference).toBe('system');
-    expect(currentTheme.isDark).toBe(
-      require('react-native').useColorScheme() === 'dark',
-    );
+    expect(currentTheme.preference).toBe('light');
+    expect(currentTheme.isDark).toBe(false);
+    expect(currentTheme.colors.background).toBe('#FFFAF5');
 
     await act(async () => {
       renderer.unmount();
     });
+    jest.restoreAllMocks();
   });
 });

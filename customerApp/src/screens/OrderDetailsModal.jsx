@@ -9,6 +9,7 @@ import { getOrderDetails } from '../api/customerApi';
 import { useAppTheme } from '../theme/ThemeContext';
 import { getPaymentMethodLabel } from '../utils/paymentDisplay';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
+import { formatDistanceDetails } from '../utils/distanceUtils';
 
 const formatMoney = value => {
   if (value === null || value === undefined || value === '') {
@@ -165,6 +166,19 @@ export default function OrderDetailsModal({
       ? 'Due on delivery'
       : paymentStatus.replace(/_/g, ' ');
   const paymentMethodLabel = getPaymentMethodLabel(order.payment?.method);
+  const deliveryRoutes = order.pricing?.delivery?.vendors?.length
+    ? order.pricing.delivery.vendors
+    : Number.isFinite(order.pricing?.delivery?.distanceMeters) &&
+        order.pricing.delivery.distanceMeters >= 0
+      ? [{
+          businessName:
+            typeof order.vendor === 'object'
+              ? order.vendor.businessName
+              : 'Restaurant',
+          distanceMeters: order.pricing.delivery.distanceMeters,
+          delivery: order.pricing.delivery,
+        }]
+      : [];
 
   const handleCancelOrder = async () => {
     if (!cancelReason.trim()) {
@@ -395,6 +409,28 @@ export default function OrderDetailsModal({
                 label="Delivery fee"
                 value={formatMoney(order.pricing?.deliveryCharge)}
               />
+              {deliveryRoutes.map((route, index) => {
+                const detail = route.delivery || route;
+                const distance = formatDistanceDetails(
+                  Number(route.distanceMeters ?? detail.distanceMeters),
+                );
+                if (!distance) return null;
+                return (
+                  <View
+                    key={`${route.vendorId || route.businessName}-${index}`}
+                    style={{ paddingVertical: 6 }}
+                  >
+                    <AppText style={styles.deliveryRouteTitle}>
+                      {route.businessName || 'Vendor'} · {distance}
+                    </AppText>
+                    <AppText style={styles.deliveryRouteCaption}>
+                      Base {formatMoney(detail.baseFee)} + distance charge{' '}
+                      {formatMoney(detail.additionalDistanceCharge)} · minimum{' '}
+                      {formatMoney(detail.minimumFee)}
+                    </AppText>
+                  </View>
+                );
+              })}
               <BillRow
                 styles={styles}
                 label="Packaging"
@@ -771,6 +807,13 @@ const createStyles = colors => StyleSheet.create({
   },
   billLabel: { color: colors.muted, fontSize: 13 },
   billValue: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  deliveryRouteTitle: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  deliveryRouteCaption: {
+    marginTop: 3,
+    color: colors.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
   successText: { color: colors.success },
   strongText: { color: colors.title, fontSize: 15, fontWeight: '900' },
   billDivider: { height: 1, marginBottom: 12, backgroundColor: colors.borderLight },

@@ -164,7 +164,7 @@ export const processRoomReservationSettlement = asyncHandler(async (req, res) =>
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!claimed) {
     throw new ApiError(409, "Settlement is already processing or its balance changed");

@@ -81,7 +81,7 @@ export const createRazorpayOrder = async (orderId) => {
       status: { $nin: ["cancelled", "rejected", "delivered"] },
     },
     { $set: { paymentOrderCreationAt: creationStartedAt } },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!lock) {
     const latest = await Model.findById(checkout._id);
@@ -459,7 +459,7 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
           status: "active",
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     );
   } catch (error) {
     if (error?.code !== 11000) throw error;
@@ -542,7 +542,7 @@ export async function createFinancialRecords(order, payment, parentOrderId = nul
             : null,
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
 
   const entries = [
@@ -645,7 +645,7 @@ export const releaseSettlementForDeliveredOrder = async (orderId) => {
   const settlement = await VendorSettlement.findOneAndUpdate(
     { orderId, status: "pending" },
     { $set: { status: "eligible", eligibleAt: new Date(), updatedAt: new Date() } },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (settlement) {
     await FinancialLedger.updateOne(
@@ -837,7 +837,7 @@ export const applyRefundToSettlement = async ({
         },
       },
     ],
-    { new: true },
+    { returnDocument: "after" },
   );
 };
 
@@ -1100,7 +1100,7 @@ export const processRefundRequest = async ({ refundId, processedBy = null }) => 
   refund = await Refund.findOneAndUpdate(
     { _id: refundId, status: "requested" },
     { $set: { status: "processing", failureReason: "" } },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!refund) {
     return Refund.findById(refundId);
@@ -1341,7 +1341,7 @@ export const confirmRefundFromProvider = async (providerRefund) => {
           status: "completed",
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     );
     const [earnings] = await Transaction.aggregate([
       {
@@ -1396,6 +1396,6 @@ export const failRefundFromProvider = async (providerRefund) => {
       },
       $unset: { activePaymentKey: "" },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
 };

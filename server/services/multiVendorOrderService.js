@@ -11,20 +11,20 @@ import {
   calculateRiderEarningPaise,
   getFinancialSettingsAt,
 } from "./financialConfigurationService.js";
+import { calculateRoadRoute } from "./deliveryRouteService.js";
 import {
   allocateProportionalPaise,
   fromPaise,
   toPaise,
 } from "../utils/money.js";
 import {
-  calculateDistance,
-  findServiceAreaForLocation,
   generateOrderNumber,
   isVendorServiceable,
 } from "../utils/geoUtils.js";
 import { ApiError } from "../utils/ApiError.js";
 import { resolveMenuAddOnSnapshot } from "./menuAddOnService.js";
 import { getEffectiveCodStatus } from "./vendorOperationsService.js";
+import { getRazorpayGatewayStatus } from "./paymentService.js";
 
 const badRequest = (message) => new ApiError(400, message);
 
@@ -107,7 +107,7 @@ export const refreshParentOrderStatus = async (parentOrderId) => {
         $set: { status },
         $inc: { statusRevision: 1 },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
     if (updated) return updated;
   }
@@ -161,7 +161,7 @@ export const transitionParentedSubOrder = async ({
       const order = await Order.findOneAndUpdate(
         filter,
         { $set: { ...update, status } },
-        { new: true, runValidators: true, session },
+        { returnDocument: "after", runValidators: true, session },
       );
       if (!order) return;
       const parent = await ParentOrder.findById(order.parentOrderId).session(
@@ -222,6 +222,16 @@ const vendorLocation = (vendor, vendorType) =>
   vendorType === "tiffinHouse"
     ? vendor.location?.coordinates
     : vendor.address?.location?.coordinates;
+
+const vendorRouteKey = (group) => `${group.vendorType}:${String(group.vendorId)}`;
+
+const sameCoordinates = (left, right) =>
+  Array.isArray(left) &&
+  Array.isArray(right) &&
+  left.length === 2 &&
+  right.length === 2 &&
+  Number(left[0]) === Number(right[0]) &&
+  Number(left[1]) === Number(right[1]);
 
 const assertVendorAvailable = (vendor, vendorType) => {
   if (
@@ -458,7 +468,7 @@ const buildItems = async (group, session) => {
   return { items, itemTotalPaise };
 };
 
-const validateAndCalculateCoupon = async ({
+export const validateAndCalculateCoupon = async ({
   couponCode,
   customerId,
   itemTotalPaise,
@@ -522,7 +532,7 @@ const validateAndCalculateCoupon = async ({
   return { coupon, discountPaise };
 };
 
-const addCouponUsage = async ({
+export const addCouponUsage = async ({
   coupon,
   customerId,
   parentOrderId,
@@ -560,49 +570,55 @@ export const quoteMultiVendorOrder = async ({
   groups: requestedGroups,
   deliveryAddress: rawAddress,
   couponCode,
+  requestId,
 }) => {
   const groups = normalizeGroups(requestedGroups);
   const deliveryAddress = normalizeDeliveryAddress(rawAddress);
 
-  const serviceArea = await findServiceAreaForLocation(
-    deliveryAddress.location,
-  );
-  if (!serviceArea) {
-    throw badRequest("Delivery address is outside the service area");
-  }
-
   const financialConfig = await getFinancialSettingsAt();
+  if (!financialConfig.version) {
+    throw new ApiError(
+      503,
+      "Delivery pricing is unavailable because no active Admin Financial Configuration is effective",
+    );
+  }
   const vendorContexts = [];
   let totalItemPaise = 0;
+  let codAvailableForAllVendors = true;
 
   for (const group of groups) {
     const vendor = await loadVendor(group);
+    let codStatus;
+    if (group.vendorType === "tiffinHouse") {
+      codStatus = await getEffectiveCodStatus(vendor);
+      codAvailableForAllVendors =
+        codAvailableForAllVendors && codStatus.enabled;
+    } else {
+      codStatus = await getEffectiveCodStatus(vendor);
+      codAvailableForAllVendors =
+        codAvailableForAllVendors && codStatus.enabled;
+    }
     const coordinates = vendorLocation(vendor, group.vendorType);
-    if (group.vendorType !== "tiffinHouse") {
-      const serviceability = await isVendorServiceable({
-        vendorId: vendor._id,
-        vendorLocation: { type: "Point", coordinates },
-        deliveryLocation: deliveryAddress.location,
-        pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
-        locality: deliveryAddress.locality || deliveryAddress.landmark,
-      });
-      if (!serviceability.serviceable) {
-        throw badRequest(
-          serviceability.reason ||
-            "Delivery address is outside this vendor's service area",
-        );
-      }
+    const pickupLocation = { type: "Point", coordinates };
+    const serviceability = await isVendorServiceable({
+      vendorId: vendor._id,
+      vendorLocation: pickupLocation,
+      deliveryLocation: deliveryAddress.location,
+      pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+      locality: deliveryAddress.locality || deliveryAddress.landmark,
+    });
+    if (!serviceability.serviceable) {
+      throw badRequest(
+        serviceability.reason ||
+          "Delivery address is outside this vendor's service area",
+      );
     }
     const products = await buildItems(group);
-    const distanceKm = calculateDistance(
-      coordinates[1],
-      coordinates[0],
-      deliveryAddress.location.coordinates[1],
-      deliveryAddress.location.coordinates[0],
-    );
-    if (!Number.isFinite(distanceKm) || distanceKm < 0) {
-      throw badRequest("Could not calculate vendor delivery distance");
-    }
+    const route = await calculateRoadRoute({
+      origin: pickupLocation,
+      destination: deliveryAddress.location,
+      requestId,
+    });
 
     const commissionOverrideBps =
       group.vendorType === "tiffinHouse"
@@ -618,9 +634,19 @@ export const quoteMultiVendorOrder = async ({
         vendorType: group.vendorType,
       },
       itemTotalPaise: products.itemTotalPaise,
-      distanceKm,
-      serviceAreaDeliveryCharge: serviceArea.deliveryCharge || 0,
-      minimumOrderPaise: toPaise(Number(serviceArea.minOrderAmount || 0)),
+      distanceMeters: route.distanceMeters,
+      deliveryOriginCoordinates: route.origin.coordinates,
+      deliveryDestinationCoordinates: route.destination.coordinates,
+      deliveryRouteDurationSeconds: route.durationSeconds,
+      deliveryRoutingProvider: route.provider,
+      distanceCalculatedAt: route.calculatedAt,
+      deliveryCoverage: {
+        name: serviceability.serviceArea.name,
+        radiusMeters: serviceability.coverageRadiusMeters,
+      },
+      minimumOrderPaise: toPaise(
+        Number(serviceability.serviceArea?.minOrderAmount || 0),
+      ),
     });
 
     totalItemPaise += products.itemTotalPaise;
@@ -630,7 +656,15 @@ export const quoteMultiVendorOrder = async ({
       vendor,
       products,
       financials,
-      distanceKm,
+      distanceMeters: route.distanceMeters,
+      distanceKm: route.distanceKm,
+      route,
+      serviceArea: serviceability.serviceArea,
+      deliveryCoverage: {
+        name: serviceability.serviceArea.name,
+        radiusMeters: serviceability.coverageRadiusMeters,
+      },
+      codStatus,
     });
   }
 
@@ -651,11 +685,32 @@ export const quoteMultiVendorOrder = async ({
   const vendorQuotes = vendorContexts.map((context, index) => {
     const discountPaise = discountAllocations[index];
     const subGrandPaise = context.financials.grandTotalPaise - discountPaise;
+    const breakdown = context.financials.pricing.breakdown.map((entry) =>
+      entry.key === "discount"
+        ? entry
+        : { ...entry },
+    );
+    if (discountPaise > 0) {
+      breakdown.push({
+        key: "couponDiscount",
+        label: "Coupon Discount",
+        amount: fromPaise(discountPaise),
+        explanation: couponData
+          ? `Coupon ${couponData.coupon.code}`
+          : "Coupon discount",
+      });
+    }
     return {
       vendorId: context.vendorId,
       vendorType: context.vendorType,
       businessName: context.businessName,
       distanceKm: context.distanceKm,
+      distanceMeters: context.distanceMeters,
+      delivery: context.financials.pricing.delivery,
+      deliveryCoverage: {
+        name: context.serviceArea?.name || "",
+        radiusMeters: context.financials.pricing.delivery.serviceArea?.radiusMeters,
+      },
       items: context.products.items,
       itemTotal: fromPaise(context.products.itemTotalPaise),
       packagingCharge: fromPaise(
@@ -668,6 +723,7 @@ export const quoteMultiVendorOrder = async ({
       tax: 0,
       discount: fromPaise(discountPaise),
       grandTotal: fromPaise(subGrandPaise),
+      breakdown,
     };
   });
 
@@ -686,6 +742,72 @@ export const quoteMultiVendorOrder = async ({
     (sum, vq) => sum + toPaise(vq.grandTotal),
     0,
   );
+  const pricingBreakdown = [
+    {
+      key: "itemSubtotal",
+      label: "Item Subtotal",
+      amount: fromPaise(totalItemPaise),
+      explanation: "Verified menu item and add-on prices",
+    },
+  ];
+  if (total("packagingFeePaise") > 0) {
+    pricingBreakdown.push({
+      key: "packagingCharge",
+      label: "Packaging Charges",
+      amount: fromPaise(total("packagingFeePaise")),
+      explanation: "Admin-configured packaging fee",
+    });
+  }
+  if (total("deliveryChargePaise") > 0) {
+    pricingBreakdown.push({
+      key: "deliveryCharge",
+      label: "Customer Delivery Fee",
+      amount: fromPaise(total("deliveryChargePaise")),
+      explanation: "Vendor-wise confirmed distance delivery charges",
+      vendors: vendorQuotes.map((vendor) => ({
+        vendorId: vendor.vendorId,
+        vendorType: vendor.vendorType,
+        businessName: vendor.businessName,
+        distanceKm: vendor.distanceKm,
+        distanceMeters: vendor.distanceMeters,
+        delivery: vendor.delivery,
+      })),
+    });
+  } else {
+    pricingBreakdown.push({
+      key: "deliveryCharge",
+      label: "Customer Delivery Fee",
+      amount: 0,
+      explanation: "Delivery is free",
+    });
+  }
+  if (total("platformFeePaise") > 0) {
+    pricingBreakdown.push({
+      key: "platformFee",
+      label: "Platform Fee",
+      amount: fromPaise(total("platformFeePaise")),
+      explanation: "Admin-configured platform fee",
+    });
+  }
+  if (total("discountPaise") > 0) {
+    pricingBreakdown.push({
+      key: "couponDiscount",
+      label: "Coupon Discount",
+      amount: fromPaise(total("discountPaise")),
+      explanation: couponData
+        ? `Coupon ${couponData.coupon.code} applied`
+        : "Coupon discount",
+    });
+  }
+  const gatewayStatus = getRazorpayGatewayStatus();
+  const onlineEnabled = gatewayStatus.configured;
+  const codEligible =
+    codAvailableForAllVendors &&
+    financialConfig.settings.codEnabled &&
+    vendorContexts.every((context, index) => {
+      const limit = context.codStatus?.maximumOrderPaise || 0;
+      return limit <= 0 || toPaise(vendorQuotes[index].grandTotal) <= limit;
+    });
 
   return {
     vendors: vendorQuotes,
@@ -698,6 +820,17 @@ export const quoteMultiVendorOrder = async ({
       discount: fromPaise(total("discountPaise")),
       tip: 0,
       grandTotal: fromPaise(totalGrandPaise),
+      delivery: {
+        vendors: vendorQuotes.map((vendor) => ({
+          vendorId: vendor.vendorId,
+          vendorType: vendor.vendorType,
+          businessName: vendor.businessName,
+          distanceKm: vendor.distanceKm,
+          distanceMeters: vendor.distanceMeters,
+          delivery: vendor.delivery,
+        })),
+      },
+      breakdown: pricingBreakdown,
     },
     coupon: couponData
       ? {
@@ -707,6 +840,26 @@ export const quoteMultiVendorOrder = async ({
           discountAmount: fromPaise(couponData.discountPaise),
         }
       : null,
+    paymentMethods: [
+      ...(onlineEnabled
+        ? [{
+            id: "razorpay",
+            type: "online",
+            title: "UPI / Online Payment",
+            description: "UPI, cards, net banking and supported wallets",
+            enabled: true,
+          }]
+        : []),
+      ...(codEligible
+        ? [{
+            id: "cash",
+            type: "cod",
+            title: "Cash on Delivery",
+            description: "Pay when the order is delivered",
+            enabled: true,
+          }]
+        : []),
+    ],
     deliveryAddress,
   };
 };
@@ -719,6 +872,8 @@ export const createMultiVendorParentOrder = async ({
   customerNote = "",
   couponCode,
   idempotencyKey,
+  expectedGrandTotalPaise,
+  requestId,
 }) => {
   const groups = normalizeGroups(requestedGroups);
   const deliveryAddress = normalizeDeliveryAddress(rawDeliveryAddress);
@@ -739,6 +894,13 @@ export const createMultiVendorParentOrder = async ({
   if (!idempotencyKey) {
     throw badRequest("idempotencyKey is required for multi-vendor checkout");
   }
+  if (
+    expectedGrandTotalPaise !== undefined &&
+    (!Number.isSafeInteger(expectedGrandTotalPaise) ||
+      expectedGrandTotalPaise < 0)
+  ) {
+    throw badRequest("expectedGrandTotalPaise must be a non-negative integer");
+  }
   const priorOrder = await ParentOrder.findOne({
     customer: customerId,
     idempotencyKey,
@@ -753,12 +915,48 @@ export const createMultiVendorParentOrder = async ({
     };
   }
 
-  const serviceArea = await findServiceAreaForLocation(
-    deliveryAddress.location,
-  );
-  if (!serviceArea)
-    throw badRequest("Delivery address is outside the service area");
-  const financialConfig = await getFinancialSettingsAt();
+  let financialConfig = await getFinancialSettingsAt();
+  if (!financialConfig.version) {
+    throw new ApiError(
+      503,
+      "Delivery pricing is unavailable because no active Admin Financial Configuration is effective",
+    );
+  }
+  const routeSnapshots = new Map();
+  for (const group of groups) {
+    const vendor = await loadVendor(group);
+    const pickupLocation = {
+      type: "Point",
+      coordinates: vendorLocation(vendor, group.vendorType),
+    };
+    const serviceability = await isVendorServiceable({
+      vendorId: vendor._id,
+      vendorLocation: pickupLocation,
+      deliveryLocation: deliveryAddress.location,
+      pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+      locality: deliveryAddress.locality || deliveryAddress.landmark,
+    });
+    if (!serviceability.serviceable) {
+      throw badRequest(
+        serviceability.reason ||
+          "Delivery address is outside this vendor's service area",
+      );
+    }
+    const route = await calculateRoadRoute({
+      origin: pickupLocation,
+      destination: deliveryAddress.location,
+      requestId,
+    });
+    routeSnapshots.set(vendorRouteKey(group), route);
+  }
+  financialConfig = await getFinancialSettingsAt();
+  if (!financialConfig.version) {
+    throw new ApiError(
+      503,
+      "Delivery pricing is unavailable because no active Admin Financial Configuration is effective",
+    );
+  }
+
   const session = await mongoose.startSession();
   let result;
   try {
@@ -789,37 +987,33 @@ export const createMultiVendorParentOrder = async ({
         if (
           ["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())
         ) {
-          const cod = await getEffectiveCodStatus(vendor);
-          if (!cod.enabled) {
+          const codStatus = await getEffectiveCodStatus(vendor);
+          if (!codStatus.enabled) {
             throw badRequest("COD is not available for every vendor in this cart");
           }
         }
         const coordinates = vendorLocation(vendor, group.vendorType);
-        if (group.vendorType !== "tiffinHouse") {
-          const serviceability = await isVendorServiceable({
-            vendorId: vendor._id,
-            vendorLocation: { type: "Point", coordinates },
-            deliveryLocation: deliveryAddress.location,
-            pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
-            locality: deliveryAddress.locality || deliveryAddress.landmark,
-          });
-          if (!serviceability.serviceable) {
-            throw badRequest(
-              serviceability.reason ||
-                "Delivery address is outside this vendor's service area",
-            );
-          }
+        const route = routeSnapshots.get(vendorRouteKey(group));
+        if (!route || !sameCoordinates(route.origin.coordinates, coordinates)) {
+          throw new ApiError(
+            409,
+            "Vendor pickup location changed during checkout; refresh the quote",
+          );
+        }
+        const serviceability = await isVendorServiceable({
+          vendorId: vendor._id,
+          vendorLocation: { type: "Point", coordinates },
+          deliveryLocation: deliveryAddress.location,
+          pinCode: deliveryAddress.pincode || deliveryAddress.postalCode,
+          locality: deliveryAddress.locality || deliveryAddress.landmark,
+        });
+        if (!serviceability.serviceable) {
+          throw badRequest(
+            serviceability.reason ||
+              "Delivery address is outside this vendor's service area",
+          );
         }
         const products = await buildItems(group, session);
-        const distanceKm = calculateDistance(
-          coordinates[1],
-          coordinates[0],
-          deliveryAddress.location.coordinates[1],
-          deliveryAddress.location.coordinates[0],
-        );
-        if (!Number.isFinite(distanceKm) || distanceKm < 0) {
-          throw badRequest("Could not calculate vendor delivery distance");
-        }
         const commissionOverrideBps =
           group.vendorType === "tiffinHouse"
             ? (vendor.commissionOverrideBps ??
@@ -833,24 +1027,38 @@ export const createMultiVendorParentOrder = async ({
             vendorType: group.vendorType,
           },
           itemTotalPaise: products.itemTotalPaise,
-          distanceKm,
-          serviceAreaDeliveryCharge: serviceArea.deliveryCharge || 0,
-          minimumOrderPaise: toPaise(Number(serviceArea.minOrderAmount || 0)),
+          distanceMeters: route.distanceMeters,
+          deliveryOriginCoordinates: route.origin.coordinates,
+          deliveryDestinationCoordinates: route.destination.coordinates,
+          deliveryRouteDurationSeconds: route.durationSeconds,
+          deliveryRoutingProvider: route.provider,
+          distanceCalculatedAt: route.calculatedAt,
+          deliveryCoverage: {
+            name: serviceability.serviceArea.name,
+            radiusMeters: serviceability.coverageRadiusMeters,
+          },
+          minimumOrderPaise: toPaise(
+            Number(serviceability.serviceArea?.minOrderAmount || 0),
+          ),
         });
         const riderDeliveryFeePaise = calculateRiderEarningPaise({
-          distanceMilliKm: financials.snapshot.distanceMilliKm,
+          distanceMilliKm: financials.snapshot.deliveryDistanceMeters,
           basePaise: financials.snapshot.riderBaseDeliveryPaise,
           perKmPaise: financials.snapshot.riderPerKmPaise,
           minimumPaise: financials.snapshot.riderMinimumDeliveryPaise,
           incentivePaise: financials.snapshot.riderIncentivePerDeliveryPaise,
         });
+        financials.snapshot.riderDeliveryFeePaise = riderDeliveryFeePaise;
         totalItemPaise += products.itemTotalPaise;
         vendorContexts.push({
           ...group,
           vendor,
           products,
           financials,
+          route,
+          serviceArea: serviceability.serviceArea,
           riderDeliveryFeePaise,
+          codStatus: await getEffectiveCodStatus(vendor),
         });
       }
       if (!Number.isSafeInteger(totalItemPaise)) {
@@ -884,6 +1092,17 @@ export const createMultiVendorParentOrder = async ({
       for (const [index, context] of vendorContexts.entries()) {
         const financials = context.financials;
         const discountPaise = discountAllocations[index];
+        if (
+          ["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())
+        ) {
+          const limit = context.codStatus?.maximumOrderPaise || 0;
+          const subGrandPaise = financials.grandTotalPaise - discountPaise;
+          if (limit > 0 && subGrandPaise > limit) {
+            throw badRequest(
+              `Order total exceeds the COD limit for ${context.vendor.businessName}`,
+            );
+          }
+        }
         const allocation = {
           itemTotalPaise: context.products.itemTotalPaise,
           discountPaise,
@@ -920,6 +1139,19 @@ export const createMultiVendorParentOrder = async ({
             ...financials.pricing,
             discount: fromPaise(discountPaise),
             grandTotal: fromPaise(allocation.refundablePaise),
+            breakdown: [
+              ...financials.pricing.breakdown,
+              ...(discountPaise > 0
+                ? [{
+                    key: "couponDiscount",
+                    label: "Coupon Discount",
+                    amount: fromPaise(discountPaise),
+                    explanation: couponData
+                      ? `Coupon ${couponData.coupon.code} applied`
+                      : "Coupon discount",
+                  }]
+                : []),
+            ],
           },
           commission: financials.commission,
           financialSnapshot: financials.snapshot,
@@ -957,12 +1189,64 @@ export const createMultiVendorParentOrder = async ({
         (sum, subOrder) => sum + toPaise(subOrder.pricing.grandTotal),
         0,
       );
+      if (
+        expectedGrandTotalPaise !== undefined &&
+        expectedGrandTotalPaise !== totalGrandPaise
+      ) {
+        throw new ApiError(
+          409,
+          "Order price changed after the quote; refresh the quote before paying",
+        );
+      }
       const allocations = subOrders.map((subOrder) => ({
         subOrderId: subOrder._id,
         vendorId: subOrder.vendor,
         vendorType: subOrder.vendorType,
         ...subOrder.financialAllocation,
       }));
+      const parentBreakdown = [
+        {
+          key: "itemSubtotal",
+          label: "Item Subtotal",
+          amount: fromPaise(totalItemPaise),
+          explanation: "Verified menu item and add-on prices",
+        },
+        ...(total("packagingFeePaise") > 0
+          ? [{
+              key: "packagingCharge",
+              label: "Packaging Charges",
+              amount: fromPaise(total("packagingFeePaise")),
+              explanation: "Admin-configured packaging fee",
+            }]
+          : []),
+        {
+          key: "deliveryCharge",
+          label: "Delivery Partner Fee",
+          amount: fromPaise(total("deliveryChargePaise")),
+          explanation:
+            total("deliveryChargePaise") > 0
+              ? "Vendor-wise confirmed distance delivery charges"
+              : "Delivery is free",
+        },
+        ...(total("platformFeePaise") > 0
+          ? [{
+              key: "platformFee",
+              label: "Platform Fee",
+              amount: fromPaise(total("platformFeePaise")),
+              explanation: "Admin-configured platform fee",
+            }]
+          : []),
+        ...(total("discountPaise") > 0
+          ? [{
+              key: "couponDiscount",
+              label: "Coupon Discount",
+              amount: fromPaise(total("discountPaise")),
+              explanation: couponData
+                ? `Coupon ${couponData.coupon.code} applied`
+                : "Coupon discount",
+            }]
+          : []),
+      ];
       const parentOrder = new ParentOrder({
         _id: parentOrderId,
         orderNumber: parentOrderNumber,
@@ -984,6 +1268,29 @@ export const createMultiVendorParentOrder = async ({
           discount: fromPaise(total("discountPaise")),
           tip: 0,
           grandTotal: fromPaise(totalGrandPaise),
+          delivery: {
+            vendors: subOrders.map((subOrder) => ({
+              vendorId: subOrder.vendor,
+              vendorType: subOrder.vendorType,
+              businessName:
+                vendorContexts.find(
+                  (context) =>
+                    String(context.vendor._id) === String(subOrder.vendor),
+                )?.vendor.businessName || "Vendor",
+              distanceMeters:
+                subOrder.financialSnapshot?.deliveryDistanceMeters ??
+                subOrder.financialSnapshot?.distanceMilliKm ??
+                null,
+              distanceKm:
+                Number(
+                  subOrder.financialSnapshot?.deliveryDistanceMeters ??
+                    subOrder.financialSnapshot?.distanceMilliKm ??
+                    0,
+                ) / 1000,
+              delivery: subOrder.pricing.delivery || null,
+            })),
+          },
+          breakdown: parentBreakdown,
         },
         deliveryAddress,
         customerNote,
@@ -1105,7 +1412,7 @@ export const cancelUnacceptedParentOrder = async ({
           },
           $inc: { statusRevision: 1 },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!updatedParent) {
         throw new ApiError(409, "Parent order changed during cancellation");

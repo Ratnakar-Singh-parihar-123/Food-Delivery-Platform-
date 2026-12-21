@@ -4,13 +4,16 @@ import FinancialConfiguration from "../models/FinancialConfiguration.js";
 import {
   DEFAULT_FINANCIAL_SETTINGS,
   getFinancialSettingsAt,
+  mergeFinancialSettings,
   validateFinancialSettings,
 } from "../services/financialConfigurationService.js";
 import { createAuditLog } from "../services/auditLogService.js";
 
 const SETTING_KEYS = Object.keys(DEFAULT_FINANCIAL_SETTINGS);
+const INITIAL_CONFIGURATION_ID = "00000000000000000000f1a1";
 
 export const getFinancialConfiguration = asyncHandler(async (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
   const [active, upcoming, history] = await Promise.all([
     getFinancialSettingsAt(),
     FinancialConfiguration.findOne({ effectiveAt: { $gt: new Date() } })
@@ -35,7 +38,13 @@ export const getFinancialConfiguration = asyncHandler(async (req, res) => {
 });
 
 export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
-  const { settings, reason, effectiveAt } = req.body;
+  const {
+    settings,
+    reason,
+    effectiveAt,
+    expectedVersion,
+    expectedRevision,
+  } = req.body;
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     throw new ApiError(400, "A settings object is required");
   }
@@ -59,12 +68,31 @@ export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
   }
 
   const active = await getFinancialSettingsAt(startsAt);
+  const current = await getFinancialSettingsAt();
+  if (
+    expectedRevision !== undefined &&
+    (!Number.isSafeInteger(expectedRevision) ||
+      expectedRevision !== current.revision)
+  ) {
+    throw new ApiError(
+      409,
+      "Financial settings changed in another Admin session. Reload the latest configuration before saving.",
+    );
+  }
+  if (
+    expectedVersion !== undefined &&
+    expectedVersion !== (current.version || "")
+  ) {
+    throw new ApiError(
+      409,
+      "Financial settings changed in another Admin session. Reload the latest configuration before saving.",
+    );
+  }
   let nextSettings;
   try {
-    nextSettings = validateFinancialSettings({
-      ...active.settings,
-      ...settings,
-    });
+    nextSettings = validateFinancialSettings(
+      mergeFinancialSettings(active.settings, settings),
+    );
   } catch (error) {
     throw new ApiError(400, error.message);
   }
@@ -82,12 +110,56 @@ export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
     );
   }
 
-  const configuration = await FinancialConfiguration.create({
-    settings: nextSettings,
-    effectiveAt: startsAt,
-    reason: reason.trim(),
-    createdBy: req.admin._id,
-  });
+  if (current.version && expectedVersion !== undefined) {
+    const revisionFilter = {
+      _id: current.version,
+      $or: [
+        { revision: current.revision },
+        ...(current.revision === 0 ? [{ revision: { $exists: false } }] : []),
+      ],
+    };
+    const claimedVersion = await FinancialConfiguration.findOneAndUpdate(
+      revisionFilter,
+      { $inc: { revision: 1 } },
+      { returnDocument: "after" },
+    );
+    if (!claimedVersion) {
+      throw new ApiError(
+        409,
+        "Financial settings changed in another Admin session. Reload the latest configuration before saving.",
+      );
+    }
+  }
+
+  let configuration;
+  try {
+    configuration = await FinancialConfiguration.create({
+      ...(!current.version ? { _id: INITIAL_CONFIGURATION_ID } : {}),
+      settings: nextSettings,
+      effectiveAt: startsAt,
+      reason: reason.trim(),
+      createdBy: req.admin._id,
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      throw new ApiError(
+        409,
+        "Financial settings were saved by another Admin session. Reload the latest configuration before saving.",
+      );
+    }
+    throw error;
+  }
+  const savedConfiguration = await FinancialConfiguration.findById(
+    configuration._id,
+  ).lean();
+  const latestActive = await getFinancialSettingsAt();
+  if (
+    !savedConfiguration ||
+    !savedConfiguration.settings ||
+    String(savedConfiguration._id) !== String(configuration._id)
+  ) {
+    throw new ApiError(500, "Financial configuration was not persisted");
+  }
 
   await createAuditLog({
     actor: {
@@ -99,20 +171,29 @@ export const updateFinancialConfiguration = asyncHandler(async (req, res) => {
     action: "update",
     module: "settings",
     target: {
-      id: configuration._id,
+      id: savedConfiguration._id,
       type: "configuration",
-      name: `Financial configuration ${configuration._id}`,
+      name: `Financial configuration ${savedConfiguration._id}`,
     },
     description: reason.trim(),
     before: active.settings,
-    after: nextSettings,
+    after: savedConfiguration.settings,
     req,
-    metadata: { effectiveAt: startsAt, previousVersion: active.version },
+    metadata: {
+      effectiveAt: startsAt,
+      previousVersion: current.version,
+      revision: savedConfiguration.revision,
+    },
   });
 
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.status(201).json({
     success: true,
     message: "Financial configuration version created",
-    data: { configuration },
+    data: {
+      configuration: savedConfiguration,
+      currentVersion: latestActive.version || "",
+      currentRevision: latestActive.revision,
+    },
   });
 });

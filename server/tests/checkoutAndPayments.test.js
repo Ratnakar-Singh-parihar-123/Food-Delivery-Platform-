@@ -119,7 +119,13 @@ console.log("Starting Checkout & Payments Complete Test Suite...");
   const financialConfig = {
     version: "v1_test",
     effectiveAt: new Date(),
-    settings: DEFAULT_FINANCIAL_SETTINGS,
+    settings: {
+      ...DEFAULT_FINANCIAL_SETTINGS,
+      packagingFeePaise: 1000,
+      platformFeePaise: 1500,
+      deliveryPerKmPaise: 500,
+      deliveryMinimumFeePaise: 2000,
+    },
   };
 
   // Vendor 1 (Normal Restaurant): 2 items @ ₹250 = ₹500 (50000 paise)
@@ -127,7 +133,7 @@ console.log("Starting Checkout & Payments Complete Test Suite...");
     financialConfig,
     vendor: { commissionPercentage: 15, minimumOrderAmount: 0 },
     itemTotalPaise: 50000,
-    distanceKm: 3.5,
+    distanceMeters: 3500,
   });
 
   // Packaging fee: ₹10 (1000 paise), Delivery fee: min ₹20 (2000 paise) or ₹5/km (3.5*5 = 17.5 -> max is 20), Platform fee: ₹15 (1500 paise)
@@ -136,13 +142,19 @@ console.log("Starting Checkout & Payments Complete Test Suite...");
   assert.equal(v1Snapshot.deliveryChargePaise, 2000);
   assert.equal(v1Snapshot.grandTotalPaise, 50000 + 1000 + 2000 + 1500); // 54500 paise = ₹545.00
   assert.equal(v1Snapshot.pricing.grandTotal, 545);
+  assert.equal(v1Snapshot.pricing.delivery.distanceKm, 3.5);
+  assert.equal(v1Snapshot.pricing.delivery.baseFee, 0);
+  assert.equal(v1Snapshot.pricing.delivery.minimumFee, 20);
+  assert.ok(
+    v1Snapshot.pricing.breakdown.some((entry) => entry.key === "deliveryCharge"),
+  );
 
   // Vendor 2 (Homely Tiffin House): 1 tiffin @ ₹120 = ₹120 (12000 paise), 6km distance
   const v2Snapshot = calculateOrderFinancialSnapshot({
     financialConfig,
     vendor: { commissionPercentage: 10, minimumOrderAmount: 0 },
     itemTotalPaise: 12000,
-    distanceKm: 6.0,
+    distanceMeters: 6000,
   });
 
   // Packaging: ₹10 (1000), Delivery: 6km * ₹5 = ₹30 (3000 paise), Platform: ₹15 (1500 paise)

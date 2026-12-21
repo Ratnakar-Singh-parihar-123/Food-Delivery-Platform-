@@ -1,4 +1,5 @@
 import FinancialConfiguration from "../models/FinancialConfiguration.js";
+import { ApiError } from "../utils/ApiError.js";
 import {
   calculatePercentagePaise,
   fromPaise,
@@ -6,12 +7,12 @@ import {
 } from "../utils/money.js";
 
 export const DEFAULT_FINANCIAL_SETTINGS = Object.freeze({
-  vendorCommissionBps: 1500,
-  tiffinCommissionBps: 1000,
+  vendorCommissionBps: 0,
+  tiffinCommissionBps: 0,
   foodOrderCommission: {
-    enabled: true,
+    enabled: false,
     type: "percentage",
-    rateBps: 1500,
+    rateBps: 0,
     fixedPaise: 0,
   },
   tableReservationCommission: {
@@ -32,7 +33,7 @@ export const DEFAULT_FINANCIAL_SETTINGS = Object.freeze({
     rateBps: 0,
     fixedPaise: 0,
   },
-  packagingFeePaise: 1000,
+  packagingFeePaise: 0,
   riderBaseDeliveryPaise: 0,
   riderPerKmPaise: 0,
   riderMinimumDeliveryPaise: 0,
@@ -41,14 +42,14 @@ export const DEFAULT_FINANCIAL_SETTINGS = Object.freeze({
   riderPayoutMinimumPaise: 0,
   riderPayoutHoldDays: 0,
   riderPayoutDayOfWeek: 1,
-  platformFeePaise: 1500,
+  platformFeePaise: 0,
   deliveryBaseFeePaise: 0,
-  deliveryPerKmPaise: 500,
-  deliveryMinimumFeePaise: 2000,
+  deliveryPerKmPaise: 0,
+  deliveryMinimumFeePaise: 0,
   minimumOrderPaise: 0,
   vendorAcceptanceTimeoutMinutes: 10,
   settlementFrequency: "weekly",
-  codEnabled: true,
+  codEnabled: false,
   codMaximumOrderPaise: 0,
   codRequireServiceArea: true,
   weeklySettlementEnabled: true,
@@ -70,6 +71,7 @@ export const validateFinancialSettings = (settings) => {
     ...(settings?.foodOrderCommission || {}),
   };
   if (!settings?.foodOrderCommission) {
+    normalized.foodOrderCommission.enabled = normalized.vendorCommissionBps > 0;
     normalized.foodOrderCommission.rateBps = normalized.vendorCommissionBps;
   }
   for (const key of [
@@ -193,6 +195,24 @@ export const validateFinancialSettings = (settings) => {
   return normalized;
 };
 
+export const mergeFinancialSettings = (currentSettings, updates) => {
+  const merged = { ...currentSettings, ...updates };
+  for (const key of [
+    "foodOrderCommission",
+    "tableReservationCommission",
+    "eventBookingCommission",
+    "roomReservationCommission",
+  ]) {
+    if (Object.hasOwn(updates, key)) {
+      merged[key] = {
+        ...(currentSettings?.[key] || {}),
+        ...(updates[key] || {}),
+      };
+    }
+  }
+  return merged;
+};
+
 export const calculateCommissionPaise = (grossAmountPaise, rule) => {
   if (!Number.isSafeInteger(grossAmountPaise) || grossAmountPaise < 0) {
     throw new Error("Gross amount must be a non-negative paise integer");
@@ -213,7 +233,6 @@ export const calculateCommissionPaise = (grossAmountPaise, rule) => {
 const resolveFoodOrderCommissionRule = ({
   settings,
   vendor,
-  hasConfiguredVersion,
 }) => {
   const override = vendor?.commissionOverrides?.foodOrders;
   if (override && typeof override.enabled === "boolean") {
@@ -237,17 +256,7 @@ const resolveFoodOrderCommissionRule = ({
     return {
       enabled: true,
       type: "percentage",
-      rateBps: hasConfiguredVersion
-        ? settings.tiffinCommissionBps
-        : Math.round(Number(vendor?.commissionPercentage || 0) * 100),
-      fixedPaise: 0,
-    };
-  }
-  if (!hasConfiguredVersion) {
-    return {
-      enabled: true,
-      type: "percentage",
-      rateBps: Math.round(Number(vendor?.commissionPercentage || 0) * 100),
+      rateBps: settings.tiffinCommissionBps,
       fixedPaise: 0,
     };
   }
@@ -263,6 +272,7 @@ export const getFinancialSettingsAt = async (date = new Date()) => {
 
   return {
     version: configuration?._id?.toString() || null,
+    revision: Number(configuration?.revision || 0),
     effectiveAt: configuration?.effectiveAt || null,
     settings: validateFinancialSettings(
       configuration?.settings || DEFAULT_FINANCIAL_SETTINGS,
@@ -274,51 +284,53 @@ export const calculateOrderFinancialSnapshot = ({
   financialConfig,
   vendor,
   itemTotalPaise,
-  distanceKm,
-  serviceAreaDeliveryCharge = 0,
-  deliveryChargeRule = null,
+  distanceMeters,
+  deliveryOriginCoordinates,
+  deliveryDestinationCoordinates,
+  deliveryRouteDurationSeconds = null,
+  deliveryRoutingProvider = null,
+  distanceCalculatedAt = new Date(),
+  deliveryCoverage = null,
   minimumOrderPaise = 0,
 } = {}) => {
   if (!Number.isSafeInteger(itemTotalPaise) || itemTotalPaise < 0) {
     throw new Error("Order item total must be a non-negative paise integer");
   }
-  const settings = financialConfig?.settings || DEFAULT_FINANCIAL_SETTINGS;
-  const hasConfiguredVersion = Boolean(financialConfig?.version);
+  if (!financialConfig?.version) {
+    throw new ApiError(
+      503,
+      "Delivery pricing is unavailable because no active Admin Financial Configuration is effective",
+    );
+  }
+  if (!Number.isFinite(distanceMeters) || distanceMeters < 0) {
+    throw new ApiError(400, "A valid road-route distance in meters is required");
+  }
+  const settings = validateFinancialSettings(
+    financialConfig.settings || DEFAULT_FINANCIAL_SETTINGS,
+  );
   const commissionRule = resolveFoodOrderCommissionRule({
     settings,
     vendor,
-    hasConfiguredVersion,
   });
   const commissionBps =
     commissionRule.type === "percentage" ? commissionRule.rateBps : 0;
-  const itemTotalRupees = fromPaise(itemTotalPaise);
-  const packagingPaise = hasConfiguredVersion
-    ? settings.packagingFeePaise
-    : 1000;
-  const platformFeePaise = hasConfiguredVersion
-    ? settings.platformFeePaise
-    : 1500;
-
-  let deliveryChargePaise;
-  if (Number(serviceAreaDeliveryCharge) > 0) {
-    deliveryChargePaise = toPaise(serviceAreaDeliveryCharge);
-  } else if (deliveryChargeRule) {
-    deliveryChargePaise = toPaise(deliveryChargeRule);
-  } else if (hasConfiguredVersion) {
-    deliveryChargePaise = Math.max(
-      settings.deliveryMinimumFeePaise,
-      settings.deliveryBaseFeePaise +
-        Math.round(Number(distanceKm || 0) * settings.deliveryPerKmPaise),
-    );
-  } else {
-    deliveryChargePaise = toPaise(
-      Math.max(20, Math.round(Number(distanceKm || 0) * 5)),
-    );
+  const packagingPaise = settings.packagingFeePaise;
+  const platformFeePaise = settings.platformFeePaise;
+  const distanceKm = distanceMeters / 1000;
+  const deliveryAdditionalDistancePaise = Math.round(
+    (distanceMeters * settings.deliveryPerKmPaise) / 1000,
+  );
+  if (!Number.isSafeInteger(deliveryAdditionalDistancePaise)) {
+    throw new ApiError(400, "Calculated delivery fee exceeds safe currency precision");
   }
+  const deliveryChargePaise = Math.max(
+    settings.deliveryMinimumFeePaise,
+    settings.deliveryBaseFeePaise + deliveryAdditionalDistancePaise,
+  );
 
   const requiredMinimumPaise = Math.max(
     toPaise(Number(vendor?.minimumOrderAmount || 0)),
-    hasConfiguredVersion ? settings.minimumOrderPaise : 0,
+    settings.minimumOrderPaise,
     minimumOrderPaise,
   );
   if (itemTotalPaise < requiredMinimumPaise) {
@@ -334,6 +346,69 @@ export const calculateOrderFinancialSnapshot = ({
   const vendorPayablePaise = Math.max(itemTotalPaise - commissionPaise, 0);
   const grandTotalPaise =
     itemTotalPaise + packagingPaise + deliveryChargePaise + platformFeePaise;
+  if (!Number.isSafeInteger(grandTotalPaise)) {
+    throw new ApiError(400, "Order total exceeds safe currency precision");
+  }
+
+  const distanceMilliKm = distanceMeters;
+  const deliveryBreakdown = {
+    source: "admin_financial_configuration",
+    distanceMeters,
+    distanceKm,
+    distanceMilliKm,
+    routingProvider: deliveryRoutingProvider,
+    origin: {
+      type: "Point",
+      coordinates: deliveryOriginCoordinates,
+    },
+    destination: {
+      type: "Point",
+      coordinates: deliveryDestinationCoordinates,
+    },
+    routeDurationSeconds: deliveryRouteDurationSeconds,
+    calculatedAt: distanceCalculatedAt,
+    serviceArea: deliveryCoverage,
+    baseFee: fromPaise(settings.deliveryBaseFeePaise),
+    perKmFee: fromPaise(settings.deliveryPerKmPaise),
+    additionalDistanceCharge: fromPaise(deliveryAdditionalDistancePaise),
+    minimumFee: fromPaise(settings.deliveryMinimumFeePaise),
+    finalCharge: fromPaise(deliveryChargePaise),
+    freeDeliveryDiscount: 0,
+  };
+  const breakdown = [
+    {
+      key: "itemSubtotal",
+      label: "Item Subtotal",
+      amount: fromPaise(itemTotalPaise),
+      explanation: "Verified menu item and add-on prices",
+    },
+    ...(packagingPaise > 0
+      ? [{
+          key: "packagingCharge",
+          label: "Packaging Charges",
+          amount: fromPaise(packagingPaise),
+          explanation: "Admin-configured packaging fee",
+        }]
+      : []),
+    {
+      key: "deliveryCharge",
+      label: "Customer Delivery Fee",
+      amount: fromPaise(deliveryChargePaise),
+      explanation:
+        deliveryChargePaise === 0
+          ? "Delivery is free"
+          : `₹${deliveryBreakdown.baseFee.toFixed(2)} base + ${distanceKm.toFixed(3)} km × ₹${deliveryBreakdown.perKmFee.toFixed(2)}/km; minimum ₹${deliveryBreakdown.minimumFee.toFixed(2)}`,
+      delivery: deliveryBreakdown,
+    },
+    ...(platformFeePaise > 0
+      ? [{
+          key: "platformFee",
+          label: "Platform Fee",
+          amount: fromPaise(platformFeePaise),
+          explanation: "Admin-configured platform fee",
+        }]
+      : []),
+  ];
 
   return {
     commissionBps,
@@ -353,6 +428,8 @@ export const calculateOrderFinancialSnapshot = ({
       discount: 0,
       tip: 0,
       grandTotal: fromPaise(grandTotalPaise),
+      delivery: deliveryBreakdown,
+      breakdown,
     },
     commission: {
       percentage: commissionRule.type === "percentage" ? commissionBps / 100 : 0,
@@ -371,11 +448,24 @@ export const calculateOrderFinancialSnapshot = ({
       packagingFeePaise: packagingPaise,
       platformFeePaise,
       deliveryChargePaise,
-      distanceMilliKm: Math.round(Number(distanceKm || 0) * 1000),
+      distanceMilliKm,
+      deliveryDistanceMeters: distanceMeters,
+      deliveryOriginCoordinates,
+      deliveryDestinationCoordinates,
+      deliveryRouteDurationSeconds,
+      deliveryRoutingProvider,
+      deliveryBaseFeePaise: settings.deliveryBaseFeePaise,
+      deliveryPerKmPaise: settings.deliveryPerKmPaise,
+      deliveryMinimumFeePaise: settings.deliveryMinimumFeePaise,
+      deliveryAdditionalDistancePaise,
+      freeDeliveryDiscountPaise: 0,
+      discountPaise: 0,
       riderBaseDeliveryPaise: settings.riderBaseDeliveryPaise,
       riderPerKmPaise: settings.riderPerKmPaise,
       riderMinimumDeliveryPaise: settings.riderMinimumDeliveryPaise,
       riderIncentivePerDeliveryPaise: settings.riderIncentivePerDeliveryPaise,
+      cancellationRefundBeforeAcceptance:
+        settings.cancellationRefundBeforeAcceptance,
       capturedAt: new Date(),
     },
   };
@@ -388,8 +478,10 @@ export const calculateRiderEarningPaise = ({
   minimumPaise,
   incentivePaise = 0,
 }) => {
+  if (!Number.isFinite(distanceMilliKm) || distanceMilliKm < 0) {
+    throw new Error("distanceMilliKm must be a non-negative distance in meters");
+  }
   for (const [field, value] of Object.entries({
-    distanceMilliKm,
     basePaise,
     perKmPaise,
     minimumPaise,
@@ -399,8 +491,8 @@ export const calculateRiderEarningPaise = ({
       throw new Error(`${field} must be a non-negative integer`);
     }
   }
-  const distancePayPaise = Number(
-    (BigInt(distanceMilliKm) * BigInt(perKmPaise) + 500n) / 1000n,
+  const distancePayPaise = Math.round(
+    (distanceMilliKm * perKmPaise) / 1000,
   );
   if (!Number.isSafeInteger(distancePayPaise)) {
     throw new Error("Rider earning exceeds safe paise precision");

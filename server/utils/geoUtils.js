@@ -56,15 +56,10 @@ export const findServiceAreaForLocation = async (location) => {
   const point = normalizeGeoPoint(location);
   if (!point) return null;
 
-  const serviceAreas = await ServiceArea.find({ isActive: true }).lean();
-  if (serviceAreas.length === 0) {
-    return {
-      name: "Default Service Area",
-      deliveryCharge: 0,
-      minOrderAmount: 0,
-      estimatedDeliveryTime: 30,
-    };
-  }
+  const serviceAreas = await ServiceArea.find({
+    isActive: true,
+    vendorId: null,
+  }).lean();
 
   return serviceAreas
     .map((serviceArea) => {
@@ -98,6 +93,13 @@ export const isVendorServiceable = async ({
 }) => {
   const point = normalizeGeoPoint(deliveryLocation);
   if (!point) return { serviceable: false, reason: "Delivery location is invalid" };
+  const pickupPoint = normalizeGeoPoint(vendorLocation);
+  if (!pickupPoint) {
+    return {
+      serviceable: false,
+      reason: "Vendor pickup coordinates are invalid or unavailable",
+    };
+  }
 
   const pin = String(pinCode || "").trim();
   const area = String(locality || "").trim().toLowerCase();
@@ -117,40 +119,47 @@ export const isVendorServiceable = async ({
         $or: [{ vendorId }, { vendorId: null }],
       }).lean();
     } catch (error) {
-      console.warn("Could not load service areas; using vendor coordinate fallback");
-    }
-  }
-
-  if (pin || area) {
-    const exactZone = vendorAreas.find((zone) => {
-      const pins = Array.from(zone.pinCodes || []).map((value) => String(value).trim());
-      const localities = Array.from(zone.localities || []).map((value) =>
-        String(value).trim().toLowerCase(),
-      );
-      return (
-        (pins.length > 0 && pins.includes(pin)) ||
-        (localities.length > 0 &&
-          localities.some((value) => area === value || area.includes(value)))
-      );
-    });
-    if (exactZone) {
-      return { serviceable: true, serviceArea: exactZone };
+      console.error("Could not load service areas for validation", error);
+      return {
+        serviceable: false,
+        reason: "Service-area validation is temporarily unavailable",
+      };
     }
   }
 
   for (const zone of vendorAreas) {
     const zoneLocation = normalizeGeoPoint(zone.location);
     if (!zoneLocation) continue;
-    const zoneLatLng = zoneLocation.coordinates;
-    const distanceKm = calculateDistance(
+
+    const radiusMeters = Number(zone.radius);
+    if (!Number.isFinite(radiusMeters) || radiusMeters < 100) continue;
+    const coverageDistanceMeters = calculateDistance(
       point.coordinates[1],
       point.coordinates[0],
-      zoneLatLng[1],
-      zoneLatLng[0],
+      zoneLocation.coordinates[1],
+      zoneLocation.coordinates[0],
+    ) * 1000;
+    if (coverageDistanceMeters > radiusMeters) continue;
+
+    const pins = Array.from(zone.pinCodes || []).map((value) =>
+      String(value).trim(),
     );
-    if (distanceKm * 1000 <= Number(zone.radius || 0)) {
-      return { serviceable: true, serviceArea: zone };
-    }
+    const localities = Array.from(zone.localities || []).map((value) =>
+      String(value).trim().toLowerCase(),
+    );
+    const hasGeographicRestrictions = pins.length > 0 || localities.length > 0;
+    const matchesGeographicRestriction =
+      (pins.length > 0 && pins.includes(pin)) ||
+      (localities.length > 0 &&
+        localities.some((value) => area === value || area.includes(value)));
+    if (hasGeographicRestrictions && !matchesGeographicRestriction) continue;
+
+    return {
+      serviceable: true,
+      serviceArea: zone,
+      coverageDistanceMeters,
+      coverageRadiusMeters: radiusMeters,
+    };
   }
 
   return { serviceable: false, reason: "Vendor is outside the delivery service area" };

@@ -5,11 +5,19 @@
 1. Build/provision Node.js and MongoDB.
 2. Set environment secrets through the platform secret store.
 3. Set `NODE_ENV=production`, production CORS origins, JWT secrets, MongoDB, and payment variables.
-4. Start `npm start` or `npm run start:api` according to whether the menu-import worker is required.
-5. Configure `/uploads` as durable storage or replace local storage with approved object storage.
-6. Configure the Razorpay webhook URL:
+4. Set `ROUTING_PROVIDER=google` and `GOOGLE_MAPS_API_KEY` in the backend
+   runtime environment. Enable Google Routes API and billing in the key's
+   Google Cloud project. Restrict its allowed APIs to Routes plus any existing
+   backend Google APIs that use the same key, and apply the backend's
+   server-side application restriction.
+5. Start `npm start` or `npm run start:api` according to whether the menu-import worker is required.
+6. Confirm startup reports the Google provider and `apiKeyPresent: true`, then
+   call the authorized Admin routing diagnostic and create a development
+   quote before enabling checkout.
+7. Configure `/uploads` as durable storage or replace local storage with approved object storage.
+8. Configure the Razorpay webhook URL:
    `/api/2026/payments/webhook/razorpay`
-7. Subscribe to required provider events and set the raw-body-compatible webhook secret.
+9. Subscribe to required provider events and set the raw-body-compatible webhook secret.
 
 ## Web panel
 

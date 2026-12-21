@@ -209,7 +209,7 @@ const createSettlementForCapturedAdvance = async (reservation, { session }) => {
         status: remainingSettlementPaise ? "pending" : "cancelled",
       },
     },
-    { upsert: true, new: true, session, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: "after", session, setDefaultsOnInsert: true },
   );
   return query;
 };
@@ -238,7 +238,7 @@ const initiateRoomRefund = async (reservation) => {
         "payment.refundId": "",
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!updated) {
     const latest = await RoomReservation.findById(reservation._id);
@@ -724,7 +724,7 @@ export const captureRoomReservationPaymentFromProvider = async (providerPayment)
               },
             },
           },
-          { new: true, session },
+          { returnDocument: "after", session },
         );
         if (!updated) throw new ApiError(409, "Expired reservation payment has already been processed");
         await RoomReservationNight.updateMany(
@@ -793,7 +793,7 @@ export const captureRoomReservationPaymentFromProvider = async (providerPayment)
             },
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!updated) {
         const current = await RoomReservation.findById(reservation._id).session(session);
@@ -904,7 +904,7 @@ export const cancelCustomerRoomReservation = asyncHandler(async (req, res) => {
             },
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!updated) throw new ApiError(409, "This reservation has already changed");
       await RoomReservationNight.updateMany(
@@ -1002,7 +1002,7 @@ export const updateVendorRoomReservationStatus = asyncHandler(async (req, res) =
             },
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (reservation && status === "rejected") {
         await RoomReservationNight.updateMany(
@@ -1091,7 +1091,7 @@ export const confirmRoomReservationRefundFromProvider = async (providerRefund) =
             "financialSnapshot.refundAmountPaise": Number(providerRefund.amount),
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!updated) return;
       await FinancialLedgerEntry.updateOne(
@@ -1159,7 +1159,7 @@ export const failRoomReservationRefundFromProvider = async (providerRefund) => {
         "payment.refundStatus": "failed",
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
 };
 
@@ -1177,6 +1177,6 @@ export const failRoomReservationPaymentFromProvider = async (providerPayment) =>
         "payment.razorpayOrderId": "",
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
 };

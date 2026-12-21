@@ -806,7 +806,7 @@ export const commitVendorMenuImport = asyncHandler(async (req, res) => {
         processingMessage: "Importing approved menu items",
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!job) throw new ApiError(409, "This menu import is already being committed.");
   const selectedItems = itemIds.map((itemId) => {

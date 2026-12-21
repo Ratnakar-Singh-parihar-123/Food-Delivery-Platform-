@@ -134,6 +134,8 @@ const orderSchema = new mongoose.Schema(
       discount: { type: Number, default: 0, min: 0 },
       tip: { type: Number, default: 0, min: 0 },
       grandTotal: { type: Number, required: true, min: 0 },
+      delivery: { type: mongoose.Schema.Types.Mixed, default: null },
+      breakdown: { type: [mongoose.Schema.Types.Mixed], default: [] },
     },
     commission: {
       percentage: { type: Number, min: 0, max: 100, default: 0 },
@@ -157,10 +159,23 @@ const orderSchema = new mongoose.Schema(
       platformFeePaise: { type: Number, min: 0, default: 0 },
       deliveryChargePaise: { type: Number, min: 0, default: 0 },
       distanceMilliKm: { type: Number, min: 0, default: 0 },
+      deliveryDistanceMeters: { type: Number, min: 0, default: null },
+      deliveryOriginCoordinates: { type: [Number], default: undefined },
+      deliveryDestinationCoordinates: { type: [Number], default: undefined },
+      deliveryRouteDurationSeconds: { type: Number, min: 0, default: null },
+      deliveryRoutingProvider: { type: String, default: null },
+      deliveryBaseFeePaise: { type: Number, min: 0, default: 0 },
+      deliveryPerKmPaise: { type: Number, min: 0, default: 0 },
+      deliveryMinimumFeePaise: { type: Number, min: 0, default: 0 },
+      deliveryAdditionalDistancePaise: { type: Number, min: 0, default: 0 },
+      freeDeliveryDiscountPaise: { type: Number, min: 0, default: 0 },
+      discountPaise: { type: Number, min: 0, default: 0 },
       riderBaseDeliveryPaise: { type: Number, min: 0, default: 0 },
       riderPerKmPaise: { type: Number, min: 0, default: 0 },
       riderMinimumDeliveryPaise: { type: Number, min: 0, default: 0 },
       riderIncentivePerDeliveryPaise: { type: Number, min: 0, default: 0 },
+      riderDeliveryFeePaise: { type: Number, min: 0, default: null },
+      cancellationRefundBeforeAcceptance: { type: Boolean, default: null },
       capturedAt: { type: Date, default: null },
     },
     financialAllocation: {
@@ -250,6 +265,7 @@ const orderSchema = new mongoose.Schema(
     razorpayOrderId: { type: String, default: "", index: true },
     paymentOrderCreationAt: { type: Date, default: null },
     razorpayPaymentId: { type: String, default: "" },
+    idempotencyKey: { type: String, default: undefined, index: true },
     otpVerified: {
       type: Boolean,
       default: false,
@@ -370,6 +386,13 @@ orderSchema.index({ customer: 1, vendor: 1, status: 1 });
 orderSchema.index({ rider: 1, status: 1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ "payment.status": 1, createdAt: -1 });
+orderSchema.index(
+  { customer: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+  },
+);
 orderSchema.index(
   { parentOrderId: 1, vendor: 1, vendorType: 1 },
   {

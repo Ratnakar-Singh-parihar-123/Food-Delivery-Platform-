@@ -417,7 +417,7 @@ const transitionHouseOrder = async (order, nextStatus, extraUpdate = {}) => {
       status: order.status,
     },
     { $set: update },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
 };
 
@@ -725,7 +725,7 @@ export const updateProfile = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $set: updates, updatedAt: Date.now() },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).select("-password");
 
     if (!tiffinHouse) {
@@ -755,7 +755,7 @@ export const uploadProfileImage = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { profileImage: imageUrl, updatedAt: Date.now() },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     res.status(200).json({
@@ -774,7 +774,7 @@ export const deleteProfileImage = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $unset: { profileImage: "" }, updatedAt: Date.now() },
-      { new: true },
+      { returnDocument: "after" },
     );
     res.status(200).json({
       success: true,
@@ -838,7 +838,7 @@ export const updateLocation = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $set: locationUpdate },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
     if (!tiffinHouse) {
       return res.status(404).json({ success: false, message: "Tiffin House not found" });
@@ -934,7 +934,7 @@ export const updateAddress = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $set: addressUpdate },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
     if (!tiffinHouse) {
       return res.status(404).json({ success: false, message: "Tiffin House not found" });
@@ -1115,7 +1115,7 @@ export const updateTiffin = async (req, res) => {
     const tiffin = await Tiffin.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: updates, updatedAt: Date.now() },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
     if (!tiffin) {
       return res
@@ -1137,7 +1137,7 @@ export const deleteTiffin = async (req, res) => {
     const tiffin = await Tiffin.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: { isAvailable: false, updatedAt: new Date() } },
-      { new: true },
+      { returnDocument: "after" },
     );
     if (!tiffin) {
       return res
@@ -1199,7 +1199,7 @@ export const setDailyMenu = async (req, res) => {
     const updatedMenu = await DailyMenu.findOneAndUpdate(
       { vendorId: req.user._id, date: dateObj },
       { items, updatedAt: Date.now() },
-      { new: true, upsert: true, runValidators: true },
+      { returnDocument: "after", upsert: true, runValidators: true },
     );
 
     res
@@ -1258,7 +1258,7 @@ export const updateMealTimings = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { mealTimings: { breakfast, lunch, dinner }, updatedAt: Date.now() },
-      { new: true },
+      { returnDocument: "after" },
     );
     res.status(200).json({
       success: true,
@@ -1295,7 +1295,7 @@ export const updateWeeklyAvailability = async (req, res) => {
         ),
         updatedAt: Date.now(),
       },
-      { new: true },
+      { returnDocument: "after" },
     );
     res.status(200).json({
       success: true,
@@ -1363,7 +1363,7 @@ export const updateKyc = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $set: { kyc: updates }, updatedAt: Date.now() },
-      { new: true },
+      { returnDocument: "after" },
     );
     res
       .status(200)
@@ -1452,7 +1452,7 @@ export const addBankDetails = async (req, res) => {
         razorpayRouteCreatedAt: null,
         updatedAt: Date.now(),
       },
-      { new: true },
+      { returnDocument: "after" },
     );
     res.status(200).json({
       success: true,
@@ -1586,7 +1586,7 @@ export const updateOnlineStatus = async (req, res) => {
     const tiffinHouse = await TiffinHouse.findOneAndUpdate(
       filter,
       { isOnline, updatedAt: Date.now() },
-      { new: true },
+      { returnDocument: "after" },
     );
     if (!tiffinHouse) {
       const existing = await TiffinHouse.findById(req.user._id).select(
@@ -1974,7 +1974,7 @@ export const updateOrderStatus = async (req, res) => {
                 status: "completed",
               },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true },
+            { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
           );
         } catch (error) {
           if (error?.code !== 11000) throw error;
@@ -2248,7 +2248,7 @@ export const updateSubscriptionPlan = async (req, res) => {
     const plan = await SubscriptionPlan.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: updates, updatedAt: Date.now() },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
     if (!plan) {
       return res
@@ -2269,7 +2269,7 @@ export const deleteSubscriptionPlan = async (req, res) => {
     const plan = await SubscriptionPlan.findOneAndUpdate(
       { _id: id, tiffinHouse: req.user._id },
       { $set: { isActive: false, updatedAt: new Date() } },
-      { new: true },
+      { returnDocument: "after" },
     );
     if (!plan) {
       return res
@@ -2768,7 +2768,7 @@ export const markNotificationRead = async (req, res) => {
     await NotificationRead.findOneAndUpdate(
       { notification: id, userId: req.user._id, userType: "houseTiffin" },
       { $setOnInsert: { readAt: new Date() } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: "after" },
     );
     res.status(200).json({ success: true, data: notification });
   } catch (error) {

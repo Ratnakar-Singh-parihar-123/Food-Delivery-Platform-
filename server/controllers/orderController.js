@@ -8,7 +8,6 @@ import Notification from "../models/notification.js";
 import Rider from "../models/rider.js";
 import Delivery from "../models/Delivery.js";
 import ServiceArea from "../models/serviceArea.js";
-import DeliveryCharge from "../models/DeliveryCharge.js";
 import MenuItem from "../models/MenuItem.js";
 import { ApiError } from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -17,9 +16,11 @@ import {
   storeDevelopmentDeliveryOtp,
 } from "../utils/developmentOtp.js";
 import {
+  calculateRiderEarningPaise,
   calculateOrderFinancialSnapshot,
   getFinancialSettingsAt,
 } from "../services/financialConfigurationService.js";
+import { calculateRoadRoute } from "../services/deliveryRouteService.js";
 import { fromPaise, toPaise } from "../utils/money.js";
 import { createAuditLog } from "../services/auditLogService.js";
 import { mayCustomerCancelOrder } from "../services/orderLifecyclePolicy.js";
@@ -30,6 +31,8 @@ import {
   quoteMultiVendorOrder,
   refreshParentOrderStatus,
   transitionParentedSubOrder,
+  validateAndCalculateCoupon,
+  addCouponUsage,
 } from "../services/multiVendorOrderService.js";
 import {
   markCashCollectedForOrder,
@@ -37,7 +40,11 @@ import {
   releaseReservedCashForOrder,
   reserveCashForOrder,
 } from "../services/riderFinancialService.js";
-import { requestRefundForOrder } from "../services/orderFinancialService.js";
+import {
+  isAutomaticCancellationRefundEnabled,
+  requestCancellationRefundForOrder,
+  requestRefundForOrder,
+} from "../services/orderFinancialService.js";
 import { resolveMenuAddOnSnapshot } from "../services/menuAddOnService.js";
 import { releaseSettlementForDeliveredOrder } from "../services/paymentService.js";
 import { hydrateMissingOrderItemImages } from "../services/orderImageHydrationService.js";
@@ -125,7 +132,7 @@ const autoAssignReadyOrder = async ({ order, rider, pickupLocation }) => {
             "timeline.riderAssignedAt": new Date(),
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
   if (!assignedOrder) {
     if (reservation) {
@@ -151,27 +158,33 @@ const autoAssignReadyOrder = async ({ order, rider, pickupLocation }) => {
 const buildOrderFinancials = async ({
   vendor,
   itemTotalPaise,
-  distanceKm,
+  route,
   serviceArea,
 }) => {
   const financialConfig = await getFinancialSettingsAt();
-  const chargeRule = serviceArea?.deliveryCharge
-    ? null
-    : await DeliveryCharge.findOne({
-        distanceFrom: { $lte: distanceKm },
-        distanceTo: { $gte: distanceKm },
-        isActive: true,
-      }).select("charge");
 
   try {
     const financials = calculateOrderFinancialSnapshot({
       financialConfig,
       vendor,
       itemTotalPaise,
-      distanceKm,
-      serviceAreaDeliveryCharge: serviceArea?.deliveryCharge || 0,
-      deliveryChargeRule: chargeRule?.charge,
+      distanceMeters: route.distanceMeters,
+      deliveryOriginCoordinates: route.origin.coordinates,
+      deliveryDestinationCoordinates: route.destination.coordinates,
+      deliveryRouteDurationSeconds: route.durationSeconds,
+      deliveryRoutingProvider: route.provider,
+      distanceCalculatedAt: route.calculatedAt,
+      deliveryCoverage: serviceArea
+        ? { name: serviceArea.name, radiusMeters: serviceArea.radius }
+        : null,
       minimumOrderPaise: toPaise(Number(serviceArea?.minOrderAmount || 0)),
+    });
+    financials.snapshot.riderDeliveryFeePaise = calculateRiderEarningPaise({
+      distanceMilliKm: financials.snapshot.deliveryDistanceMeters,
+      basePaise: financials.snapshot.riderBaseDeliveryPaise,
+      perKmPaise: financials.snapshot.riderPerKmPaise,
+      minimumPaise: financials.snapshot.riderMinimumDeliveryPaise,
+      incentivePaise: financials.snapshot.riderIncentivePerDeliveryPaise,
     });
     return { financialConfig, financials };
   } catch (error) {
@@ -187,12 +200,16 @@ export const quoteOrder = asyncHandler(async (req, res) => {
   if (req.userType && req.userType !== "customer") {
     throw new ApiError(403, "Customer access required");
   }
+  const requestId = crypto.randomUUID();
+  req.requestId = requestId;
+  res.setHeader("X-Request-ID", requestId);
   const customerId = req.user?.id || req.user?._id;
   const quote = await quoteMultiVendorOrder({
     customerId,
     groups: req.body?.vendors,
     deliveryAddress: req.body?.deliveryAddress,
     couponCode: req.body?.couponCode,
+    requestId,
   });
 
   res.status(200).json({
@@ -207,6 +224,9 @@ export const placeOrder = asyncHandler(async (req, res) => {
   if (req.userType && req.userType !== "customer") {
     throw new ApiError(403, "Customer access required");
   }
+  const requestId = req.requestId || crypto.randomUUID();
+  req.requestId = requestId;
+  res.setHeader("X-Request-ID", requestId);
   const customerId = req.user.id || req.user._id;
   if (Array.isArray(req.body?.vendors)) {
     const result = await createMultiVendorParentOrder({
@@ -217,6 +237,8 @@ export const placeOrder = asyncHandler(async (req, res) => {
       customerNote: req.body.customerNote || "",
       couponCode: req.body.couponCode,
       idempotencyKey: req.get("Idempotency-Key") || req.body.idempotencyKey,
+      expectedGrandTotalPaise: req.body.expectedGrandTotalPaise,
+      requestId,
     });
     const io = req.app?.get("io");
     if (io && !result.reused) {
@@ -254,7 +276,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
             },
           },
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
       );
       if (io) {
         io.to(`user:${subOrder.vendor}`).emit("notification:new", notification);
@@ -278,7 +300,31 @@ export const placeOrder = asyncHandler(async (req, res) => {
     paymentMethod,
     customerNote,
     couponCode,
+    expectedGrandTotalPaise,
   } = req.body;
+
+  const idempotencyKey =
+    req.get("Idempotency-Key") || req.body.idempotencyKey;
+  if (idempotencyKey) {
+    if (
+      typeof idempotencyKey !== "string" ||
+      idempotencyKey.length < 8 ||
+      idempotencyKey.length > 128
+    ) {
+      throw new ApiError(400, "idempotencyKey must be between 8 and 128 characters");
+    }
+    const priorOrder = await Order.findOne({
+      customer: customerId,
+      idempotencyKey,
+    });
+    if (priorOrder) {
+      return res.status(200).json({
+        success: true,
+        message: "Existing checkout returned",
+        data: { order: priorOrder },
+      });
+    }
+  }
 
   if (!Array.isArray(items) || items.length === 0 || items.length > 100) {
     throw new ApiError(400, "Order must include between 1 and 100 items");
@@ -325,13 +371,11 @@ export const placeOrder = asyncHandler(async (req, res) => {
     );
   }
 
-  // Calculate distance
-  const distance = calculateDistance(
-    vendor.address.location.coordinates[1],
-    vendor.address.location.coordinates[0],
-    deliveryAddress.location.coordinates[1],
-    deliveryAddress.location.coordinates[0],
-  );
+  const route = await calculateRoadRoute({
+    origin: vendor.address.location,
+    destination: deliveryAddress.location,
+    requestId,
+  });
 
   // Validate items & calculate totals
   let itemTotalPaise = 0;
@@ -388,14 +432,45 @@ export const placeOrder = asyncHandler(async (req, res) => {
   const { financialConfig, financials } = await buildOrderFinancials({
     vendor,
     itemTotalPaise,
-    distanceKm: distance,
-    serviceArea,
+    route,
+    serviceArea: serviceability.serviceArea,
   });
+  const couponData = await validateAndCalculateCoupon({
+    couponCode,
+    customerId,
+    itemTotalPaise,
+    vendors: [{ vendorId: vendor._id }],
+  });
+  const discountPaise = couponData?.discountPaise || 0;
+  const grandTotalPaise =
+    financials.grandTotalPaise - discountPaise;
+  if (!Number.isSafeInteger(grandTotalPaise) || grandTotalPaise <= 0) {
+    throw new ApiError(400, "Order total must be positive");
+  }
+  if (
+    expectedGrandTotalPaise !== undefined &&
+    (!Number.isSafeInteger(expectedGrandTotalPaise) ||
+      expectedGrandTotalPaise < 0)
+  ) {
+    throw new ApiError(
+      400,
+      "expectedGrandTotalPaise must be a non-negative integer",
+    );
+  }
+  if (
+    expectedGrandTotalPaise !== undefined &&
+    expectedGrandTotalPaise !== grandTotalPaise
+  ) {
+    throw new ApiError(
+      409,
+      "Order price changed after the quote; refresh the quote before paying",
+    );
+  }
   if (["cash", "cod"].includes(String(paymentMethod || "").toLowerCase())) {
     const cod = await getEffectiveCodStatus(vendor);
     if (
       cod.maximumOrderPaise > 0 &&
-      Number(financials.grandTotalPaise || 0) > cod.maximumOrderPaise
+      Number(grandTotalPaise || 0) > cod.maximumOrderPaise
     ) {
       throw new ApiError(400, "Order total exceeds the vendor COD limit");
     }
@@ -416,9 +491,27 @@ export const placeOrder = asyncHandler(async (req, res) => {
     orderNumber,
     pickupCode,
     items: orderItems,
-    pricing: financials.pricing,
+    pricing: {
+      ...financials.pricing,
+      discount: fromPaise(discountPaise),
+      grandTotal: fromPaise(grandTotalPaise),
+      breakdown: [
+        ...financials.pricing.breakdown,
+        ...(discountPaise > 0
+          ? [{
+              key: "couponDiscount",
+              label: "Coupon Discount",
+              amount: fromPaise(discountPaise),
+              explanation: `Coupon ${couponData.coupon.code} applied`,
+            }]
+          : []),
+      ],
+    },
     commission: financials.commission,
-    financialSnapshot: financials.snapshot,
+    financialSnapshot: {
+      ...financials.snapshot,
+      discountPaise,
+    },
     vendorAcceptanceDeadlineAt: acceptanceDeadlineAt,
     payment: {
       method: paymentMethod || "cash",
@@ -426,12 +519,27 @@ export const placeOrder = asyncHandler(async (req, res) => {
     },
     deliveryAddress,
     customerNote: customerNote || "",
-    coupon: couponCode ? { code: couponCode } : undefined,
+    coupon: couponData
+      ? {
+          code: couponData.coupon.code,
+          discountType: couponData.coupon.discountType,
+          discountValue: couponData.coupon.discountValue,
+        }
+      : undefined,
+    idempotencyKey: idempotencyKey || undefined,
     status: "placed",
     estimatedDeliveryAt: new Date(Date.now() + 45 * 60000),
   });
 
   await order.save();
+  if (couponData) {
+    await addCouponUsage({
+      coupon: couponData.coupon,
+      customerId,
+      parentOrderId: null,
+      orderId: order._id,
+    });
+  }
   await createAdminEventNotification({
     dedupeKey: `customer-order:${order._id}`,
     senderId: customerId,
@@ -484,12 +592,15 @@ export const cancelOrder = asyncHandler(async (req, res) => {
         delivery.status = "cancelled";
         await delivery.save();
       }
-      const refund = await requestRefundForOrder(subOrder, {
+      const refund = await requestCancellationRefundForOrder(subOrder, {
         reason: reason || "Customer cancelled before vendor acceptance",
         initiatedBy: "customer",
       });
       if (refund) refunds.push(refund);
     }
+    const refundsDisabled = cancelled.subOrders.some(
+      (subOrder) => !isAutomaticCancellationRefundEnabled(subOrder),
+    );
     const io = req.app?.get("io");
     io?.to(`customer:${customerId}`).emit("order:updated", {
       order: cancelled.parentOrder,
@@ -497,8 +608,9 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     });
     return res.json({
       success: true,
-      message:
-        "Parent order cancelled; refunds await provider confirmation where applicable",
+      message: refundsDisabled
+        ? "Parent order cancelled; automatic refunds are disabled by the saved order policy for one or more items"
+        : "Parent order cancelled; refunds await provider confirmation where applicable",
       data: {
         order: cancelled.parentOrder,
         subOrders: cancelled.subOrders,
@@ -520,13 +632,15 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     order.status === "cancelled" &&
     order.cancellation?.cancelledBy === "customer"
   ) {
-    const refund = await requestRefundForOrder(order, {
+    const refund = await requestCancellationRefundForOrder(order, {
       reason: order.cancellation.reason,
       initiatedBy: "customer",
     });
     return res.json({
       success: true,
-      message: "Order is already cancelled",
+      message: isAutomaticCancellationRefundEnabled(order)
+        ? "Order is already cancelled"
+        : "Order is already cancelled; automatic refund is disabled by the saved order policy",
       data: { order, refund },
     });
   }
@@ -546,7 +660,7 @@ export const cancelOrder = asyncHandler(async (req, res) => {
         },
       },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
   if (!order) {
     throw new ApiError(
@@ -561,7 +675,7 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     await delivery.save();
   }
 
-  const refund = await requestRefundForOrder(order, {
+  const refund = await requestCancellationRefundForOrder(order, {
     reason: reason || "Customer cancelled before vendor acceptance",
     initiatedBy: "customer",
   });
@@ -571,7 +685,9 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     success: true,
     message: refund
       ? "Order cancelled; any online refund is pending provider confirmation"
-      : "Order cancelled successfully",
+      : isAutomaticCancellationRefundEnabled(order)
+        ? "Order cancelled successfully"
+        : "Order cancelled; automatic refund is disabled by the saved order policy",
     data: { order, refund },
   });
 });
@@ -620,7 +736,7 @@ export const cancelParentSubOrder = asyncHandler(async (req, res) => {
     delivery.status = "cancelled";
     await delivery.save();
   }
-  const refund = await requestRefundForOrder(subOrder, {
+  const refund = await requestCancellationRefundForOrder(subOrder, {
     reason,
     initiatedBy: "customer",
   });
@@ -631,8 +747,11 @@ export const cancelParentSubOrder = asyncHandler(async (req, res) => {
   });
   res.json({
     success: true,
-    message:
-      "Vendor sub-order cancelled; any online refund awaits provider confirmation",
+    message: refund
+      ? "Vendor sub-order cancelled; any online refund awaits provider confirmation"
+      : isAutomaticCancellationRefundEnabled(subOrder)
+        ? "Vendor sub-order cancelled"
+        : "Vendor sub-order cancelled; automatic refund is disabled by the saved order policy",
     data: { order: updatedParent, subOrder, refund },
   });
 });
@@ -677,6 +796,24 @@ export const reorderOrder = asyncHandler(async (req, res) => {
   ) {
     throw new ApiError(400, "Vendor is not available at the moment");
   }
+  const serviceability = await isVendorServiceable({
+    vendorId: vendor._id,
+    vendorLocation: vendor.address?.location,
+    deliveryLocation: deliveryAddress?.location,
+    pinCode: deliveryAddress?.pincode || deliveryAddress?.postalCode,
+    locality: deliveryAddress?.locality || deliveryAddress?.landmark,
+  });
+  if (!serviceability.serviceable) {
+    throw new ApiError(
+      400,
+      serviceability.reason || "Delivery address is outside the vendor's service area",
+    );
+  }
+  const route = await calculateRoadRoute({
+    origin: vendor.address.location,
+    destination: deliveryAddress.location,
+    requestId: req.requestId,
+  });
 
   // Recalculate pricing (same as placeOrder)
   let itemTotalPaise = 0;
@@ -730,17 +867,11 @@ export const reorderOrder = asyncHandler(async (req, res) => {
     });
   }
 
-  const distance = calculateDistance(
-    vendor.address.location.coordinates[1],
-    vendor.address.location.coordinates[0],
-    deliveryAddress.location.coordinates[1],
-    deliveryAddress.location.coordinates[0],
-  );
-
   const { financialConfig, financials } = await buildOrderFinancials({
     vendor,
     itemTotalPaise,
-    distanceKm: distance,
+    route,
+    serviceArea: serviceability.serviceArea,
   });
   const acceptanceDeadlineAt = new Date(
     Date.now() +
@@ -909,7 +1040,7 @@ export const acceptVendorOrder = asyncHandler(async (req, res) => {
         ],
       },
       { $set: { status: "preparing", "timeline.preparationStartedAt": now } },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
   }
   if (!order) {
@@ -960,7 +1091,7 @@ export const rejectVendorOrder = asyncHandler(async (req, res) => {
           cancellation,
         },
       },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
   }
   if (!order) {
@@ -1417,7 +1548,7 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
             "timeline.riderAssignedAt": new Date(),
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
   if (!assignedOrder) {
     if (cashReservation) {
@@ -1833,7 +1964,7 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
           rider: order.rider || null,
         },
         { $set: { rider: rider._id } },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
     } else {
       assigned = await Order.findOneAndUpdate(
@@ -1853,7 +1984,7 @@ export const adminAssignOrderRider = asyncHandler(async (req, res) => {
               : {}),
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
     }
     if (!assigned) throw new ApiError(409, "Order changed; refresh and retry");
@@ -2031,7 +2162,7 @@ export const adminCancelOrder = asyncHandler(async (req, res) => {
         },
       },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
   if (!order) {
     const exists = await Order.exists({ _id: orderId });

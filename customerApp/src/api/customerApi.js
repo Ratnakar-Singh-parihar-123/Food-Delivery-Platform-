@@ -357,8 +357,8 @@ export const cancelEventBooking = async (bookingId, reason) => {
 };
 
 // ─── Checkout & Payments ────────────────────────────────────
-export const quoteOrder = async orderData => {
-  const response = await api.post('/orders/quote', orderData);
+export const quoteOrder = async (orderData, config = {}) => {
+  const response = await api.post('/orders/quote', orderData, config);
   return response.data;
 };
 

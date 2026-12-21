@@ -110,15 +110,64 @@ console.log("Starting Location and Serviceability Test Suite...");
       zone._id,
     );
     ServiceArea.find = () => ({ lean: async () => [] });
-    assert.equal(
-      (await findServiceAreaForLocation(deliveryLocation)).name,
-      "Default Service Area",
-    );
+    assert.equal(await findServiceAreaForLocation(deliveryLocation), null);
   } finally {
     ServiceArea.find = originalFind;
   }
 
   console.log("✔ Configured service-area radius boundaries passed");
+}
+
+{
+  const originalFind = ServiceArea.find;
+  const vendorLocation = {
+    type: "Point",
+    coordinates: [77.4126, 23.2599],
+  };
+  const outsideRadiusWithMatchingPin = {
+    vendorId: "vendor-1",
+    location: vendorLocation,
+    radius: 5000,
+    isActive: true,
+    pinCodes: ["462001"],
+    localities: [],
+  };
+  ServiceArea.find = () => ({
+    lean: async () => [outsideRadiusWithMatchingPin],
+  });
+  try {
+    const outside = await isVendorServiceable({
+      vendorId: "vendor-1",
+      vendorLocation,
+      deliveryLocation: {
+        type: "Point",
+        coordinates: [77.5, 23.2599],
+      },
+      pinCode: "462001",
+    });
+    assert.equal(outside.serviceable, false);
+
+    const offsetServiceAreaCenter = await isVendorServiceable({
+      vendorId: "vendor-1",
+      vendorLocation: {
+        type: "Point",
+        coordinates: [77.413, 23.2599],
+      },
+      deliveryLocation: {
+        type: "Point",
+        coordinates: [77.4127, 23.2599],
+      },
+      pinCode: "462001",
+    });
+    assert.equal(
+      offsetServiceAreaCenter.serviceable,
+      true,
+      "Configured vendor coverage may be centered near, not exactly at, pickup coordinates",
+    );
+  } finally {
+    ServiceArea.find = originalFind;
+  }
+  console.log("✔ Service radius gates PIN matches; nearby zone centers remain valid");
 }
 
 function outcomeAvailable(result) {

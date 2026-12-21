@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./config/loadEnvironment.js";
 import http from "http";
 import mongoose from "mongoose";
 import app, { corsOptions } from "./app.js";
@@ -6,6 +6,9 @@ import connectDB from "./config/db.js";
 import { initializeSocket } from "./socket/socket.js";
 import { processExpiredVendorOrders } from "./services/orderTimeoutService.js";
 import { closeRedis, connectRedis } from "./services/redisCache.js";
+import { logRoutingStartupDiagnostics } from "./services/deliveryRouteService.js";
+
+logRoutingStartupDiagnostics();
 
 /* =====================================================
    ENV VALIDATION

@@ -23,7 +23,23 @@ Copy `server/.env.example` to `server/.env`. Values below are names and purpose 
 
 ## Integrations
 
-`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, `GOOGLE_MAPS_API_KEY`, SMTP variables, and Twilio variables. Twilio also supports `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` where configured.
+`FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`,
+`GOOGLE_MAPS_API_KEY`, SMTP variables, and Twilio variables. Twilio also
+supports `TWILIO_API_KEY_SID` and `TWILIO_API_KEY_SECRET` where configured.
+
+## Delivery routing
+
+| Variable | Purpose |
+|---|---|
+| `ROUTING_PROVIDER` | Set to `google`; delivery quotes do not fall back to OSRM or another provider |
+| `GOOGLE_MAPS_API_KEY` | Backend key authorized for Google Routes API; shared variable is also used by existing Google integrations |
+
+The backend startup log reports only the selected provider, whether the API
+key is present, and whether configuration is valid. It never logs the key.
+Startup validation does not test Google connectivity; use the authorized
+Admin routing diagnostic for that. Deployment secret stores must set these
+variables explicitly; the local `.env` file is not a production configuration
+source.
 
 ## Bank encryption
 

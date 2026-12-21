@@ -11,25 +11,39 @@ import { SkeletonBox } from '../common/SkeletonBox';
 export default function HomeSkeleton() {
   const { colors } = useAppTheme();
   const { width } = useWindowDimensions();
-  const hubWidth = Math.floor((width - 32 - 10) / 2);
+
+  const shortcutSize = Math.min(60, Math.max(48, Math.floor((width - 64) / 5)));
 
   return (
     <View style={styles.container}>
-      {/* 2x2 Quick Hub Skeleton */}
-      <View style={styles.hubGrid}>
+      {/* Promotional Banner Skeleton */}
+      <SkeletonBox height={164} radius={22} style={styles.banner} />
+
+      {/* Quick Discovery Shortcuts Skeleton */}
+      <View style={styles.quickHubRow}>
         {[0, 1, 2, 3].map(key => (
-          <SkeletonBox key={key} width={hubWidth} height={58} radius={18} />
+          <View key={key} style={styles.quickHubItem}>
+            <SkeletonBox
+              width={shortcutSize}
+              height={shortcutSize}
+              radius={21}
+            />
+            <SkeletonBox
+              width="88%"
+              height={10}
+              radius={5}
+              style={styles.shortcutLabel}
+            />
+          </View>
         ))}
       </View>
 
-      {/* Banner Skeleton */}
-      <SkeletonBox height={164} radius={22} style={{ marginTop: 14 }} />
-
-      {/* Categories */}
+      {/* Categories Section */}
       <View style={styles.sectionHeading}>
         <SkeletonBox width="45%" height={17} radius={8} />
         <SkeletonBox width={52} height={12} radius={6} />
       </View>
+
       <View style={styles.categoryRow}>
         {[1, 2, 3, 4].map(key => (
           <View key={key} style={styles.categoryColumn}>
@@ -38,17 +52,18 @@ export default function HomeSkeleton() {
               width={48}
               height={9}
               radius={4}
-              style={{ marginTop: 7 }}
+              style={styles.categoryLabel}
             />
           </View>
         ))}
       </View>
 
-      {/* Restaurants */}
+      {/* Restaurants Section */}
       <View style={styles.sectionHeading}>
         <SkeletonBox width="42%" height={17} radius={8} />
         <SkeletonBox width={52} height={12} radius={6} />
       </View>
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -68,13 +83,13 @@ export default function HomeSkeleton() {
             <SkeletonBox
               height={102}
               radius={14}
-              style={{ marginBottom: 10 }}
+              style={styles.restaurantImage}
             />
             <SkeletonBox
               width="75%"
               height={13}
               radius={6}
-              style={{ marginBottom: 6 }}
+              style={styles.restaurantTitle}
             />
             <SkeletonBox width="50%" height={10} radius={5} />
           </View>
@@ -89,11 +104,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 14,
   },
-  hubGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+
+  banner: {
+    marginBottom: 0,
   },
+
+  quickHubRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    paddingTop: 17,
+    paddingBottom: 18,
+    columnGap: 6,
+  },
+
+  quickHubItem: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+  },
+
+  shortcutLabel: {
+    marginTop: 10,
+  },
+
   sectionHeading: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -101,20 +136,36 @@ const styles = StyleSheet.create({
     marginTop: 20,
     marginBottom: 10,
   },
+
   categoryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
+
   categoryColumn: {
     alignItems: 'center',
     width: 72,
   },
+
+  categoryLabel: {
+    marginTop: 7,
+  },
+
   restaurantRow: {
     flexDirection: 'row',
     gap: 12,
   },
+
   restaurantCard: {
     borderRadius: 20,
     padding: 9,
+  },
+
+  restaurantImage: {
+    marginBottom: 10,
+  },
+
+  restaurantTitle: {
+    marginBottom: 6,
   },
 });

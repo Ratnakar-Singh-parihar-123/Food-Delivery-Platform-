@@ -41,7 +41,7 @@ export async function processNextVendorMenuImport() {
       },
       $inc: { attempts: 1 },
     },
-    { new: true, sort: { createdAt: 1 } },
+    { returnDocument: "after", sort: { createdAt: 1 } },
   ).select("+documents.storagePath");
 
   if (!job) return false;

@@ -1131,7 +1131,7 @@ export const updateFoodCategory = async (req, res) => {
   try {
     const { id } = req.params;
     const category = await FoodCategory.findByIdAndUpdate(id, req.body, {
-      new: true,
+      returnDocument: "after",
     });
     if (!category)
       return res.status(404).json({ success: false, message: "Not found" });

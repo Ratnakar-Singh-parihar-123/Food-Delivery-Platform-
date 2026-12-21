@@ -13,11 +13,6 @@ import { useAppTheme } from '../../theme/ThemeContext';
 const THEME_OPTIONS = [
   { value: 'light', label: 'Light', description: 'Always use the light theme' },
   { value: 'dark', label: 'Dark', description: 'Always use the dark theme' },
-  {
-    value: 'system',
-    label: 'System default',
-    description: 'Follow your device appearance',
-  },
 ];
 
 export default function SettingsScreen({ navigation }) {
@@ -39,7 +34,7 @@ export default function SettingsScreen({ navigation }) {
   };
   const selectedTheme =
     THEME_OPTIONS.find(option => option.value === preference)?.label ||
-    'System default';
+    'Light';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -166,13 +161,6 @@ export default function SettingsScreen({ navigation }) {
                       {option.description}
                     </AppText>
                   </View>
-                  {option.value === 'system' ? (
-                    <Ionicons
-                      name="phone-portrait-outline"
-                      size={18}
-                      color={colors.muted}
-                    />
-                  ) : null}
                 </Pressable>
               );
             })}

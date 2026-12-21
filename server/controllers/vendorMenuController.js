@@ -300,7 +300,7 @@ export const updateMenuItem = async (req, res) => {
     }
 
     const updated = await MenuItem.findByIdAndUpdate(itemId, updates, {
-      new: true,
+      returnDocument: "after",
     });
     res.status(200).json({
       success: true,

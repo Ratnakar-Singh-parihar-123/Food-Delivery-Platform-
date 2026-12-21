@@ -382,7 +382,7 @@ const markRegistrationNotificationRead = async (
       userType: "admin",
     },
     { $setOnInsert: { readAt: new Date() } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
   getIO({ optional: true })
     ?.to(`user:${adminId}`)
@@ -502,7 +502,7 @@ export const updateTiffinHouseStatus = asyncHandler(async (req, res) => {
   const house = await TiffinHouse.findOneAndUpdate(
     { _id: req.params.tiffinHouseId, approvalStatus: "approved" },
     { $set: update },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   ).select("-password -bankDetails.accountNumber -kyc.aadhaarNumber");
   if (!house) {
     const existing = await TiffinHouse.exists({
@@ -642,7 +642,7 @@ export const updateTiffinHouseLocation = asyncHandler(async (req, res) => {
   const house = await TiffinHouse.findByIdAndUpdate(
     houseId,
     { $set: update },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   ).select("-password -bankDetails.accountNumber -kyc.aadhaarNumber");
 
   res.status(200).json({
@@ -1172,7 +1172,7 @@ export const approveVendor = asyncHandler(async (req, res) => {
             isOnline: false,
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
       if (!tiffinHouse) {
         const existingHouse = await TiffinHouse.findById(req.params.vendorId);
@@ -1293,7 +1293,7 @@ export const rejectVendor = asyncHandler(async (req, res) => {
             isOnline: false,
           },
         },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
       if (!tiffinHouse) {
         const existingHouse = await TiffinHouse.findById(req.params.vendorId);

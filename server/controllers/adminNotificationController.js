@@ -124,7 +124,7 @@ export const markAdminNotificationRead = asyncHandler(async (req, res) => {
       userType: "admin",
     },
     { $setOnInsert: { readAt: new Date() } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
   getIO({ optional: true })
     ?.to(`user:${req.admin._id}`)

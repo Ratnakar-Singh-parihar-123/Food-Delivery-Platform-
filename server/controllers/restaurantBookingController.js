@@ -7,6 +7,10 @@ import Vendor from "../models/vendor.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { createAuditLog } from "../services/auditLogService.js";
+import {
+  calculateCommissionPaise,
+  getFinancialSettingsAt,
+} from "../services/financialConfigurationService.js";
 
 const ACTIVE_BOOKING_STATUSES = ["pending", "confirmed"];
 const BOOKING_TIME_ZONE = "Asia/Kolkata";
@@ -206,7 +210,7 @@ const releaseReservation = async (booking, status, note = "") => {
             decidedAt: new Date(),
           },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (updated && ["cancelled", "rejected"].includes(status)) {
         if (updated.tableId) {
@@ -664,7 +668,7 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
           $set: { capacity: slot.capacity },
           $inc: { reservedCount: 1 },
         },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!reservation) {
         throw new ApiError(409, "This time slot has just become fully booked");
@@ -673,6 +677,16 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
       if (Number(feature.bookingFeePaise || 0) !== 0) {
         throw new ApiError(503, "Paid table reservations are not available yet");
       }
+      const financialConfig = await getFinancialSettingsAt();
+      const override = vendor.commissionOverrides?.tableReservations;
+      const commissionRule =
+        override && typeof override.enabled === "boolean"
+          ? override
+          : financialConfig.settings.tableReservationCommission;
+      const commissionPaise = calculateCommissionPaise(
+        Number(feature.bookingFeePaise || 0),
+        commissionRule,
+      );
       booking = new RestaurantBooking({
         vendor: vendor._id,
         customer: req.customer._id,
@@ -706,6 +720,22 @@ export const createRestaurantBooking = asyncHandler(async (req, res) => {
         payment: {
           status: "not_required",
           bookingFeePaise: 0,
+        },
+        financialSnapshot: {
+          configurationVersion: financialConfig.version,
+          capturedAt: new Date(),
+          commissionEnabled: commissionRule.enabled,
+          commissionType: commissionRule.type,
+          commissionBps:
+            commissionRule.type === "percentage"
+              ? commissionRule.rateBps
+              : 0,
+          commissionFixedPaise:
+            commissionRule.type === "fixed"
+              ? commissionRule.fixedPaise
+              : 0,
+          grossAmountPaise: 0,
+          commissionPaise,
         },
       });
       await booking.save({ session });
@@ -791,7 +821,7 @@ export const updateVendorRestaurantBookingStatus = asyncHandler(async (req, res)
           status: status === "completed" ? "confirmed" : "pending",
         },
         { $set: { status, decisionNote: note.trim(), decidedAt: new Date() } },
-        { new: true },
+        { returnDocument: "after" },
       );
   if (!updated) throw new ApiError(409, "This reservation has already changed");
   res.json({ success: true, data: { booking: updated } });

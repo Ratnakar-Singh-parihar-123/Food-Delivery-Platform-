@@ -1,12 +1,20 @@
 // screens/PersonalInformationScreen.js
 import AppText from '../../components/common/AppText';
 import AppTextInput from '../../components/common/AppTextInput';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StatusBar, StyleSheet, View, ActivityIndicator, TouchableOpacity, Alert } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  View,
+  ActivityIndicator,
+  TouchableOpacity,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { launchImageLibrary } from 'react-native-image-picker';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -35,6 +43,7 @@ const buildImageUrl = path => {
   const clean = path.startsWith('/') ? path : `/${path}`;
   return `${STATIC_BASE}${clean}`;
 };
+
 // ─── DATE HELPER ─────────────────────────────────────────────
 const formatDate = dateString => {
   if (!dateString) return '';
@@ -46,7 +55,6 @@ const formatDate = dateString => {
       year: 'numeric',
     });
   }
-  // already in "DD Month YYYY"? return as is
   const parts = dateString.split(' ');
   if (parts.length === 3 && !isNaN(parts[0]) && parts[2].length === 4) {
     return dateString;
@@ -55,11 +63,10 @@ const formatDate = dateString => {
 };
 
 const parseDateForPicker = displayDate => {
-  let date = new Date();
+  const date = new Date();
   if (!displayDate) return date;
   const parsed = new Date(displayDate);
   if (!isNaN(parsed)) return parsed;
-  // try "DD Month YYYY"
   const parts = displayDate.split(' ');
   if (parts.length === 3) {
     const months = {
@@ -78,28 +85,20 @@ const parseDateForPicker = displayDate => {
     };
     const month = months[parts[1]];
     if (month !== undefined) {
-      return new Date(
-        parseInt(parts[2], 10),
-        month,
-        parseInt(parts[0], 10),
-      );
+      return new Date(parseInt(parts[2], 10), month, parseInt(parts[0], 10));
     }
   }
   return date;
 };
 
-// ─── PHONE CLEANER ────────────────────────────────────────────
-const cleanPhone = phone => {
-  return getIndianNationalPhone(phone) || '';
-};
+const cleanPhone = phone => getIndianNationalPhone(phone) || '';
 
 // ─── MAIN COMPONENT ──────────────────────────────────────────
 export default function PersonalInformationScreen({ navigation }) {
-  const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
   const { showToast: showGlobalToast, showError } = useFeedback();
   const COLORS = useMemo(() => getScreenColors(colors), [colors]);
-  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
+  const styles = useMemo(() => createStyles(COLORS, isDark), [COLORS, isDark]);
 
   const [form, setForm] = useState({
     name: '',
@@ -120,15 +119,13 @@ export default function PersonalInformationScreen({ navigation }) {
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [tempDate, setTempDate] = useState(new Date());
 
-  const [toast, setToast] = useState({
-    visible: false,
-    title: '',
-    message: '',
-    type: 'success',
-  });
-  const toastTranslateY = useRef(new Animated.Value(-130)).current;
-  const toastOpacity = useRef(new Animated.Value(0)).current;
-  const toastTimer = useRef(null);
+  const showToast = ({ title, message, type = 'success' }) => {
+    showGlobalToast({
+      type: type === 'danger' ? 'error' : type,
+      title,
+      message,
+    });
+  };
 
   // ─── FETCH PROFILE ──────────────────────────────────────────
   const fetchProfile = useCallback(async () => {
@@ -136,19 +133,17 @@ export default function PersonalInformationScreen({ navigation }) {
       setLoading(true);
       const response = await getCustomerProfile();
       const customer = response.data.customer;
-
       const fullName = `${customer.firstName || ''} ${
         customer.lastName || ''
       }`.trim();
-      const imageUrl = buildImageUrl(customer.profileImage);
 
       setForm({
         name: fullName,
         email: customer.email || '',
-        phone: cleanPhone(customer.phone || ''), // ✅ +91 हटाकर सिर्फ 10 डिजिट
+        phone: cleanPhone(customer.phone || ''),
         birthday: formatDate(customer.dateOfBirth),
         gender: customer.gender || '',
-        image: imageUrl,
+        image: buildImageUrl(customer.profileImage),
       });
     } catch (error) {
       console.error('Failed to load customer profile:', error);
@@ -171,43 +166,11 @@ export default function PersonalInformationScreen({ navigation }) {
 
   useEffect(() => {
     fetchProfile();
-    return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    };
   }, [fetchProfile]);
 
-  // ─── HELPERS ────────────────────────────────────────────────
   const updateField = (field, value) => {
     setForm(prev => ({ ...prev, [field]: value }));
     setErrors(prev => ({ ...prev, [field]: '' }));
-  };
-
-  const showToast = ({ title, message, type = 'success' }) => {
-    showGlobalToast({
-      type: type === 'danger' ? 'error' : type,
-      title,
-      message,
-    });
-  };
-
-  const hideToast = () => {
-    if (toastTimer.current) {
-      clearTimeout(toastTimer.current);
-      toastTimer.current = null;
-    }
-    Animated.parallel([
-      Animated.timing(toastTranslateY, {
-        toValue: -130,
-        duration: 230,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(toastOpacity, {
-        toValue: 0,
-        duration: 180,
-        useNativeDriver: true,
-      }),
-    ]).start(() => setToast(prev => ({ ...prev, visible: false })));
   };
 
   // ─── IMAGE PICKER ────────────────────────────────────────────
@@ -215,7 +178,7 @@ export default function PersonalInformationScreen({ navigation }) {
     if (!isEditing) {
       showToast({
         title: 'Edit mode on karein',
-        message: 'Image change karne ke liye pehle Edit karein.',
+        message: 'Photo change karne ke liye pehle Edit par tap karein.',
         type: 'info',
       });
       return;
@@ -270,11 +233,11 @@ export default function PersonalInformationScreen({ navigation }) {
       setSelectedImageAsset(asset);
       updateField('image', asset.uri);
       showToast({
-        title: 'Photo updated',
-        message: 'New profile photo selected.',
+        title: 'Photo selected',
+        message: 'Save changes to update your profile photo.',
         type: 'success',
       });
-    } catch (error) {
+    } catch {
       showToast({
         title: 'Error',
         message: 'Gallery open nahi ho saki.',
@@ -292,7 +255,7 @@ export default function PersonalInformationScreen({ navigation }) {
     setShowDatePicker(true);
   };
 
-  const onDateChange = (event, selectedDate) => {
+  const onDateChange = (_event, selectedDate) => {
     setShowDatePicker(Platform.OS === 'ios');
     if (selectedDate) {
       const formatted = selectedDate.toLocaleDateString('en-IN', {
@@ -335,7 +298,7 @@ export default function PersonalInformationScreen({ navigation }) {
     }
     try {
       setSaving(true);
-      const nameParts = form.name.trim().split(' ');
+      const nameParts = form.name.trim().split(/\s+/);
       const firstName = nameParts[0];
       const lastName = nameParts.slice(1).join(' ') || '';
 
@@ -359,12 +322,11 @@ export default function PersonalInformationScreen({ navigation }) {
           };
           const month = months[parts[1]];
           if (month !== undefined) {
-            const d = new Date(
+            dateOfBirth = new Date(
               parseInt(parts[2], 10),
               month,
               parseInt(parts[0], 10),
-            );
-            dateOfBirth = d.toISOString();
+            ).toISOString();
           }
         } else {
           const d = new Date(form.birthday);
@@ -372,18 +334,15 @@ export default function PersonalInformationScreen({ navigation }) {
         }
       }
 
-      const payload = {
+      await updateCustomerProfile({
         firstName,
         lastName,
         email: form.email.trim().toLowerCase(),
         phone: form.phone.trim(),
         gender: form.gender.trim(),
         dateOfBirth,
-      };
+      });
 
-      await updateCustomerProfile(payload);
-
-      // upload image if changed
       if (selectedImageAsset) {
         const formData = new FormData();
         formData.append('profileImage', {
@@ -396,9 +355,7 @@ export default function PersonalInformationScreen({ navigation }) {
         const uploadRes = await uploadCustomerImage(formData, {
           onUploadProgress: event => {
             if (event.total > 0) {
-              setImageUploadProgress(
-                Math.min(event.loaded / event.total, 1),
-              );
+              setImageUploadProgress(Math.min(event.loaded / event.total, 1));
             }
           },
         });
@@ -407,8 +364,7 @@ export default function PersonalInformationScreen({ navigation }) {
         if (!profileImage) {
           throw new Error('The server did not return the uploaded image URL.');
         }
-        const newUrl = buildImageUrl(profileImage);
-        setForm(prev => ({ ...prev, image: newUrl }));
+        setForm(prev => ({ ...prev, image: buildImageUrl(profileImage) }));
         setSelectedImageAsset(null);
         setImageUploadProgress(1);
       }
@@ -432,51 +388,34 @@ export default function PersonalInformationScreen({ navigation }) {
   };
 
   const toggleEdit = () => {
-    setIsEditing(!isEditing);
-    if (isEditing) setErrors({});
+    setIsEditing(prev => !prev);
+    if (isEditing) {
+      setErrors({});
+      setSelectedImageAsset(null);
+    }
   };
 
-  // ─── TOAST THEME ─────────────────────────────────────────────
-  const getToastTheme = () => {
-    const map = {
-      danger: {
-        icon: 'alert-circle',
-        iconColor: COLORS.danger,
-        bg: COLORS.dangerSoft,
-        border: COLORS.dangerBorder,
-      },
-      info: {
-        icon: 'information-circle',
-        iconColor: COLORS.info,
-        bg: COLORS.infoSoft,
-        border: COLORS.infoBorder,
-      },
-      success: {
-        icon: 'checkmark-circle',
-        iconColor: COLORS.success,
-        bg: COLORS.successSoft,
-        border: COLORS.successBorder,
-      },
-    };
-    return map[toast.type] || map.success;
-  };
+  const initials = (form.name || 'C')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(p => p.charAt(0).toUpperCase())
+    .join('');
 
   // ─── LOADING ──────────────────────────────────────────────────
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={{ padding: 16, gap: 14 }}>
-          <SkeletonBox width={96} height={96} radius={48} style={{ alignSelf: 'center', marginVertical: 12 }} />
-          <SkeletonBox height={58} radius={14} />
-          <SkeletonBox height={58} radius={14} />
-          <SkeletonBox height={58} radius={14} />
-          <SkeletonBox height={58} radius={14} />
+        <View style={{ padding: 20, gap: 16 }}>
+          <SkeletonBox height={96} radius={22} />
+          <SkeletonBox height={64} radius={16} />
+          <SkeletonBox height={64} radius={16} />
+          <SkeletonBox height={64} radius={16} />
+          <SkeletonBox height={64} radius={16} />
         </View>
       </SafeAreaView>
     );
   }
-
-  const toastTheme = getToastTheme();
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -485,24 +424,36 @@ export default function PersonalInformationScreen({ navigation }) {
         backgroundColor={COLORS.background}
       />
 
-      {/* Header */}
+      {/* ─── Clean Top Bar ───────────────────────────────────── */}
       <View style={styles.header}>
         <Pressable
           onPress={() => navigation.goBack()}
-          style={styles.backButton}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
         >
-          <Ionicons name="chevron-back" size={28} color={COLORS.title} />
+          <Ionicons name="chevron-back" size={22} color={COLORS.title} />
         </Pressable>
-        <View style={styles.headerTitleWrapper}>
-          <AppText style={styles.headerTitle}>Personal Information</AppText>
-          <AppText style={styles.headerSubtitle}>Manage your profile details</AppText>
-        </View>
-        <Pressable onPress={toggleEdit} style={styles.editToggle}>
+
+        <AppText style={styles.headerTitle}>Personal Info</AppText>
+
+        <Pressable
+          onPress={toggleEdit}
+          style={({ pressed }) => [
+            styles.editBtn,
+            isEditing && styles.editBtnActive,
+            pressed && styles.pressed,
+          ]}
+        >
           <Ionicons
             name={isEditing ? 'close' : 'create-outline'}
-            size={24}
-            color={COLORS.primary}
+            size={16}
+            color={isEditing ? COLORS.title : COLORS.primary}
           />
+          <AppText
+            style={[styles.editBtnText, isEditing && { color: COLORS.title }]}
+          >
+            {isEditing ? 'Cancel' : 'Edit'}
+          </AppText>
         </Pressable>
       </View>
 
@@ -515,72 +466,97 @@ export default function PersonalInformationScreen({ navigation }) {
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Profile Hero */}
-          <View style={styles.hero}>
-            <View style={styles.heroGradient}>
-              <View style={styles.heroGlow} />
-            </View>
-            <View style={styles.avatarSection}>
-              <View style={styles.avatarOuter}>
-                <View style={styles.avatarWrapper}>
-                  <Image source={{ uri: form.image }} style={styles.avatar} />
+          {/* ─── Side-by-Side Profile Photo Card ──────────────── */}
+          <View style={styles.profileCard}>
+            <Pressable
+              onPress={chooseImage}
+              disabled={!isEditing || isSelectingImage || saving}
+              style={styles.avatarContainer}
+            >
+              {form.image ? (
+                <Image source={{ uri: form.image }} style={styles.avatar} />
+              ) : (
+                <View style={styles.initialsAvatar}>
+                  <AppText style={styles.initialsText}>{initials}</AppText>
                 </View>
-                <Pressable
-                  onPress={chooseImage}
-                  disabled={!isEditing || isSelectingImage || saving}
-                  style={({ pressed }) => [
-                    styles.cameraButton,
-                    pressed && styles.cameraPressed,
-                    (!isEditing || isSelectingImage) && styles.cameraDisabled,
+              )}
+
+              {isEditing && (
+                <View style={styles.cameraBadge}>
+                  {isSelectingImage ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : (
+                    <Ionicons name="camera" size={14} color="#FFFFFF" />
+                  )}
+                </View>
+              )}
+            </Pressable>
+
+            <View style={styles.profileTextCol}>
+              <AppText style={styles.heroName} numberOfLines={1}>
+                {form.name || 'Your Name'}
+              </AppText>
+              <AppText style={styles.heroSub} numberOfLines={1}>
+                {form.email || form.phone || 'Add your contact details'}
+              </AppText>
+
+              <View
+                style={[styles.modePill, isEditing && styles.modePillActive]}
+              >
+                <View
+                  style={[
+                    styles.modeDot,
+                    {
+                      backgroundColor: isEditing
+                        ? COLORS.primary
+                        : COLORS.muted,
+                    },
+                  ]}
+                />
+                <AppText
+                  style={[
+                    styles.modePillText,
+                    isEditing && { color: COLORS.primary },
                   ]}
                 >
-                  <Ionicons
-                    name={isSelectingImage ? 'hourglass' : 'camera'}
-                    size={20}
-                    color={COLORS.onPrimary}
-                  />
-                </Pressable>
-              </View>
-              <AppText style={styles.heroName}>{form.name || 'Your Name'}</AppText>
-              <AppText style={styles.heroSub}>
-                {isEditing
-                  ? 'Tap camera to change photo'
-                  : 'Enable edit to change photo'}
-              </AppText>
-              {uploadingImage ? (
-                <AppText style={styles.uploadProgressText}>
-                  Uploading photo: {Math.round(imageUploadProgress * 100)}%
+                  {uploadingImage
+                    ? `Uploading ${Math.round(imageUploadProgress * 100)}%`
+                    : isEditing
+                    ? 'Editing enabled • Tap photo'
+                    : 'View only'}
                 </AppText>
-              ) : null}
+              </View>
             </View>
           </View>
 
-          {/* Form Card */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <AppText style={styles.cardTitle}>Basic Details</AppText>
-              <View style={styles.badge}>
-                <Ionicons
-                  name="shield-checkmark"
-                  size={14}
-                  color={COLORS.success}
-                />
-                <AppText style={styles.badgeText}>PRIVATE</AppText>
-              </View>
+          {/* ─── Form Card ────────────────────────────────────── */}
+          <View style={styles.sectionHeader}>
+            <AppText style={styles.sectionLabel}>BASIC DETAILS</AppText>
+            <View style={styles.privateBadge}>
+              <Ionicons
+                name="shield-checkmark"
+                size={12}
+                color={COLORS.success}
+              />
+              <AppText style={styles.privateBadgeText}>Private</AppText>
             </View>
+          </View>
 
+          <View style={styles.card}>
             <InputField
-              icon="person"
+              icon="person-outline"
               label="Full Name"
               value={form.name}
               error={errors.name}
               editable={isEditing}
               onChangeText={v => updateField('name', v)}
               autoCapitalize="words"
+              styles={styles}
+              COLORS={COLORS}
             />
 
             <InputField
-              icon="mail"
+              icon="mail-outline"
               label="Email Address"
               value={form.email}
               error={errors.email}
@@ -588,10 +564,12 @@ export default function PersonalInformationScreen({ navigation }) {
               onChangeText={v => updateField('email', v)}
               keyboardType="email-address"
               autoCapitalize="none"
+              styles={styles}
+              COLORS={COLORS}
             />
 
             <InputField
-              icon="call"
+              icon="call-outline"
               label="Mobile Number"
               value={form.phone}
               error={errors.phone}
@@ -600,22 +578,25 @@ export default function PersonalInformationScreen({ navigation }) {
                 updateField('phone', normalizeIndianPhoneInput(v))
               }
               keyboardType="number-pad"
-              maxLength={20}
+              maxLength={10}
+              styles={styles}
+              COLORS={COLORS}
             />
 
             <InputField
-              icon="calendar"
+              icon="calendar-outline"
               label="Birthday"
               value={form.birthday}
               error={errors.birthday}
-              editable={false}
+              editable={isEditing}
               onPress={showDatePickerModal}
-              trailingIcon="calendar"
               isDate
+              styles={styles}
+              COLORS={COLORS}
             />
 
             <InputField
-              icon="people"
+              icon="people-outline"
               label="Gender"
               value={form.gender}
               error={errors.gender}
@@ -623,43 +604,42 @@ export default function PersonalInformationScreen({ navigation }) {
               onChangeText={v => updateField('gender', v)}
               autoCapitalize="words"
               noBorderBottom
+              styles={styles}
+              COLORS={COLORS}
             />
           </View>
 
-          {/* Privacy Note */}
+          {/* ─── Privacy Note ─────────────────────────────────── */}
           <View style={styles.privacyBox}>
-            <Ionicons name="lock-closed" size={20} color={COLORS.success} />
+            <Ionicons
+              name="lock-closed-outline"
+              size={16}
+              color={COLORS.success}
+            />
             <AppText style={styles.privacyText}>
-              Your personal data is secure and will never be shared publicly.
+              Your details are encrypted and never shared publicly.
             </AppText>
           </View>
 
-          {/* Save Button */}
+          {/* ─── Save Button (Visible only in Edit mode) ──────── */}
           {isEditing && (
             <Pressable
               onPress={handleSave}
               disabled={saving}
               style={({ pressed }) => [
                 styles.saveButton,
-                pressed && styles.savePressed,
-                saving && styles.saveDisabled,
+                pressed && styles.pressed,
+                saving && { opacity: 0.7 },
               ]}
             >
-              <View>
-                <AppText style={styles.saveTitle}>
-                  {saving ? 'Saving...' : 'Save Changes'}
-                </AppText>
-                <AppText style={styles.saveSub}>
-                  {saving ? 'Updating your profile' : 'Update your information'}
-                </AppText>
-              </View>
-              <View style={styles.saveIcon}>
-                {saving ? (
-                  <ActivityIndicator size="small" color={COLORS.primary} />
-                ) : (
-                  <Ionicons name="checkmark" size={22} color={COLORS.primary} />
-                )}
-              </View>
+              {saving ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
+                  <AppText style={styles.saveTitle}>Save Changes</AppText>
+                </>
+              )}
             </Pressable>
           )}
         </ScrollView>
@@ -670,49 +650,16 @@ export default function PersonalInformationScreen({ navigation }) {
         <DateTimePicker
           value={tempDate}
           mode="date"
+          maximumDate={new Date()}
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           onChange={onDateChange}
         />
-      )}
-
-      {/* Toast */}
-      {toast.visible && (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[
-            styles.toastWrapper,
-            {
-              top: insets.top + 10,
-              opacity: toastOpacity,
-              transform: [{ translateY: toastTranslateY }],
-            },
-          ]}
-        >
-          <View style={[styles.toast, { borderColor: toastTheme.border }]}>
-            <View
-              style={[styles.toastIcon, { backgroundColor: toastTheme.bg }]}
-            >
-              <Ionicons
-                name={toastTheme.icon}
-                size={22}
-                color={toastTheme.iconColor}
-              />
-            </View>
-            <View style={styles.toastContent}>
-              <AppText style={styles.toastTitle}>{toast.title}</AppText>
-              <AppText style={styles.toastMessage}>{toast.message}</AppText>
-            </View>
-            <Pressable onPress={hideToast} style={styles.toastClose}>
-              <Ionicons name="close" size={20} color={COLORS.muted} />
-            </Pressable>
-          </View>
-        </Animated.View>
       )}
     </SafeAreaView>
   );
 }
 
-// ─── REUSABLE INPUT ──────────────────────────────────────────
+// ─── REUSABLE INPUT FIELD ────────────────────────────────────
 function InputField({
   icon,
   label,
@@ -722,45 +669,39 @@ function InputField({
   onChangeText,
   onPress,
   isDate,
-  trailingIcon,
   noBorderBottom,
+  styles,
+  COLORS,
   ...rest
 }) {
-  const { colors } = useAppTheme();
-  const COLORS = useMemo(() => getScreenColors(colors), [colors]);
-  const styles = useMemo(() => createStyles(COLORS), [COLORS]);
-  const Wrapper = isDate ? TouchableOpacity : View;
+  const Container = isDate ? TouchableOpacity : View;
   return (
-    <Wrapper
-      activeOpacity={isDate ? 0.7 : 1}
-      onPress={isDate ? onPress : undefined}
+    <Container
+      activeOpacity={isDate && editable ? 0.7 : 1}
+      onPress={isDate && editable ? onPress : undefined}
       style={[styles.inputWrapper, !noBorderBottom && styles.inputBorder]}
     >
       <View style={[styles.inputIcon, error && styles.inputIconError]}>
         <Ionicons
           name={icon}
-          size={20}
-          color={error ? COLORS.danger : COLORS.primary}
+          size={18}
+          color={error ? COLORS.danger : COLORS.title}
         />
       </View>
+
       <View style={styles.inputContent}>
         <AppText style={styles.inputLabel}>{label}</AppText>
         {isDate ? (
-          <TouchableOpacity
-            onPress={onPress}
-            disabled={!editable}
-            activeOpacity={0.7}
+          <AppText
+            style={[
+              styles.inputValue,
+              !value && { color: COLORS.subtle },
+              !editable && styles.inputDisabled,
+              error && styles.inputValueError,
+            ]}
           >
-            <AppText
-              style={[
-                styles.inputValue,
-                error && styles.inputValueError,
-                !editable && styles.inputDisabled,
-              ]}
-            >
-              {value || 'Select date'}
-            </AppText>
-          </TouchableOpacity>
+            {value || 'Select birthday'}
+          </AppText>
         ) : (
           <AppTextInput
             style={[
@@ -771,273 +712,308 @@ function InputField({
             value={value}
             onChangeText={onChangeText}
             editable={editable}
+            placeholder={`Enter ${label.toLowerCase()}`}
             placeholderTextColor={COLORS.subtle}
             {...rest}
           />
         )}
-        {error && (
+        {error ? (
           <View style={styles.errorRow}>
-            <Ionicons name="alert-circle" size={14} color={COLORS.danger} />
+            <Ionicons name="alert-circle" size={13} color={COLORS.danger} />
             <AppText style={styles.errorText}>{error}</AppText>
           </View>
-        )}
+        ) : null}
       </View>
-      {trailingIcon && (
-        <Ionicons
-          name={trailingIcon}
-          size={22}
-          color={COLORS.muted}
-          style={{ marginLeft: 8 }}
-        />
-      )}
-    </Wrapper>
+
+      {isDate && editable ? (
+        <Ionicons name="chevron-forward" size={16} color={COLORS.muted} />
+      ) : null}
+    </Container>
   );
 }
 
 // ─── STYLES ──────────────────────────────────────────────────
-const createStyles = COLORS => StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  loader: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loaderText: { marginTop: 12, color: COLORS.muted, fontSize: 14 },
+const createStyles = (COLORS, isDark) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: COLORS.background },
 
-  // ─── Header ────────────────────────────────────────────────
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 10,
-    backgroundColor: COLORS.background,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.borderLight,
-  },
-  backButton: { padding: 4, marginRight: 12 },
-  headerTitleWrapper: { flex: 1 },
-  headerTitle: { fontSize: 18, fontWeight: '900', color: COLORS.title },
-  headerSubtitle: { fontSize: 10, color: COLORS.muted, marginTop: 2 },
-  editToggle: {
-    padding: 8,
-    borderRadius: 30,
-    backgroundColor: COLORS.soft,
-    marginLeft: 8,
-  },
+    // ─── Header ───
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      paddingTop: 12,
+      paddingBottom: 14,
+      backgroundColor: COLORS.background,
+    },
+    iconBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.white,
+      borderWidth: 1,
+      borderColor: COLORS.borderLight,
+    },
+    headerTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: COLORS.title,
+      letterSpacing: -0.3,
+    },
+    editBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 14,
+      backgroundColor: COLORS.soft,
+      borderWidth: 1,
+      borderColor: COLORS.borderLight,
+    },
+    editBtnActive: {
+      backgroundColor: COLORS.white,
+    },
+    editBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: COLORS.primary,
+    },
 
-  // ─── Keyboard ──────────────────────────────────────────────
-  keyboardView: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingBottom: 120 },
+    keyboardView: { flex: 1 },
+    content: { paddingHorizontal: 18, paddingBottom: 60 },
 
-  // ─── Hero ──────────────────────────────────────────────────
-  hero: {
-    borderRadius: 30,
-    overflow: 'hidden',
-    backgroundColor: COLORS.primaryDark,
-    marginBottom: 26,
-  },
-  heroGradient: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: COLORS.primaryDark,
-  },
-  heroGlow: {
-    position: 'absolute',
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    backgroundColor: COLORS.primaryShadow,
-    right: -60,
-    top: -60,
-  },
-  avatarSection: { paddingVertical: 30, alignItems: 'center' },
-  avatarOuter: { position: 'relative' },
-  avatarWrapper: {
-    width: 118,
-    height: 118,
-    borderRadius: 59,
-    borderWidth: 3,
-    borderColor: COLORS.white,
-    overflow: 'hidden',
-  },
-  avatar: { width: '100%', height: '100%' },
-  cameraButton: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: COLORS.primaryDark,
-  },
-  cameraPressed: { opacity: 0.8, transform: [{ scale: 0.92 }] },
-  cameraDisabled: { opacity: 0.5 },
-  heroName: {
-    marginTop: 16,
-    fontSize: 18,
-    fontWeight: '900',
-    color: COLORS.onPrimary,
-  },
-  heroSub: { marginTop: 4, fontSize: 12, color: COLORS.onImage },
-  uploadProgressText: {
-    marginTop: 6,
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.onImage,
-  },
+    // ─── Side-by-Side Profile Card ───
+    profileCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 16,
+      marginTop: 4,
+      borderRadius: 22,
+      backgroundColor: COLORS.white,
+      borderWidth: 1,
+      borderColor: COLORS.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: isDark ? 0.2 : 0.04,
+      shadowRadius: 10,
+      elevation: 2,
+      gap: 14,
+    },
+    avatarContainer: {
+      position: 'relative',
+      width: 72,
+      height: 72,
+    },
+    avatar: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      borderWidth: 2,
+      borderColor: COLORS.borderLight,
+    },
+    initialsAvatar: {
+      width: 72,
+      height: 72,
+      borderRadius: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.soft,
+      borderWidth: 2,
+      borderColor: COLORS.borderLight,
+    },
+    initialsText: {
+      fontSize: 24,
+      fontWeight: '900',
+      color: COLORS.primary,
+    },
+    cameraBadge: {
+      position: 'absolute',
+      bottom: 0,
+      right: -2,
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: COLORS.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 2,
+      borderColor: COLORS.white,
+    },
+    profileTextCol: {
+      flex: 1,
+      justifyContent: 'center',
+    },
+    heroName: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: COLORS.title,
+      letterSpacing: -0.2,
+    },
+    heroSub: {
+      marginTop: 2,
+      fontSize: 12,
+      fontWeight: '500',
+      color: COLORS.muted,
+    },
+    modePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: 6,
+      marginTop: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 12,
+      backgroundColor: COLORS.background,
+    },
+    modePillActive: {
+      backgroundColor: COLORS.soft,
+    },
+    modeDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    modePillText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: COLORS.muted,
+    },
 
-  // ─── Form Card ─────────────────────────────────────────────
-  card: {
-    backgroundColor: COLORS.white,
-    borderRadius: 26,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.borderLight,
-    overflow: 'hidden',
-    shadowColor: COLORS.shadowColor,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.04,
-    shadowRadius: 14,
-    elevation: 2,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.borderLight,
-  },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: COLORS.title },
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    backgroundColor: COLORS.successSoft,
-    borderRadius: 20,
-  },
-  badgeText: {
-    marginLeft: 4,
-    fontSize: 9,
-    fontWeight: '700',
-    color: COLORS.success,
-  },
+    // ─── Section Header ───
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: 24,
+      marginBottom: 10,
+      paddingHorizontal: 4,
+    },
+    sectionLabel: {
+      fontSize: 12,
+      fontWeight: '800',
+      color: COLORS.muted,
+      letterSpacing: 0.6,
+    },
+    privateBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 10,
+      backgroundColor: COLORS.successSoft,
+    },
+    privateBadgeText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: COLORS.success,
+    },
 
-  // ─── Input ──────────────────────────────────────────────────
-  inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: COLORS.white,
-  },
-  inputBorder: { borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  inputIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.soft,
-  },
-  inputIconError: { backgroundColor: COLORS.dangerSoft },
-  inputContent: { flex: 1, marginLeft: 12 },
-  inputLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.muted,
-    letterSpacing: 0.5,
-  },
-  inputValue: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: COLORS.title,
-    paddingVertical: 6,
-    paddingHorizontal: 0,
-  },
-  inputValueError: { color: COLORS.danger },
-  inputDisabled: { color: COLORS.muted },
-  errorRow: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
-  errorText: {
-    marginLeft: 4,
-    fontSize: 10,
-    color: COLORS.danger,
-    fontWeight: '600',
-  },
+    // ─── Form Card ───
+    card: {
+      backgroundColor: COLORS.white,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: COLORS.borderLight,
+      overflow: 'hidden',
+    },
+    inputWrapper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    inputBorder: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: COLORS.borderLight,
+    },
+    inputIcon: {
+      width: 38,
+      height: 38,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.background,
+    },
+    inputIconError: {
+      backgroundColor: COLORS.dangerSoft,
+    },
+    inputContent: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    inputLabel: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: COLORS.muted,
+    },
+    inputValue: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: COLORS.title,
+      paddingVertical: 3,
+      paddingHorizontal: 0,
+    },
+    inputValueError: { color: COLORS.danger },
+    inputDisabled: { color: COLORS.title, opacity: 0.78 },
+    errorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 2,
+      gap: 4,
+    },
+    errorText: {
+      fontSize: 11,
+      color: COLORS.danger,
+      fontWeight: '600',
+    },
 
-  // ─── Privacy ──────────────────────────────────────────────
-  privacyBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: COLORS.successSoft,
-    borderWidth: 1,
-    borderColor: COLORS.successBorder,
-    marginTop: 16,
-  },
-  privacyText: {
-    flex: 1,
-    marginLeft: 10,
-    fontSize: 11,
-    color: COLORS.success,
-    lineHeight: 16,
-  },
+    // ─── Privacy Box ───
+    privacyBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 14,
+      backgroundColor: COLORS.successSoft,
+      marginTop: 16,
+    },
+    privacyText: {
+      flex: 1,
+      fontSize: 12,
+      color: COLORS.success,
+      fontWeight: '500',
+    },
 
-  // ─── Save Button ──────────────────────────────────────────
-  saveButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    borderRadius: 24,
-    backgroundColor: COLORS.primary,
-    marginTop: 20,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
-    elevation: 6,
-  },
-  savePressed: { opacity: 0.9, transform: [{ scale: 0.98 }] },
-  saveDisabled: { opacity: 0.6 },
-  saveTitle: { color: COLORS.onPrimary, fontSize: 16, fontWeight: '900' },
-  saveSub: { color: COLORS.onImage, fontSize: 10, marginTop: 2 },
-  saveIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // ─── Toast ─────────────────────────────────────────────────
-  toastWrapper: { position: 'absolute', left: 16, right: 16, zIndex: 999 },
-  toast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 18,
-    borderWidth: 1,
-    backgroundColor: COLORS.white,
-    shadowColor: COLORS.shadowColor,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    elevation: 10,
-  },
-  toastIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toastContent: { flex: 1, marginLeft: 12 },
-  toastTitle: { fontSize: 14, fontWeight: '800', color: COLORS.title },
-  toastMessage: { fontSize: 10, color: COLORS.muted, marginTop: 2 },
-  toastClose: { padding: 6 },
-});
+    // ─── Save Button ───
+    saveButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      height: 54,
+      borderRadius: 16,
+      backgroundColor: COLORS.primary,
+      marginTop: 22,
+      shadowColor: COLORS.primary,
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.2,
+      shadowRadius: 10,
+      elevation: 4,
+    },
+    saveTitle: {
+      color: '#FFFFFF',
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    pressed: {
+      opacity: 0.78,
+      transform: [{ scale: 0.98 }],
+    },
+  });

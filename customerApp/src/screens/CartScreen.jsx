@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Pressable,
   ScrollView,
@@ -26,6 +27,8 @@ import { RADII, SPACING } from '../theme/theme';
 import { getCartBrowseTarget } from '../utils/cartNavigation';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
+import { formatDistanceDetails } from '../utils/distanceUtils';
+import useDeliveryQuote from '../hooks/useDeliveryQuote';
 
 function CartItemThumbnail({ imageUrl, colors }) {
   const [imageFailed, setImageFailed] = useState(false);
@@ -58,6 +61,13 @@ function CartItemThumbnail({ imageUrl, colors }) {
 export default function CartScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { colors, shadows, isDark } = useAppTheme();
+  const deliveryVendorDividerStyle = useMemo(
+    () => ({
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.borderLight,
+    }),
+    [colors.borderLight],
+  );
   const { showInfo, showWarning } = useFeedback();
   const {
     addToCart,
@@ -123,6 +133,25 @@ export default function CartScreen({ navigation, route }) {
     });
     return Array.from(groups.values());
   }, [cartItems]);
+  const firstCartItem = cartItems[0];
+  const {
+    quote: deliveryQuote,
+    loading: deliveryQuoteLoading,
+    error: deliveryQuoteError,
+    retry: retryDeliveryQuote,
+  } = useDeliveryQuote({
+    items: cartItems,
+    deliveryAddress: selectedAddress,
+    fallbackVendorId:
+      firstCartItem?.vendorId ||
+      firstCartItem?.vendor?._id ||
+      firstCartItem?.tiffinHouse?._id,
+    fallbackVendorType:
+      firstCartItem?.vendorType ||
+      (firstCartItem?.tiffinHouse ? 'tiffinHouse' : 'vendor'),
+  });
+  const quotedDeliveryRoutes =
+    deliveryQuote?.pricing?.delivery?.vendors || [];
 
   const openAddressSelection = () => {
     navigation.navigate('SelectAddress', { selectMode: true });
@@ -520,6 +549,109 @@ export default function CartScreen({ navigation, route }) {
               </Pressable>
             </View>
 
+            <View
+              style={[
+                styles.sectionCard,
+                shadows.sm,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.borderLight,
+                },
+              ]}
+            >
+              <View style={styles.sectionHeader}>
+                <Ionicons
+                  name="navigate-outline"
+                  size={18}
+                  color={colors.primary}
+                />
+                <AppText style={[styles.sectionTitle, { color: colors.title }]}>
+                  Actual delivery distance
+                </AppText>
+              </View>
+              {!selectedAddress ? (
+                <AppText style={[styles.addressHint, { color: colors.muted }]}>
+                  Select a delivery address to calculate the road route.
+                </AppText>
+              ) : deliveryQuoteLoading ? (
+                <View style={styles.deliveryQuoteLoadingRow}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <AppText style={[styles.addressHint, { color: colors.muted }]}>
+                    Calculating the confirmed delivery route…
+                  </AppText>
+                </View>
+              ) : deliveryQuoteError ? (
+                <View>
+                  <AppText style={[styles.addressHint, { color: colors.danger }]}>
+                    {deliveryQuoteError}
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={retryDeliveryQuote}
+                    style={styles.deliveryQuoteRetry}
+                  >
+                    <AppText
+                      style={[
+                        styles.deliveryQuoteRetryText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      Retry distance
+                    </AppText>
+                  </Pressable>
+                </View>
+              ) : quotedDeliveryRoutes.length ? (
+                quotedDeliveryRoutes.map((vendor, index) => (
+                  <View
+                    key={`${vendor.vendorId || vendor.businessName}-${index}`}
+                    style={[
+                      styles.deliveryVendorRow,
+                      index > 0 && deliveryVendorDividerStyle,
+                    ]}
+                  >
+                    <AppText
+                      style={[
+                        styles.addressHint,
+                        styles.deliveryVendorName,
+                        { color: colors.muted },
+                      ]}
+                    >
+                      {vendor.businessName || 'Vendor'}
+                    </AppText>
+                    <AppText
+                      style={[
+                        styles.deliveryDistance,
+                        { color: colors.title },
+                      ]}
+                    >
+                      {formatDistanceDetails(Number(vendor.distanceMeters)) ||
+                        'Unavailable'}
+                    </AppText>
+                  </View>
+                ))
+              ) : (
+                <View>
+                  <AppText style={[styles.addressHint, { color: colors.muted }]}>
+                    Road distance is unavailable for this quote.
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={retryDeliveryQuote}
+                    style={styles.deliveryQuoteRetry}
+                  >
+                    <AppText
+                      style={[
+                        styles.deliveryQuoteRetryText,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      Retry distance
+                    </AppText>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+
             {/* Coupons & Offers Shortcut */}
             <Pressable
               accessibilityRole="button"
@@ -838,6 +970,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '500',
     marginTop: 2,
+  },
+  deliveryQuoteLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deliveryQuoteRetry: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+  },
+  deliveryQuoteRetryText: {
+    fontWeight: '800',
+  },
+  deliveryVendorRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 8,
+  },
+  deliveryVendorName: {
+    flex: 1,
+  },
+  deliveryDistance: {
+    fontWeight: '800',
   },
   changeAction: {
     flexDirection: 'row',

@@ -7,6 +7,20 @@ import {
   processRefundRequest,
 } from "./paymentService.js";
 
+export const isAutomaticCancellationRefundEnabled = (order) => {
+  const savedPolicy =
+    order?.financialSnapshot?.cancellationRefundBeforeAcceptance;
+  return typeof savedPolicy === "boolean" ? savedPolicy : true;
+};
+
+export const requestCancellationRefundForOrder = async (
+  orderOrId,
+  options = {},
+) => {
+  if (!isAutomaticCancellationRefundEnabled(orderOrId)) return null;
+  return requestRefundForOrder(orderOrId, options);
+};
+
 export const requestRefundForOrder = async (
   orderOrId,
   { reason, initiatedBy = "system", amount } = {},

@@ -51,7 +51,6 @@ export default function AdminServiceAreas() {
     latitude: "",
     longitude: "",
     radius: 5000,
-    deliveryCharge: 0,
     minOrderAmount: 0,
     estimatedDeliveryTime: 30,
   });
@@ -87,7 +86,6 @@ export default function AdminServiceAreas() {
       latitude: "",
       longitude: "",
       radius: 5000,
-      deliveryCharge: 0,
       minOrderAmount: 0,
       estimatedDeliveryTime: 30,
     });
@@ -102,7 +100,6 @@ export default function AdminServiceAreas() {
       latitude: area.location?.coordinates?.[1] ?? "",
       longitude: area.location?.coordinates?.[0] ?? "",
       radius: area.radius || 5000,
-      deliveryCharge: area.deliveryCharge || 0,
       minOrderAmount: area.minOrderAmount || 0,
       estimatedDeliveryTime: area.estimatedDeliveryTime || 30,
     });
@@ -157,7 +154,6 @@ export default function AdminServiceAreas() {
         latitude: parseFloat(formData.latitude),
         longitude: parseFloat(formData.longitude),
         radius: parseInt(formData.radius, 10),
-        deliveryCharge: parseFloat(formData.deliveryCharge),
         minOrderAmount: parseFloat(formData.minOrderAmount),
         estimatedDeliveryTime: parseInt(formData.estimatedDeliveryTime, 10),
       };
@@ -214,6 +210,10 @@ export default function AdminServiceAreas() {
       />
 
       <AdminErrorBanner message={error} onRetry={fetchAreas} />
+      <p className="text-sm text-slate-600">
+        Service-area radius controls delivery eligibility only. Customer
+        delivery fees are calculated from Admin Financial Settings.
+      </p>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <AdminStatCard
@@ -268,7 +268,6 @@ export default function AdminServiceAreas() {
               <th className="px-4 py-3.5">Zone Name</th>
               <th className="px-4 py-3.5">Coordinates</th>
               <th className="px-4 py-3.5">Radius</th>
-              <th className="px-4 py-3.5">Delivery Fee</th>
               <th className="px-4 py-3.5">Min Order</th>
               <th className="px-4 py-3.5">Est. ETA</th>
               <th className="px-4 py-3.5">Status</th>
@@ -278,7 +277,7 @@ export default function AdminServiceAreas() {
           <tbody className="divide-y divide-slate-100">
             {areas.length === 0 ? (
               <tr>
-                <td colSpan={8}>
+                <td colSpan={7}>
                   <AdminEmptyState
                     icon={MapPinned}
                     title="No service areas found"
@@ -311,9 +310,6 @@ export default function AdminServiceAreas() {
                   </td>
                   <td className="fm-tabular px-4 py-3.5 text-slate-700">
                     {area.radius}m
-                  </td>
-                  <td className="fm-tabular px-4 py-3.5 font-semibold text-slate-900">
-                    ₹{area.deliveryCharge}
                   </td>
                   <td className="fm-tabular px-4 py-3.5 text-slate-700">
                     ₹{area.minOrderAmount}
@@ -490,28 +486,7 @@ export default function AdminServiceAreas() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="area-charge"
-                className="mb-1 block text-xs font-semibold text-slate-700"
-              >
-                Delivery Charge (₹)
-              </label>
-              <input
-                id="area-charge"
-                type="number"
-                step="0.5"
-                value={formData.deliveryCharge}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    deliveryCharge: e.target.value,
-                  })
-                }
-                className={fmInputClass}
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-4">
             <div>
               <label
                 htmlFor="area-min-order"

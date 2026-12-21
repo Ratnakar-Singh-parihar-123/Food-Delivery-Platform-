@@ -22,7 +22,7 @@ const financialConfigurationSchema = new mongoose.Schema(
       tiffinCommissionBps: { type: Number, min: 0, max: 10000, required: true },
       foodOrderCommission: {
         type: commissionRuleSchema,
-        default: () => ({ enabled: true, type: "percentage", rateBps: 1500, fixedPaise: 0 }),
+        default: () => ({ enabled: false, type: "percentage", rateBps: 0, fixedPaise: 0 }),
       },
       tableReservationCommission: {
         type: commissionRuleSchema,
@@ -61,7 +61,7 @@ const financialConfigurationSchema = new mongoose.Schema(
         enum: ["daily", "weekly"],
         required: true,
       },
-      codEnabled: { type: Boolean, required: true, default: true },
+      codEnabled: { type: Boolean, required: true, default: false },
       codMaximumOrderPaise: { type: Number, min: 0, required: true, default: 0 },
       codRequireServiceArea: { type: Boolean, required: true, default: true },
       weeklySettlementEnabled: { type: Boolean, required: true, default: true },
@@ -83,6 +83,7 @@ const financialConfigurationSchema = new mongoose.Schema(
       },
     },
     effectiveAt: { type: Date, required: true, index: true },
+    revision: { type: Number, min: 0, default: 0 },
     reason: { type: String, required: true, trim: true, maxlength: 500 },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,

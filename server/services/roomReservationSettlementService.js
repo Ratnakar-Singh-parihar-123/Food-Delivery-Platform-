@@ -78,7 +78,7 @@ export const confirmRoomReservationTransferFromProvider = async (providerTransfe
               "attempts.$.failureReason": "",
             },
           },
-          { new: true, session },
+          { returnDocument: "after", session },
         );
         if (!updated) return;
         await FinancialLedgerEntry.updateOne(
@@ -117,7 +117,7 @@ export const confirmRoomReservationTransferFromProvider = async (providerTransfe
               "attempts.$.processedAt": new Date(),
             },
           },
-          { new: true, session },
+          { returnDocument: "after", session },
         );
       } else {
         const totalReversedPaise = Number(
@@ -174,7 +174,7 @@ export const confirmRoomReservationTransferFromProvider = async (providerTransfe
               completedAt: null,
             },
           },
-          { new: true, session },
+          { returnDocument: "after", session },
         );
         if (!updated) return;
         await FinancialLedgerEntry.updateOne(

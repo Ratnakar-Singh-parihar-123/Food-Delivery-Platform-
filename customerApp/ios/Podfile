@@ -53,5 +53,15 @@ target 'customerApp' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |build_configuration|
+        deployment_target =
+          build_configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f
+        if deployment_target.positive? && deployment_target < 16.4
+          build_configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.4'
+        end
+      end
+    end
   end
 end

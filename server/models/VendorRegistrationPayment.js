@@ -15,6 +15,7 @@ const vendorRegistrationPaymentSchema = new mongoose.Schema(
       default: "razorpay",
     },
     providerOrderId: { type: String, trim: true, default: "" },
+    providerPaymentId: { type: String, trim: true, default: undefined },
     signatureVerified: { type: Boolean, default: false },
     idempotencyKey: {
       type: String,

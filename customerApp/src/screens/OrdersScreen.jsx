@@ -8,7 +8,6 @@ import {
   View,
   RefreshControl,
   ActivityIndicator,
-  Alert,
   Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -27,6 +26,7 @@ import ImageWithFallback from '../components/common/ImageWithFallback';
 import { PulseDot, ScalePressable } from '../components/common/MotionPrimitives';
 import { buildImageUrl, getFoodItemImageUri } from '../utils/foodImageHelper';
 import { getOrderCardSummary } from '../utils/orderSummary';
+import { formatDistanceDetails } from '../utils/distanceUtils';
 
 const ORDER_PAGE_SIZE = 20;
 
@@ -468,6 +468,15 @@ export default function OrdersScreen({ navigation }) {
             const badge = getStatusBadge(order.status, colors);
             const orderSummary = getOrderCardSummary(order);
             const primaryFood = orderSummary.items[0];
+            const deliveryRoutes = order.pricing?.delivery?.vendors?.length
+              ? order.pricing.delivery.vendors
+              : Number.isFinite(order.pricing?.delivery?.distanceMeters) &&
+                  order.pricing.delivery.distanceMeters >= 0
+                ? [{
+                    businessName: order.vendor?.businessName || orderSummary.vendorName,
+                    distanceMeters: order.pricing.delivery.distanceMeters,
+                  }]
+                : [];
 
             // ── FIX: use getOrderItemImage which probes menuItemId paths ──
             const primaryFoodImage = getOrderItemImage(primaryFood);
@@ -565,6 +574,19 @@ export default function OrdersScreen({ navigation }) {
                       {orderSummary.itemsSummary}
                     </AppText>
                   </View>
+                  {deliveryRoutes.map((route, index) => {
+                    const distance = formatDistanceDetails(
+                      Number(route.distanceMeters),
+                    );
+                    return distance ? (
+                      <AppText
+                        key={`${route.vendorId || route.businessName}-${index}`}
+                        style={styles.deliveryDistanceSummary}
+                      >
+                        {route.businessName || 'Vendor'} road route: {distance}
+                      </AppText>
+                    ) : null;
+                  })}
 
                   <View style={styles.cardDivider} />
 
@@ -903,6 +925,12 @@ const createStyles = (colors, isDark) =>
       fontWeight: '500',
       color: colors.text,
       lineHeight: 19,
+    },
+    deliveryDistanceSummary: {
+      marginTop: 6,
+      color: colors.muted,
+      fontSize: 11,
+      fontWeight: '600',
     },
     cardDivider: {
       height: 1,

@@ -116,7 +116,7 @@ export const ensureEventSettlement = async (booking, { session } = {}) => {
     const query = EventSettlement.findOneAndUpdate(
       { eventBookingId: booking._id },
       { $setOnInsert: seed },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     );
     if (session) query.session(session);
     return await query;

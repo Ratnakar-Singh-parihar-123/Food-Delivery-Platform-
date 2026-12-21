@@ -11,7 +11,7 @@ export const formatDistance = distanceInMeters => {
     return `${Math.round(distanceInMeters)} m`;
   }
 
-  return `${(distanceInMeters / 1000).toFixed(1).replace(/\.0$/, '')} km`;
+  return `${(distanceInMeters / 1000).toFixed(2).replace(/\.?0+$/, '')} km`;
 };
 
 export const formatDistanceKm = distanceInKm => {
@@ -23,7 +23,26 @@ export const formatDistanceKm = distanceInKm => {
     return null;
   }
 
-  return formatDistance(distanceInKm * 1000);
+  if (distanceInKm < 1) {
+    return `${Math.round(distanceInKm * 1000)} m`;
+  }
+
+  return `${Number(distanceInKm.toFixed(1))} km`;
+};
+
+export const formatDistanceDetails = distanceInMeters => {
+  if (
+    typeof distanceInMeters !== 'number' ||
+    !Number.isFinite(distanceInMeters) ||
+    distanceInMeters < 0
+  ) {
+    return null;
+  }
+  const meters = Math.round(distanceInMeters);
+  const kilometers = (distanceInMeters / 1000)
+    .toFixed(2)
+    .replace(/\.?0+$/, '');
+  return `${kilometers} km (${meters.toLocaleString('en-IN')} m)`;
 };
 
 export const calculateDistanceMeters = (lat1, lon1, lat2, lon2) => {
@@ -137,63 +156,20 @@ export const normalizeUserCoordinates = userCoords => {
   return null;
 };
 
-export const resolveDistanceInMeters = (
-  entityOrDistance,
-  userCoords = null,
-) => {
+export const resolveDistanceInMeters = entityOrDistance => {
   if (entityOrDistance === null || entityOrDistance === undefined) return null;
-
-  // If a direct number is passed
-  if (
-    typeof entityOrDistance === 'number' &&
-    Number.isFinite(entityOrDistance)
-  ) {
-    // If > 100, assume it's already in meters; if <= 100, assume km from backend
-    return entityOrDistance > 100 ? entityOrDistance : entityOrDistance * 1000;
-  }
-
   if (typeof entityOrDistance !== 'object') return null;
-
-  // 1. If customer coordinates are provided and entity has coordinates, calculate live
-  const normalizedUser = normalizeUserCoordinates(userCoords);
-  const entityCoords = extractCoordinates(entityOrDistance);
-  if (normalizedUser && entityCoords) {
-    const liveMeters = calculateDistanceMeters(
-      normalizedUser.lat,
-      normalizedUser.lng,
-      entityCoords.lat,
-      entityCoords.lng,
-    );
-    if (liveMeters !== null) {
-      return liveMeters;
-    }
-  }
-
-  // 2. Direct distanceMeters property
-  if (
-    Number.isFinite(entityOrDistance.distanceMeters) &&
-    entityOrDistance.distanceMeters >= 0
-  ) {
-    return Number(entityOrDistance.distanceMeters);
-  }
-
-  // 3. Backend distance property (typically in km from MongoDB $geoNear)
-  if (
-    Number.isFinite(entityOrDistance.distance) &&
-    entityOrDistance.distance >= 0
-  ) {
-    return Number(entityOrDistance.distance) * 1000;
-  }
-
-  // 4. Nested in vendor
-  if (entityOrDistance.vendor && typeof entityOrDistance.vendor === 'object') {
-    return resolveDistanceInMeters(entityOrDistance.vendor, userCoords);
-  }
-
-  return null;
+  const routeDistance =
+    entityOrDistance.roadDistanceMeters ??
+    entityOrDistance.deliveryDistanceMeters ??
+    entityOrDistance.pricing?.delivery?.distanceMeters ??
+    entityOrDistance.delivery?.distanceMeters;
+  return Number.isFinite(routeDistance) && routeDistance >= 0
+    ? Number(routeDistance)
+    : null;
 };
 
-export const getFormattedDistance = (entityOrDistance, userCoords = null) => {
-  const meters = resolveDistanceInMeters(entityOrDistance, userCoords);
+export const getFormattedDistance = entityOrDistance => {
+  const meters = resolveDistanceInMeters(entityOrDistance);
   return formatDistance(meters);
 };

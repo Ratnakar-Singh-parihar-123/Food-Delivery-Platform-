@@ -170,7 +170,7 @@ export const createReceivingAccount = asyncHandler(async (req, res) => {
               updatedBy: req.admin._id,
             },
           },
-          { upsert: true, new: true, runValidators: true, session },
+          { upsert: true, returnDocument: "after", runValidators: true, session },
         );
       }
       assignments = await PlatformReceivingAccountAssignment.find({})
@@ -325,7 +325,7 @@ export const setReceivingAccountPrimary = asyncHandler(async (req, res) => {
             updatedBy: req.admin._id,
           },
         },
-        { upsert: true, new: true, runValidators: true, session },
+        { upsert: true, returnDocument: "after", runValidators: true, session },
       );
     });
   } catch (error) {

@@ -175,7 +175,7 @@ export const updateExploreCategory = async (req, res) => {
     if (items !== undefined) updateData.items = validateObjectIds(items);
 
     const updated = await ExploreCategory.findByIdAndUpdate(id, updateData, {
-      new: true,
+      returnDocument: "after",
       runValidators: true,
     });
 

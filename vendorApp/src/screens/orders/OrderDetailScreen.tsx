@@ -11,6 +11,14 @@ import {SectionHeading, Surface} from '../../components/ui/Surface';
 import {Skeleton} from '../../components/ui/Skeleton';
 import {colors, radii, spacing} from '../../theme/tokens';
 
+const formatRoadDistance = (meters: unknown) => {
+  if (typeof meters !== 'number' || !Number.isFinite(meters) || meters < 0) {
+    return null;
+  }
+  const km = (meters / 1000).toFixed(2).replace(/\.?0+$/, '');
+  return `${km} km (${Math.round(meters).toLocaleString('en-IN')} m)`;
+};
+
 function OrderItemImage({uri}: {uri: string | null}) {
   const [failed, setFailed] = useState(false);
 
@@ -83,6 +91,8 @@ export default function OrderDetailScreen({route, navigation}: any) {
   if (!order) return <StateView title="Order not found" />;
 
   const status = order.status;
+  const delivery = order.pricing?.delivery;
+  const routeDistance = formatRoadDistance(delivery?.distanceMeters);
   return (
     <ScrollView style={styles.page}>
       <ScreenHeader
@@ -124,12 +134,30 @@ export default function OrderDetailScreen({route, navigation}: any) {
           <Text style={styles.muted}>{order.deliveryAddress.addressLine}{order.deliveryAddress.landmark ? `, ${order.deliveryAddress.landmark}` : ''}</Text>
           <Text style={styles.muted}>{[order.deliveryAddress.city, order.deliveryAddress.state, order.deliveryAddress.pincode].filter(Boolean).join(', ')}</Text>
           {!!order.deliveryAddress.phone && <Text style={styles.muted}>{order.deliveryAddress.phone}</Text>}
+          {routeDistance ? (
+            <Text style={styles.muted}>
+              Actual road distance: {routeDistance}
+            </Text>
+          ) : null}
+          {Number(delivery?.serviceArea?.radiusMeters) > 0 ? (
+            <Text style={styles.muted}>
+              Service-area coverage limit: {(Number(delivery.serviceArea.radiusMeters) / 1000).toFixed(1)} km
+            </Text>
+          ) : null}
         </Surface>
       )}
       <Surface style={styles.card}>
         <SectionHeading title="Payment" />
         <Text style={styles.line}>₹{Number(order.pricing?.grandTotal || 0).toLocaleString('en-IN')}</Text>
         <Text style={styles.muted}>Final payment and settlement status are determined by the server.</Text>
+        <Text style={styles.muted}>
+          Customer delivery fee: ₹{Number(order.pricing?.deliveryCharge || 0).toFixed(2)}
+        </Text>
+        {routeDistance ? (
+          <Text style={styles.muted}>
+            Fee calculation: base ₹{Number(delivery?.baseFee || 0).toFixed(2)} + distance ₹{Number(delivery?.additionalDistanceCharge || 0).toFixed(2)} · minimum ₹{Number(delivery?.minimumFee || 0).toFixed(2)}
+          </Text>
+        ) : null}
       </Surface>
       {status === 'placed' && (
         <>

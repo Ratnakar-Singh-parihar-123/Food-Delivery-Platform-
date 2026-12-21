@@ -17,8 +17,11 @@ export function HomeLocationModal({
   colors,
   isFetchingLocation,
   loadingAddresses,
+  currentLocationLabel,
+  selectedAddressId,
   onClose,
   onManageAddresses,
+  onSearchLocation,
   onSelectAddress,
   onUseCurrentLocation,
   locationError,
@@ -77,7 +80,10 @@ export function HomeLocationModal({
                 Use current location
               </AppText>
               <AppText style={styles.locationOptionSubtitle}>
-                Review the detected area before using it
+                {currentLocationLabel &&
+                currentLocationLabel !== 'Choose delivery location'
+                  ? currentLocationLabel
+                  : 'Find nearby kitchens using GPS'}
               </AppText>
             </View>
             <Ionicons name="chevron-forward" size={18} color={colors.subtle} />
@@ -102,6 +108,11 @@ export function HomeLocationModal({
                 <Pressable
                   key={address._id || address.id}
                   accessibilityRole="button"
+                  accessibilityState={{
+                    selected:
+                      String(address._id || address.id) ===
+                      String(selectedAddressId),
+                  }}
                   onPress={() => onSelectAddress(address)}
                   style={({ pressed }) => [
                     styles.savedAddressOption,
@@ -131,11 +142,20 @@ export function HomeLocationModal({
                         .join(', ') || 'Address details unavailable'}
                     </AppText>
                   </View>
-                  <Ionicons
-                    name="chevron-forward"
-                    size={18}
-                    color={colors.subtle}
-                  />
+                  {String(address._id || address.id) ===
+                  String(selectedAddressId) ? (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={20}
+                      color={colors.success}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={18}
+                      color={colors.subtle}
+                    />
+                  )}
                 </Pressable>
               ))}
             </ScrollView>
@@ -145,6 +165,20 @@ export function HomeLocationModal({
               location.
             </AppText>
           )}
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={onSearchLocation}
+            style={({ pressed }) => [
+              styles.manageAddressButton,
+              pressed && styles.cardPressed,
+            ]}
+          >
+            <Ionicons name="search-outline" size={18} color={colors.primary} />
+            <AppText style={styles.manageAddressText}>
+              Select a delivery address
+            </AppText>
+          </Pressable>
 
           <Pressable
             accessibilityRole="button"

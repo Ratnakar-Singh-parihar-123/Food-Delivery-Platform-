@@ -15,7 +15,7 @@ export async function appendFinancialLedgerEntries(entries, { session } = {}) {
     let query = FinancialLedgerEntry.findOneAndUpdate(
       { idempotencyKey: entry.idempotencyKey },
       { $setOnInsert: entry },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     );
     if (session) query = query.session(session);
     const stored = await query.lean();

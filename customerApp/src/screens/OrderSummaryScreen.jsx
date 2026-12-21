@@ -1,5 +1,10 @@
 import AppText from '../components/common/AppText';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +19,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import Config from 'react-native-config';
 import RazorpayCheckout from 'react-native-razorpay';
-import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+} from '@react-navigation/native';
 
 import ScreenHeader from '../components/ScreenHeader';
 import ImageWithFallback from '../components/common/ImageWithFallback';
@@ -24,6 +33,7 @@ import { useFeedback } from '../context/FeedbackContext';
 import { useAppTheme } from '../theme/ThemeContext';
 import { getFoodIsVegetarian } from '../utils/dietaryUtils';
 import { getFoodItemImageUri } from '../utils/foodImageHelper';
+import { formatDistanceDetails } from '../utils/distanceUtils';
 import {
   createPaymentOrder,
   getOrderDetails,
@@ -122,7 +132,9 @@ export default function OrderSummaryScreen() {
       const vName =
         item.vendorName ||
         item.vendor?.businessName ||
-        (vType === 'tiffinHouse' ? 'Homely Tiffin House' : 'Restaurant Kitchen');
+        (vType === 'tiffinHouse'
+          ? 'Homely Tiffin House'
+          : 'Restaurant Kitchen');
       const key = `${vType}:${vId}`;
 
       if (!map.has(key)) {
@@ -154,7 +166,9 @@ export default function OrderSummaryScreen() {
       }
       if (!selectedAddress) {
         setQuoteData(null);
-        setPricingError('Select a delivery address to calculate final charges.');
+        setPricingError(
+          'Select a delivery address to calculate final charges.',
+        );
         return;
       }
       try {
@@ -180,7 +194,9 @@ export default function OrderSummaryScreen() {
               res.data.pricing.discount || 0
             ).toFixed(0)}`;
             setCouponSuccess(msg);
-            showSuccess('Coupon applied', msg, { dedupeKey: `coupon:${couponCodeToUse}` });
+            showSuccess('Coupon applied', msg, {
+              dedupeKey: `coupon:${couponCodeToUse}`,
+            });
           }
         } else {
           setPricingError(
@@ -189,7 +205,9 @@ export default function OrderSummaryScreen() {
           if (couponCodeToUse) {
             const errMsg = res?.message || 'Unable to apply this coupon.';
             setCouponError(errMsg);
-            showError('Coupon rejected', errMsg, { dedupeKey: `coupon-err:${couponCodeToUse}` });
+            showError('Coupon rejected', errMsg, {
+              dedupeKey: `coupon-err:${couponCodeToUse}`,
+            });
             setAppliedCoupon('');
           }
         }
@@ -202,19 +220,31 @@ export default function OrderSummaryScreen() {
         setPricingError(message);
         if (couponCodeToUse) {
           setCouponError(message);
-          showError('Coupon rejected', message, { dedupeKey: `coupon-err:${couponCodeToUse}` });
+          showError('Coupon rejected', message, {
+            dedupeKey: `coupon-err:${couponCodeToUse}`,
+          });
           setAppliedCoupon('');
         }
       } finally {
         setQuoting(false);
       }
     },
-    [orderItems, selectedAddress, selectedPayment, vendorId, vendorType, showError, showSuccess],
+    [
+      orderItems,
+      selectedAddress,
+      selectedPayment,
+      vendorId,
+      vendorType,
+      showError,
+      showSuccess,
+    ],
   );
 
-  useEffect(() => {
-    fetchQuote(appliedCoupon);
-  }, [fetchQuote, appliedCoupon]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchQuote(appliedCoupon);
+    }, [fetchQuote, appliedCoupon]),
+  );
 
   const handleApplyCoupon = () => {
     const clean = couponInput.trim().toUpperCase();
@@ -234,9 +264,7 @@ export default function OrderSummaryScreen() {
   // Pricing numbers to display
   const pricing = quoteData?.pricing || fallbackPricing;
   const hasServerPricing = Boolean(quoteData?.pricing);
-  const hasFinalTotal =
-    hasServerPricing && hasPricingValue(pricing.grandTotal);
-  const hasDeliveryCharge = hasPricingValue(pricing.deliveryCharge);
+  const hasFinalTotal = hasServerPricing && hasPricingValue(pricing.grandTotal);
 
   const handleChangeAddress = () => {
     navigation.navigate('SelectAddress', {
@@ -261,7 +289,10 @@ export default function OrderSummaryScreen() {
       return;
     }
     if (!selectedAddress) {
-      Alert.alert('Delivery Address Required', 'Please select a delivery address.');
+      Alert.alert(
+        'Delivery Address Required',
+        'Please select a delivery address.',
+      );
       handleChangeAddress();
       return;
     }
@@ -271,6 +302,7 @@ export default function OrderSummaryScreen() {
     }
     navigation.navigate('PaymentMethod', {
       amount: Number(pricing.grandTotal),
+      quote: quoteData,
       items: orderItems,
       deliveryAddress: selectedAddress,
       vendorId,
@@ -292,13 +324,13 @@ export default function OrderSummaryScreen() {
     if (submitting.current || processing) return;
 
     if (quoting) {
-      Alert.alert('Calculating Total', 'Please wait for the server to confirm your order total.');
+      Alert.alert(
+        'Calculating Total',
+        'Please wait for the server to confirm your order total.',
+      );
       return;
     }
-    if (
-      !quoteData?.pricing ||
-      !hasPricingValue(quoteData.pricing.grandTotal)
-    ) {
+    if (!quoteData?.pricing || !hasPricingValue(quoteData.pricing.grandTotal)) {
       Alert.alert(
         'Pricing Unavailable',
         'The server could not calculate this order. Please retry or check your connection.',
@@ -307,7 +339,10 @@ export default function OrderSummaryScreen() {
     }
 
     if (!selectedAddress) {
-      Alert.alert('Delivery Address Required', 'Please select a delivery address.');
+      Alert.alert(
+        'Delivery Address Required',
+        'Please select a delivery address.',
+      );
       handleChangeAddress();
       return;
     }
@@ -417,7 +452,8 @@ export default function OrderSummaryScreen() {
           order,
           subOrders,
           outcome: 'verification_pending',
-          message: 'Payment setup in progress. Please check order status in My Orders.',
+          message:
+            'Payment setup in progress. Please check order status in My Orders.',
           directOrder,
         });
         return;
@@ -462,7 +498,8 @@ export default function OrderSummaryScreen() {
       } catch (rzpErr) {
         // User cancelled or checkout closed
         const isCancelled =
-          rzpErr?.code === 2 || /cancelled|closed/i.test(rzpErr?.description || '');
+          rzpErr?.code === 2 ||
+          /cancelled|closed/i.test(rzpErr?.description || '');
         if (isCancelled) {
           attempt.paymentAttemptStarted = false;
           await saveCheckoutAttempt(attempt);
@@ -497,7 +534,8 @@ export default function OrderSummaryScreen() {
           order,
           subOrders,
           outcome: 'verification_pending',
-          message: 'Payment info incomplete. Server is verifying automatically.',
+          message:
+            'Payment info incomplete. Server is verifying automatically.',
           directOrder,
         });
         return;
@@ -610,7 +648,11 @@ export default function OrderSummaryScreen() {
               onPress={handleChangeAddress}
               style={styles.addressPlaceholder}
             >
-              <Ionicons name="add-circle-outline" size={20} color={colors.primary} />
+              <Ionicons
+                name="add-circle-outline"
+                size={20}
+                color={colors.primary}
+              />
               <AppText style={styles.addressPlaceholderText}>
                 Select delivery address to proceed
               </AppText>
@@ -680,7 +722,8 @@ export default function OrderSummaryScreen() {
                       </AppText>
                     </View>
                     <AppText style={styles.itemSubtext}>
-                      Qty: {item.quantity || 1} × ₹{Number(item.price || 0).toFixed(0)}
+                      Qty: {item.quantity || 1} × ₹
+                      {Number(item.price || 0).toFixed(0)}
                     </AppText>
                   </View>
 
@@ -698,7 +741,11 @@ export default function OrderSummaryScreen() {
           <View style={styles.cardHeaderRow}>
             <View style={styles.cardTitleWrap}>
               <View style={styles.iconCircle}>
-                <Ionicons name="ticket-outline" size={18} color={colors.primary} />
+                <Ionicons
+                  name="ticket-outline"
+                  size={18}
+                  color={colors.primary}
+                />
               </View>
               <AppText style={styles.cardTitle}>Coupons & Offers</AppText>
             </View>
@@ -761,18 +808,23 @@ export default function OrderSummaryScreen() {
           <View style={styles.cardHeaderRow}>
             <View style={styles.cardTitleWrap}>
               <View style={styles.iconCircle}>
-                <Ionicons name="receipt-outline" size={18} color={colors.primary} />
+                <Ionicons
+                  name="receipt-outline"
+                  size={18}
+                  color={colors.primary}
+                />
               </View>
               <AppText style={styles.cardTitle}>Bill Breakdown</AppText>
             </View>
-            {quoting && <ActivityIndicator size="small" color={colors.primary} />}
+            {quoting && (
+              <ActivityIndicator size="small" color={colors.primary} />
+            )}
           </View>
 
           <View style={styles.billRow}>
             <AppText style={styles.billLabel}>Item Subtotal</AppText>
             <AppText style={styles.billValue}>
-              {pricing.itemTotal !== null &&
-              hasPricingValue(pricing.itemTotal)
+              {pricing.itemTotal !== null && hasPricingValue(pricing.itemTotal)
                 ? `₹${Number(pricing.itemTotal).toFixed(2)}`
                 : 'Unavailable'}
             </AppText>
@@ -780,56 +832,79 @@ export default function OrderSummaryScreen() {
 
           {hasServerPricing ? (
             <>
-              <View style={styles.billRow}>
-                <AppText style={styles.billLabel}>Packaging Charges</AppText>
-                <AppText style={styles.billValue}>
-                  {formatPricingAmount(pricing.packagingCharge)}
-                </AppText>
-              </View>
-
-              <View style={styles.billRow}>
-                <AppText style={styles.billLabel}>Delivery Partner Fee</AppText>
-                <AppText
-                  style={[
-                    styles.billValue,
-                    hasDeliveryCharge &&
-                      Number(pricing.deliveryCharge) === 0 &&
-                      styles.freeDeliveryText,
-                  ]}
+              {(pricing.breakdown || [])
+                .filter(entry => entry.key !== 'itemSubtotal')
+                .map(entry => (
+                  <View key={entry.key} style={styles.billRow}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <AppText
+                        style={
+                          entry.key === 'couponDiscount'
+                            ? styles.discountLabel
+                            : styles.billLabel
+                        }
+                      >
+                        {entry.label}
+                      </AppText>
+                      {entry.explanation ? (
+                        <AppText style={styles.vendorTypeTag}>
+                          {entry.explanation}
+                        </AppText>
+                      ) : null}
+                    </View>
+                    <AppText
+                      style={[
+                        entry.key === 'couponDiscount'
+                          ? styles.discountValue
+                          : styles.billValue,
+                        entry.key === 'deliveryCharge' &&
+                          Number(entry.amount) === 0 &&
+                          styles.freeDeliveryText,
+                      ]}
+                    >
+                      {entry.key === 'couponDiscount'
+                        ? `-${formatPricingAmount(entry.amount)}`
+                        : entry.key === 'deliveryCharge' &&
+                            Number(entry.amount) === 0
+                          ? 'FREE'
+                          : formatPricingAmount(entry.amount)}
+                    </AppText>
+                  </View>
+                ))}
+              {(pricing.delivery?.vendors || []).map((vendor, index) => (
+                <View
+                  key={`${vendor.vendorId}-${index}`}
+                  style={styles.vendorDeliveryDetails}
                 >
-                  {!hasDeliveryCharge
-                    ? 'Unavailable'
-                    : Number(pricing.deliveryCharge) === 0
-                      ? 'FREE'
-                      : formatPricingAmount(pricing.deliveryCharge)}
-                </AppText>
-              </View>
-
-              <View style={styles.billRow}>
-                <AppText style={styles.billLabel}>Platform Fee</AppText>
-                <AppText style={styles.billValue}>
-                  {formatPricingAmount(pricing.platformFee)}
-                </AppText>
-              </View>
-
-              {hasPricingValue(pricing.tax) && Number(pricing.tax) !== 0 && (
-                <View style={styles.billRow}>
-                  <AppText style={styles.billLabel}>Govt Taxes & Charges</AppText>
-                  <AppText style={styles.billValue}>
-                    {formatPricingAmount(pricing.tax)}
-                  </AppText>
+                  <View style={styles.vendorDeliveryHeading}>
+                    <AppText style={styles.billLabel}>
+                      {vendor.businessName || 'Vendor'} delivery route
+                    </AppText>
+                    <AppText style={styles.billValue}>
+                      {formatDistanceDetails(Number(vendor.distanceMeters)) ||
+                        'Unavailable'}
+                    </AppText>
+                  </View>
+                  {vendor.delivery?.serviceArea?.radiusMeters ? (
+                    <AppText style={styles.vendorTypeTag}>
+                      Coverage: within{' '}
+                      {Number(vendor.delivery.serviceArea.radiusMeters / 1000)
+                        .toFixed(1)
+                        .replace(/\.0$/, '')}{' '}
+                      km service area
+                    </AppText>
+                  ) : null}
+                  {vendor.delivery ? (
+                    <AppText style={styles.vendorTypeTag}>
+                      Base {formatPricingAmount(vendor.delivery.baseFee)} +{' '}
+                      Distance {formatPricingAmount(
+                        vendor.delivery.additionalDistanceCharge,
+                      )}{' '}
+                      · Minimum {formatPricingAmount(vendor.delivery.minimumFee)}
+                    </AppText>
+                  ) : null}
                 </View>
-              )}
-
-              {hasPricingValue(pricing.discount) &&
-                Number(pricing.discount) !== 0 && (
-                <View style={styles.billRow}>
-                  <AppText style={styles.discountLabel}>Coupon Discount</AppText>
-                  <AppText style={styles.discountValue}>
-                    -{formatPricingAmount(pricing.discount)}
-                  </AppText>
-                </View>
-                )}
+              ))}
             </>
           ) : null}
 
@@ -863,7 +938,9 @@ export default function OrderSummaryScreen() {
           <View style={styles.billDivider} />
 
           <View style={styles.billTotalRow}>
-            <AppText style={styles.billTotalLabel}>Final Payable Amount</AppText>
+            <AppText style={styles.billTotalLabel}>
+              Final Payable Amount
+            </AppText>
             <AppText style={styles.billTotalValue}>
               {hasFinalTotal
                 ? `₹${Number(pricing.grandTotal).toFixed(2)}`
@@ -897,10 +974,9 @@ export default function OrderSummaryScreen() {
           <AppText style={styles.bottomAmount}>
             {hasFinalTotal
               ? `₹${Number(pricing.grandTotal).toFixed(0)}`
-              : pricing.itemTotal !== null &&
-                  hasPricingValue(pricing.itemTotal)
-                ? `₹${Number(pricing.itemTotal).toFixed(0)}`
-                : 'Unavailable'}
+              : pricing.itemTotal !== null && hasPricingValue(pricing.itemTotal)
+              ? `₹${Number(pricing.itemTotal).toFixed(0)}`
+              : 'Unavailable'}
           </AppText>
         </View>
 
@@ -1160,6 +1236,19 @@ const createStyles = (colors, isDark) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: 6,
+    },
+    vendorDeliveryDetails: {
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      marginTop: 4,
+      borderRadius: 10,
+      backgroundColor: colors.surfaceMuted || colors.background,
+    },
+    vendorDeliveryHeading: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: 12,
     },
     billLabel: {
       fontSize: 13,

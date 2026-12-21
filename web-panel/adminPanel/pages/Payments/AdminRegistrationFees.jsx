@@ -33,7 +33,6 @@ export default function AdminRegistrationFees() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [configuration, setConfiguration] = useState(null);
   const [payments, setPayments] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [search, setSearch] = useState("");
@@ -41,8 +40,6 @@ export default function AdminRegistrationFees() {
   const [form, setForm] = useState({
     enabled: false,
     amount: "",
-    qrImageUrl: "",
-    upiId: "",
     supportedPaymentMethods: ["razorpay"],
   });
   const [waiverTarget, setWaiverTarget] = useState(null);
@@ -58,18 +55,12 @@ export default function AdminRegistrationFees() {
         getAllVendors(),
       ]);
       const fee = feeResponse?.data?.configuration || null;
-      setConfiguration(fee);
       setPayments(paymentResponse?.data?.payments || []);
       setVendors(vendorResponse?.data?.vendors || []);
       setForm({
         enabled: Boolean(fee?.enabled),
         amount: fee?.amountPaise ? paiseToRupees(fee.amountPaise) : "",
-        qrImageUrl: fee?.qrImageUrl || "",
-        upiId: fee?.upiId || "",
-        supportedPaymentMethods:
-          fee?.supportedPaymentMethods?.length
-            ? fee.supportedPaymentMethods
-            : ["razorpay"],
+        supportedPaymentMethods: ["razorpay"],
       });
     } catch (loadError) {
       setError(loadError?.response?.data?.message || "Unable to load registration fee settings.");
@@ -79,7 +70,13 @@ export default function AdminRegistrationFees() {
   }, []);
 
   useEffect(() => {
-    load();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   const saveConfiguration = async (event) => {
@@ -94,8 +91,6 @@ export default function AdminRegistrationFees() {
       await updateRegistrationFeeConfiguration({
         enabled: form.enabled,
         amountPaise: Math.round(amount * 100),
-        qrImageUrl: form.qrImageUrl.trim(),
-        upiId: form.upiId.trim(),
         supportedPaymentMethods: form.supportedPaymentMethods,
         reason: form.enabled
           ? "Updated registration fee configuration"
@@ -229,39 +224,10 @@ export default function AdminRegistrationFees() {
               />
             </label>
 
-            <label className="block text-xs font-bold text-slate-600">
-              Admin UPI ID
-              <input
-                value={form.upiId}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, upiId: event.target.value }))
-                }
-                className={fmInputClass}
-                placeholder="foodmitra@bank"
-              />
-            </label>
-
-            <label className="block text-xs font-bold text-slate-600">
-              QR image URL
-              <input
-                value={form.qrImageUrl}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, qrImageUrl: event.target.value }))
-                }
-                className={fmInputClass}
-                placeholder="/uploads/admin/registration-fee-qr.png"
-              />
-            </label>
-
-            {form.qrImageUrl && (
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <img
-                  src={form.qrImageUrl}
-                  alt="Registration fee QR"
-                  className="mx-auto h-40 w-40 object-contain"
-                />
-              </div>
-            )}
+            <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-800">
+              Registration fees use Razorpay checkout, with payment captured and
+              verified by the backend before the vendor status changes.
+            </p>
 
             <button
               type="submit"

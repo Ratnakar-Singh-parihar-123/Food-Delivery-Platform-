@@ -4,8 +4,15 @@ import {
   getAdminVendorServiceAreaRequests,
   reviewVendorServiceAreaRequest,
 } from "../controllers/adminServiceAreaRequestController.js";
+import {
+  invalidateAfterSuccessfulResponse,
+  invalidateServiceabilityCache,
+} from "../services/redisCache.js";
 
 const router = express.Router();
+const invalidateServiceabilityOnSuccess = invalidateAfterSuccessfulResponse(
+  () => invalidateServiceabilityCache(),
+);
 router.use(protectAdmin);
 router.get(
   "/",
@@ -15,6 +22,7 @@ router.get(
 router.patch(
   "/:requestId/review",
   requireAdminPermission("financial:write"),
+  invalidateServiceabilityOnSuccess,
   reviewVendorServiceAreaRequest,
 );
 

@@ -187,7 +187,7 @@ export const approveEventSettlement = asyncHandler(async (req, res) => {
         updatedAt: new Date(),
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!settlement) {
     throw new ApiError(409, "Settlement balance changed; refresh and try again");
@@ -313,7 +313,7 @@ export const processEventSettlement = asyncHandler(async (req, res) => {
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!claimed) {
     const alreadyClaimed = await EventSettlement.findOne({
@@ -454,7 +454,7 @@ export const cancelEventSettlement = asyncHandler(async (req, res) => {
         updatedAt: new Date(),
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!settlement) {
     throw new ApiError(409, "Only unpaid pending or approved settlements can be cancelled");

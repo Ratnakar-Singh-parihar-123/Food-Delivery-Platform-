@@ -40,9 +40,17 @@ const fields = [
 const numberFromStored = (value, scale) =>
   Number.isFinite(Number(value)) ? Number(value) / scale : "";
 
+const overrideGlobalRuleKeys = {
+  foodOrders: "foodOrderCommission",
+  tableReservations: "tableReservationCommission",
+  eventBookings: "eventBookingCommission",
+  roomReservations: "roomReservationCommission",
+};
+
 export default function AdminFinancialSettings() {
   const [settings, setSettings] = useState(null);
   const [version, setVersion] = useState("");
+  const [revision, setRevision] = useState(0);
   const [reason, setReason] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
   const [loading, setLoading] = useState(true);
@@ -72,6 +80,7 @@ export default function AdminFinancialSettings() {
         const current = response?.data?.active;
         setSettings(current?.settings || response?.data?.defaults || {});
         setVersion(current?.version || "");
+        setRevision(current?.revision || 0);
         const nextVendors = vendorResponse?.data?.vendors || [];
         setVendors(nextVendors);
         setSelectedVendorId(String(nextVendors[0]?._id || ""));
@@ -136,6 +145,7 @@ export default function AdminFinancialSettings() {
           foodOrders: vendorRules.foodOrders || null,
           tableReservations: vendorRules.tableReservations || null,
           eventBookings: vendorRules.eventBookings || null,
+          roomReservations: vendorRules.roomReservations || null,
         };
         const response = await updateVendorCommissionRulesApi(
           selectedVendorId,
@@ -164,15 +174,16 @@ export default function AdminFinancialSettings() {
   };
 
   const updateVendorRule = (ruleName, field, value) => {
+    const globalRule = settings[overrideGlobalRuleKeys[ruleName]] || {};
     setVendorRules((current) => ({
       ...current,
       [ruleName]: current?.[ruleName]
         ? { ...current[ruleName], [field]: value }
         : {
             enabled: true,
-            type: "percentage",
-            rateBps: 1500,
-            fixedPaise: 0,
+            type: globalRule.type || "percentage",
+            rateBps: globalRule.rateBps ?? 0,
+            fixedPaise: globalRule.fixedPaise ?? 0,
             [field]: value,
           },
     }));
@@ -206,6 +217,7 @@ export default function AdminFinancialSettings() {
     { key: "foodOrderCommission", title: "Food orders" },
     { key: "tableReservationCommission", title: "Table reservations" },
     { key: "eventBookingCommission", title: "Event bookings" },
+    { key: "roomReservationCommission", title: "Room reservations" },
   ];
   const overrideRuleOptions =
     selectedEntityType === "tiffinHouse"
@@ -214,6 +226,7 @@ export default function AdminFinancialSettings() {
           ["foodOrders", "Food orders"],
           ["tableReservations", "Table reservations"],
           ["eventBookings", "Event bookings"],
+          ["roomReservations", "Room reservations"],
         ];
   const selectedEntities =
     selectedEntityType === "tiffinHouse" ? tiffinHouses : vendors;
@@ -224,14 +237,41 @@ export default function AdminFinancialSettings() {
     setSuccess("");
     setSaving(true);
     try {
-      const payload = { settings, reason: reason.trim() };
+      const payload = {
+        settings,
+        reason: reason.trim(),
+        expectedVersion: version,
+        expectedRevision: revision,
+      };
       if (effectiveAt) payload.effectiveAt = new Date(effectiveAt).toISOString();
       const response = await updateFinancialConfiguration(payload);
-      setSettings(response?.data?.configuration?.settings || settings);
-      setVersion(response?.data?.configuration?._id || version);
+      const savedConfiguration = response?.data?.configuration;
+      if (!savedConfiguration?._id || !savedConfiguration?.settings) {
+        throw new Error(
+          "The server did not confirm the persisted financial configuration.",
+        );
+      }
+      const refreshed = await getFinancialConfiguration();
+      const persistedConfiguration = [
+        refreshed?.data?.active,
+        refreshed?.data?.upcoming,
+        ...(refreshed?.data?.history || []),
+      ].find(
+        (configuration) =>
+          String(configuration?._id || configuration?.version) ===
+          String(savedConfiguration._id),
+      );
+      if (!persistedConfiguration?.settings) {
+        throw new Error(
+          "The configuration was saved, but could not be confirmed by a fresh read. Reload before making another change.",
+        );
+      }
+      setSettings(persistedConfiguration.settings);
+      setVersion(refreshed?.data?.active?.version || "");
+      setRevision(refreshed?.data?.active?.revision || 0);
       setReason("");
       setEffectiveAt("");
-      setSuccess("A new financial configuration version was created.");
+      setSuccess("Financial configuration saved and confirmed from the server.");
     } catch (requestError) {
       setError(
         requestError?.response?.data?.message ||
@@ -314,15 +354,6 @@ export default function AdminFinancialSettings() {
                       <input
                         type="number"
                         min="0"
-                        max={
-                          key === "weeklySettlementDay"
-                            ? 6
-                            : key === "settlementCutoffHour"
-                              ? 23
-                              : key === "settlementCutoffMinute"
-                                ? 59
-                                : undefined
-                        }
                         max="100"
                         step="0.01"
                         required
@@ -415,8 +446,7 @@ export default function AdminFinancialSettings() {
                                 : {
                                     enabled: true,
                                     type: "percentage",
-                                    rateBps: 1500,
-                                    fixedPaise: 0,
+                                    ...settings[overrideGlobalRuleKeys[key]],
                                   },
                           }))
                         }
@@ -531,17 +561,6 @@ export default function AdminFinancialSettings() {
                 placeholder="Asia/Kolkata"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2.5"
               />
-            </label>
-            <label className="space-y-1.5 text-sm font-medium text-slate-700">
-              <span>Settlement schedule</span>
-              <select
-                value={settings.settlementFrequency || "weekly"}
-                onChange={(event) => setSettings({ ...settings, settlementFrequency: event.target.value })}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"
-              >
-                <option value="daily">Daily</option>
-                <option value="weekly">Weekly</option>
-              </select>
             </label>
             <label className="flex items-center gap-3 self-end rounded-lg border border-slate-200 p-3 text-sm text-slate-700">
               <input

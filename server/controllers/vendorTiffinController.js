@@ -93,7 +93,7 @@ export const upsertDailyMenu = asyncHandler(async (req, res) => {
   const menu = await DailyMenu.findOneAndUpdate(
     { vendorId: req.vendor._id, date: queryDate },
     { items },
-    { new: true, upsert: true },
+    { returnDocument: "after", upsert: true },
   );
 
   res.status(200).json({ success: true, data: { menu } });

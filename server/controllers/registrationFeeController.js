@@ -56,6 +56,16 @@ export const updateRegistrationFeeConfiguration = asyncHandler(
     ) {
       throw new ApiError(400, "Unsupported registration payment method");
     }
+    if (
+      enabled &&
+      (supportedPaymentMethods.length !== 1 ||
+        supportedPaymentMethods[0] !== "razorpay")
+    ) {
+      throw new ApiError(
+        400,
+        "Razorpay is the only registration method with automatic payment verification",
+      );
+    }
     const configuration = await RegistrationFeeConfiguration.create({
       enabled,
       amountPaise,
@@ -108,7 +118,7 @@ export const setVendorRegistrationFeeExemption = asyncHandler(
             grantedBy: req.admin._id,
           },
         },
-        { upsert: true, new: true, runValidators: true },
+        { upsert: true, returnDocument: "after", runValidators: true },
       );
       vendor.registrationFeeStatus = "exempt";
       await vendor.save();

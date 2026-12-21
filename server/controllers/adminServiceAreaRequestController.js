@@ -2,7 +2,9 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import VendorServiceAreaRequest from "../models/VendorServiceAreaRequest.js";
 import ServiceArea from "../models/serviceArea.js";
+import Vendor from "../models/vendor.js";
 import { createAuditLog } from "../services/auditLogService.js";
+import { normalizeGeoPoint } from "../utils/geoUtils.js";
 
 export const getAdminVendorServiceAreaRequests = asyncHandler(
   async (req, res) => {
@@ -30,6 +32,22 @@ export const reviewVendorServiceAreaRequest = asyncHandler(
     if (!request) throw new ApiError(404, "Service-area request not found");
     if (request.status !== "pending") {
       throw new ApiError(409, "Service-area request was already reviewed");
+    }
+    if (status === "approved") {
+      const vendor = await Vendor.findById(request.vendorId)
+        .select("address.location")
+        .lean();
+      const vendorLocation = normalizeGeoPoint(vendor?.address?.location);
+      if (
+        !vendorLocation ||
+        vendorLocation.coordinates[0] !== request.longitude ||
+        vendorLocation.coordinates[1] !== request.latitude
+      ) {
+        throw new ApiError(
+          409,
+          "Vendor location changed after this request; ask the vendor to resubmit coverage",
+        );
+      }
     }
     if (status === "rejected") {
       const reason =

@@ -854,7 +854,7 @@ export const approveRiderPayout = asyncHandler(async (req, res) => {
   const payout = await RiderPayout.findOneAndUpdate(
     { _id: req.params.payoutId, status: "pending" },
     { $set: { status: "approved", processedBy: req.admin._id } },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!payout) {
     throw new ApiError(409, "Payout is missing or is no longer pending");

@@ -137,7 +137,7 @@ export const reserveCashForOrder = async (order, riderId) => {
           ],
         },
         { $inc: { cashReservedPaise: amountPaise } },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!rider) {
         throw new ApiError(
@@ -182,7 +182,7 @@ export const releaseReservedCashForOrder = async (orderId, riderId) => {
     const reservation = await RiderCashCollection.findOneAndUpdate(
       { orderId, riderId, status: "reserved" },
       { $set: { status: "released" } },
-      { new: true, session },
+      { returnDocument: "after", session },
     );
     if (!reservation) return false;
     let update = await Rider.updateOne(
@@ -246,7 +246,7 @@ export const markCashCollectedForOrder = async (order, riderId) => {
         amountPaise,
       },
       { $set: { status: "collected", collectedAt: now } },
-      { new: true, session },
+      { returnDocument: "after", session },
     );
     if (!collected) {
       const alreadyCollected = await RiderCashCollection.findOne({
@@ -492,7 +492,7 @@ export const submitRiderCashDeposit = async ({
           },
         },
         { $inc: { cashRemittancePendingPaise: amountPaise } },
-        { new: true, session },
+        { returnDocument: "after", session },
       );
       if (!rider) {
         throw new ApiError(
@@ -828,7 +828,7 @@ const completeRiderCashRemittance = async ({
             : {}),
         },
       },
-      { new: true, session },
+      { returnDocument: "after", session },
     );
     if (!remittance) {
       const current = await RiderCashRemittance.findById(remittanceId).session(
@@ -1034,7 +1034,7 @@ export const rejectRiderCashDeposit = async ({
           failureReason: reason,
         },
       },
-      { new: true, session },
+      { returnDocument: "after", session },
     );
     if (!remittance) {
       throw new ApiError(409, "Deposit is missing or is no longer pending");
@@ -1083,9 +1083,14 @@ export const recordRiderDeliveryEarning = async (orderOrId) => {
       snapshot.riderIncentivePerDeliveryPaise ??
       config?.settings.riderIncentivePerDeliveryPaise ??
       0,
-    distanceMilliKm: snapshot.distanceMilliKm ?? 0,
+    distanceMilliKm:
+      snapshot.deliveryDistanceMeters ?? snapshot.distanceMilliKm ?? 0,
   };
-  const amountPaise = calculateRiderEarningPaise(rates);
+  const amountPaise =
+    Number.isSafeInteger(snapshot.riderDeliveryFeePaise) &&
+    snapshot.riderDeliveryFeePaise >= 0
+      ? snapshot.riderDeliveryFeePaise
+      : calculateRiderEarningPaise(rates);
   const earning = await RiderEarning.findOneAndUpdate(
     { orderId: order._id, riderId: order.rider },
     {
@@ -1097,7 +1102,7 @@ export const recordRiderDeliveryEarning = async (orderOrId) => {
       },
       $setOnInsert: { earningType: "delivery", status: "eligible" },
     },
-    { upsert: true, new: true, runValidators: true },
+    { upsert: true, returnDocument: "after", runValidators: true },
   );
   await FinancialLedger.updateOne(
     { orderId: order._id },

@@ -69,6 +69,7 @@ export default function ProfileScreen({navigation}: any) {
   const [imagePickerVisible, setImagePickerVisible] = useState(false);
   const [profileImageDraft, setProfileImageDraft] = useState<Asset | null>(null);
   const [serviceAreaRequests, setServiceAreaRequests] = useState<any[]>([]);
+  const [activeServiceAreas, setActiveServiceAreas] = useState<any[]>([]);
   const [serviceAreaLoading, setServiceAreaLoading] = useState(false);
   const [serviceAreaError, setServiceAreaError] = useState('');
   const [serviceAreaForm, setServiceAreaForm] = useState({
@@ -111,6 +112,7 @@ export default function ProfileScreen({navigation}: any) {
     try {
       const result = await vendorServiceAreaApi.list();
       setServiceAreaRequests(result?.requests || []);
+      setActiveServiceAreas(result?.activeServiceAreas || []);
     } catch (error: any) {
       setServiceAreaError(error?.message || 'Unable to load service-area requests.');
     } finally {
@@ -513,7 +515,20 @@ export default function ProfileScreen({navigation}: any) {
 
       <SectionHeading title="Service areas" />
       <Surface style={styles.card}>
-        <Text style={styles.note}>Submit a radius for your saved business location. Platform restrictions always take priority.</Text>
+        <Text style={styles.note}>Coverage radius determines address eligibility, not the actual road distance or delivery fee. Approved coverage is centered on your saved business location; Admin restrictions always take priority.</Text>
+        <Text style={styles.rowTitle}>Current approved coverage</Text>
+        {activeServiceAreas.length ? activeServiceAreas.map((area: any) => (
+          <View key={area._id} style={styles.requestRow}>
+            <View style={{flex: 1}}>
+              <Text style={styles.rowTitle}>{area.name}</Text>
+              <Text style={styles.rowMeta}>
+                Maximum coverage: {(Number(area.radius || 0) / 1000).toFixed(1)} km
+              </Text>
+            </View>
+          </View>
+        )) : (
+          <Text style={styles.emptyText}>No approved vendor-specific coverage. An active Admin service area may still apply.</Text>
+        )}
         <Field label="Area name" value={serviceAreaForm.name} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, name: value})} />
         <Field label="Radius metres" value={serviceAreaForm.radiusMetres} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, radiusMetres: value.replace(/\D/g, '')})} keyboardType="number-pad" />
         <Field label="PIN codes (comma separated)" value={serviceAreaForm.pinCodes} onChangeText={(value: string) => setServiceAreaForm({...serviceAreaForm, pinCodes: value})} keyboardType="number-pad" />

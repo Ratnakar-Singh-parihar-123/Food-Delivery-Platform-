@@ -8,12 +8,9 @@ import {
   StatusBar,
   StyleSheet,
   View,
-  ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@react-native-vector-icons/ionicons';
-import LinearGradient from 'react-native-linear-gradient';
 import { getCustomerProfile, logoutCustomer } from '../../api/customerApi';
 import { unregisterCustomerMessaging } from '../../services/firebaseMessaging';
 import { removeCustomerToken } from '../../utils/authStorage';
@@ -29,31 +26,16 @@ import {
   StaggeredItem,
 } from '../../components/common/MotionPrimitives';
 import { buildImageUrl } from '../../utils/foodImageHelper';
+
 const DEFAULT_IMAGE = require('../../assets/logo/foodmitra.png');
 const APP_VERSION = require('../../../package.json').version;
 
 // ── Quick Actions ──────────────────────────────────────────────────────────────
 const QUICK_ACTIONS = [
-  {
-    route: 'Addresses',
-    icon: 'location-outline',
-    label: 'Addresses',
-  },
-  {
-    route: 'Payments',
-    icon: 'card-outline',
-    label: 'Payments',
-  },
-  {
-    route: 'Coupons',
-    icon: 'ticket-outline',
-    label: 'Coupons',
-  },
-  {
-    route: 'Favourites',
-    icon: 'heart-outline',
-    label: 'Favourites',
-  },
+  { route: 'Addresses', icon: 'location-outline', label: 'Addresses' },
+  { route: 'Payments', icon: 'card-outline', label: 'Payments' },
+  { route: 'Coupons', icon: 'ticket-outline', label: 'Coupons' },
+  { route: 'Favourites', icon: 'heart-outline', label: 'Favourites' },
 ];
 
 const MENU_SECTIONS = [
@@ -166,7 +148,7 @@ export default function ProfileScreen({ navigation }) {
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const { unreadCount } = useNotificationBadge();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [profile, setProfile] = useState({
     name: '',
@@ -184,7 +166,9 @@ export default function ProfileScreen({ navigation }) {
       setProfileError('');
       const response = await getCustomerProfile();
       const customer = response.data.customer;
-      const fullName = `${customer.firstName || ''} ${customer.lastName || ''}`.trim();
+      const fullName = `${customer.firstName || ''} ${
+        customer.lastName || ''
+      }`.trim();
 
       const imageUrl = buildImageUrl(customer.profileImage) || DEFAULT_IMAGE;
 
@@ -239,13 +223,26 @@ export default function ProfileScreen({ navigation }) {
     }, [fetchProfile]),
   );
 
+  // ── Fixed & Safe Navigation Helper ──
   const openRootRoute = (route, params) => {
-    const rootNavigation = navigation.getParent()?.getParent?.() || navigation.getParent();
-    if (rootNavigation?.navigate) {
-      rootNavigation.navigate(route, params);
-      return;
+    try {
+      const parent1 = navigation.getParent();
+      const parent2 = parent1?.getParent?.();
+      const state2 = parent2?.getState?.();
+      const state1 = parent1?.getState?.();
+
+      if (state2?.routeNames?.includes(route)) {
+        parent2.navigate(route, params);
+        return;
+      }
+      if (state1?.routeNames?.includes(route)) {
+        parent1.navigate(route, params);
+        return;
+      }
+      navigation.navigate(route, params);
+    } catch {
+      navigation.navigate(route, params);
     }
-    navigation.navigate(route, params);
   };
 
   const openMenuItem = item => {
@@ -270,8 +267,8 @@ export default function ProfileScreen({ navigation }) {
           barStyle={isDark ? 'light-content' : 'dark-content'}
           backgroundColor={colors.background}
         />
-        <View style={{ padding: 16, gap: 16 }}>
-          <SkeletonBox height={132} radius={24} />
+        <View style={{ padding: 18, gap: 16 }}>
+          <SkeletonBox height={100} radius={22} />
           <View style={{ flexDirection: 'row', gap: 10 }}>
             {[0, 1, 2, 3].map(i => (
               <SkeletonBox key={i} width="23%" height={76} radius={16} />
@@ -287,14 +284,31 @@ export default function ProfileScreen({ navigation }) {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar
-        barStyle="light-content"
-        backgroundColor="#FF6B00"
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.background}
       />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        {/* ─── Clean Top Bar ────────────────────────────────────── */}
+        <View style={styles.topBar}>
+          <AppText style={styles.screenTitle}>Account</AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Open settings"
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            onPress={() => openRootRoute('Settings')}
+            style={({ pressed }) => [
+              styles.settingsBtn,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons name="settings-outline" size={20} color={colors.title} />
+          </Pressable>
+        </View>
+
         {profileError ? (
           <Pressable
             accessibilityRole="button"
@@ -312,33 +326,13 @@ export default function ProfileScreen({ navigation }) {
           </Pressable>
         ) : null}
 
-        {/* ─── Premium Gradient Header ──────────────────────────── */}
-        <LinearGradient
-          colors={['#FF6B00', '#FF8C3A']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.gradientHeader}
-        >
-          {/* Top bar: title + settings */}
-          <View style={styles.topBar}>
-            <AppText style={styles.screenTitle}>Profile</AppText>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Open settings"
-              onPress={() => openRootRoute('Settings')}
-              style={styles.settingsBtn}
-            >
-              <Ionicons name="settings-outline" size={20} color="#FFFFFF" />
-            </Pressable>
-          </View>
-
-          {/* Arc decoration circles */}
-          <View style={styles.arcCircle1} />
-          <View style={styles.arcCircle2} />
-
-          {/* Avatar + name section */}
-          <FadeInView duration={420} distance={12} style={styles.avatarSection}>
-            {/* Avatar */}
+        {/* ─── Clean Side-Profile Card (No Orange Gradient) ─────── */}
+        <FadeInView duration={380} distance={10} style={styles.profileCard}>
+          <ScalePressable
+            onPress={() => openRootRoute('PersonalInformation')}
+            style={styles.profileCardInner}
+          >
+            {/* Left Side: Avatar */}
             <View style={styles.avatarRing}>
               {profile.image && profile.image !== DEFAULT_IMAGE ? (
                 <Image
@@ -357,35 +351,43 @@ export default function ProfileScreen({ navigation }) {
               )}
             </View>
 
-            {/* Name & phone */}
-            <AppText style={styles.profileName}>{profile.name}</AppText>
-            {profile.phone ? (
-              <AppText style={styles.profilePhone}>{profile.phone}</AppText>
-            ) : null}
-            {profile.email ? (
-              <AppText style={styles.profileEmail}>{profile.email}</AppText>
-            ) : null}
+            {/* Right Side: User Info */}
+            <View style={styles.profileInfo}>
+              <AppText style={styles.profileName} numberOfLines={1}>
+                {profile.name}
+              </AppText>
+              {profile.phone ? (
+                <AppText style={styles.profileMeta} numberOfLines={1}>
+                  {profile.phone}
+                </AppText>
+              ) : null}
+              {profile.email ? (
+                <AppText style={styles.profileEmail} numberOfLines={1}>
+                  {profile.email}
+                </AppText>
+              ) : null}
 
-            {/* Edit Profile pill */}
-            <ScalePressable
-              onPress={() => openRootRoute('PersonalInformation')}
-              style={styles.editPill}
-            >
-              <Ionicons name="create-outline" size={13} color="#FF6B00" />
-              <AppText style={styles.editPillText}>Edit Profile</AppText>
-            </ScalePressable>
-          </FadeInView>
-        </LinearGradient>
+              <View style={styles.editRow}>
+                <AppText style={styles.editText}>Edit profile</AppText>
+                <Ionicons
+                  name="chevron-forward"
+                  size={13}
+                  color={colors.primary}
+                />
+              </View>
+            </View>
+          </ScalePressable>
+        </FadeInView>
 
-        {/* ─── Quick Actions Row ────────────────────────────────── */}
+        {/* ─── Quick Actions Row (Single Line) ──────────────────── */}
         <View style={styles.quickSection}>
           <View style={styles.quickRow}>
             {QUICK_ACTIONS.map((item, idx) => (
               <StaggeredItem
                 key={item.route}
                 index={idx}
-                stepMs={45}
-                distance={12}
+                stepMs={40}
+                distance={10}
                 style={{ flex: 1 }}
               >
                 <ScalePressable
@@ -393,15 +395,18 @@ export default function ProfileScreen({ navigation }) {
                   style={styles.quickCard}
                 >
                   <View style={styles.quickIconCircle}>
-                    <Ionicons name={item.icon} size={22} color={colors.primary} />
+                    <Ionicons name={item.icon} size={20} color={colors.title} />
                   </View>
-                  <AppText style={styles.quickLabel}>{item.label}</AppText>
+                  <AppText style={styles.quickLabel} numberOfLines={1}>
+                    {item.label}
+                  </AppText>
                 </ScalePressable>
               </StaggeredItem>
             ))}
           </View>
         </View>
 
+        {/* ─── Menu Sections ────────────────────────────────────── */}
         {MENU_SECTIONS.map(section => (
           <View key={section.title}>
             <View style={styles.sectionHeader}>
@@ -424,11 +429,17 @@ export default function ProfileScreen({ navigation }) {
                     ]}
                   >
                     <View style={styles.menuIconBubble}>
-                      <Ionicons name={item.icon} size={19} color={colors.primary} />
+                      <Ionicons
+                        name={item.icon}
+                        size={19}
+                        color={colors.title}
+                      />
                     </View>
                     <View style={styles.menuTextBlock}>
                       <AppText style={styles.menuLabel}>{item.label}</AppText>
-                      <AppText style={styles.menuSubtitle}>{item.subtitle}</AppText>
+                      <AppText style={styles.menuSubtitle}>
+                        {item.subtitle}
+                      </AppText>
                     </View>
                     {item.route === 'Notifications' && unreadCount > 0 ? (
                       <View style={styles.notifBadge}>
@@ -437,7 +448,11 @@ export default function ProfileScreen({ navigation }) {
                         </AppText>
                       </View>
                     ) : null}
-                    <Ionicons name="chevron-forward" size={16} color={colors.subtle} />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.subtle}
+                    />
                   </Pressable>
                   {index < section.items.length - 1 ? (
                     <View style={styles.menuDivider} />
@@ -451,7 +466,10 @@ export default function ProfileScreen({ navigation }) {
         {/* ─── Logout Button ────────────────────────────────────── */}
         <Pressable
           onPress={handleLogout}
-          style={({ pressed }) => [styles.logoutBtn, pressed && { opacity: 0.8 }]}
+          style={({ pressed }) => [
+            styles.logoutBtn,
+            pressed && { opacity: 0.8 },
+          ]}
         >
           <Ionicons name="log-out-outline" size={18} color={colors.danger} />
           <AppText style={styles.logoutText}>Log Out</AppText>
@@ -461,9 +479,7 @@ export default function ProfileScreen({ navigation }) {
         <AppText style={styles.footerText}>
           FoodMitra • Good food, good mood
         </AppText>
-        <AppText style={styles.versionText}>
-          App version {APP_VERSION}
-        </AppText>
+        <AppText style={styles.versionText}>App version {APP_VERSION}</AppText>
       </ScrollView>
 
       <ConfirmationSheet
@@ -483,13 +499,47 @@ export default function ProfileScreen({ navigation }) {
 }
 
 // ── Styles ─────────────────────────────────────────────────────────────────────
-const createStyles = colors =>
+const createStyles = (colors, isDark) =>
   StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: colors.background },
-    scrollContent: { paddingBottom: 150 },
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      paddingBottom: 140,
+    },
+
+    // ── Clean Top Bar ──
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 20,
+      paddingTop: 14,
+      paddingBottom: 12,
+      zIndex: 10,
+    },
+    screenTitle: {
+      fontSize: 24,
+      fontWeight: '900',
+      color: colors.title,
+      letterSpacing: -0.5,
+    },
+    settingsBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+    },
+
+    // ── Error Banner ──
     profileError: {
       marginHorizontal: 18,
-      marginTop: 12,
+      marginBottom: 12,
       paddingHorizontal: 14,
       paddingVertical: 12,
       flexDirection: 'row',
@@ -506,204 +556,159 @@ const createStyles = colors =>
       lineHeight: 17,
     },
 
-    // ── Gradient Header ──
-    gradientHeader: {
-      paddingTop: 20,
-      paddingBottom: 46,
-      paddingHorizontal: 22,
-      overflow: 'hidden',
+    // ── Side-Profile Card ──
+    profileCard: {
+      marginHorizontal: 18,
+      marginTop: 4,
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.2 : 0.04,
+      shadowRadius: 12,
+      elevation: 2,
     },
-    topBar: {
+    profileCardInner: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'space-between',
-      marginBottom: 28,
-    },
-    screenTitle: {
-      fontSize: 22,
-      fontWeight: '900',
-      color: '#FFFFFF',
-      letterSpacing: -0.4,
-    },
-    settingsBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 12,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: 'rgba(255,255,255,0.18)',
-    },
-
-    // ── Arc decorations ──
-    arcCircle1: {
-      position: 'absolute',
-      top: -60,
-      right: -40,
-      width: 180,
-      height: 180,
-      borderRadius: 90,
-      backgroundColor: 'rgba(255,255,255,0.10)',
-    },
-    arcCircle2: {
-      position: 'absolute',
-      bottom: -80,
-      left: -50,
-      width: 200,
-      height: 200,
-      borderRadius: 100,
-      backgroundColor: 'rgba(255,255,255,0.07)',
-    },
-
-    // ── Avatar section ──
-    avatarSection: {
-      alignItems: 'center',
+      padding: 16,
+      gap: 14,
     },
     avatarRing: {
-      width: 102,
-      height: 102,
-      borderRadius: 51,
-      padding: 3,
-      backgroundColor: '#FFFFFF',
-      shadowColor: '#4C3322',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.22,
-      shadowRadius: 14,
-      elevation: 8,
-      marginBottom: 12,
+      width: 68,
+      height: 68,
+      borderRadius: 34,
+      overflow: 'hidden',
+      backgroundColor: colors.elevatedSurface,
+      borderWidth: 2,
+      borderColor: colors.borderLight,
     },
     avatar: {
       width: '100%',
       height: '100%',
-      borderRadius: 44,
-    },
-    profileName: {
-      fontSize: 24,
-      fontWeight: '900',
-      color: '#FFFFFF',
-      letterSpacing: -0.4,
-    },
-    profilePhone: {
-      marginTop: 4,
-      fontSize: 13,
-      fontWeight: '600',
-      color: 'rgba(255,255,255,0.78)',
-    },
-    profileEmail: {
-      marginTop: 3,
-      fontSize: 12,
-      fontWeight: '500',
-      color: 'rgba(255,255,255,0.72)',
     },
     initialsAvatar: {
       width: '100%',
       height: '100%',
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 44,
-      backgroundColor: '#FFF4E8',
+      backgroundColor: colors.primaryLight,
     },
     initialsText: {
-      color: '#FF6B00',
-      fontSize: 30,
+      color: colors.primary,
+      fontSize: 22,
       fontWeight: '900',
     },
-    editPill: {
+    profileInfo: {
+      flex: 1,
+      justifyContent: 'center',
+    },
+    profileName: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.title,
+      letterSpacing: -0.2,
+    },
+    profileMeta: {
+      marginTop: 2,
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.muted,
+    },
+    profileEmail: {
+      marginTop: 1,
+      fontSize: 12,
+      fontWeight: '500',
+      color: colors.subtle,
+    },
+    editRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
-      marginTop: 12,
-      paddingHorizontal: 14,
-      paddingVertical: 6,
-      borderRadius: 20,
-      backgroundColor: '#FFFFFF',
+      gap: 2,
+      marginTop: 6,
     },
-    editPillText: {
+    editText: {
       fontSize: 12,
-      fontWeight: '800',
-      color: '#FF6B00',
-      letterSpacing: 0.1,
+      fontWeight: '700',
+      color: colors.primary,
     },
 
-    // ── Quick actions ──
+    // ── Quick Actions (Single Line) ──
     quickSection: {
       marginHorizontal: 18,
-      marginTop: -24,
+      marginTop: 14,
       backgroundColor: colors.surface,
-      borderRadius: 24,
-      paddingVertical: 20,
-      paddingHorizontal: 10,
-      shadowColor: '#4C3322',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.07,
-      shadowRadius: 14,
-      elevation: 4,
+      borderRadius: 20,
+      paddingVertical: 14,
+      paddingHorizontal: 8,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
     },
     quickRow: {
       flexDirection: 'row',
-      justifyContent: 'space-around',
+      justifyContent: 'space-between',
     },
     quickCard: {
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
       flex: 1,
     },
     quickIconCircle: {
-      width: 58,
-      height: 58,
-      borderRadius: 20,
+      width: 46,
+      height: 46,
+      borderRadius: 15,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.primaryLight,
+      backgroundColor: colors.elevatedSurface,
     },
     quickLabel: {
       fontSize: 11,
-      fontWeight: '800',
+      fontWeight: '700',
       color: colors.title,
       textAlign: 'center',
     },
 
-    // ── Section header ──
+    // ── Section Header ──
     sectionHeader: {
-      marginTop: 24,
-      marginBottom: 10,
-      paddingHorizontal: 20,
+      marginTop: 22,
+      marginBottom: 8,
+      paddingHorizontal: 22,
     },
     sectionTitle: {
-      fontSize: 17,
-      fontWeight: '900',
-      color: colors.title,
-      letterSpacing: -0.2,
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.muted,
+      textTransform: 'uppercase',
+      letterSpacing: 0.6,
     },
 
-    // ── Menu card ──
+    // ── Menu Card ──
     menuCard: {
       marginHorizontal: 18,
-      borderRadius: 22,
+      borderRadius: 20,
       backgroundColor: colors.surface,
-      shadowColor: '#4C3322',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: 0.04,
-      shadowRadius: 12,
-      elevation: 2,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
       overflow: 'hidden',
     },
     menuRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 15,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
     },
     menuRowPressed: {
-      opacity: 0.7,
       backgroundColor: colors.elevatedSurface,
     },
     menuIconBubble: {
-      width: 40,
-      height: 40,
-      borderRadius: 13,
+      width: 38,
+      height: 38,
+      borderRadius: 12,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.primaryLight,
+      backgroundColor: colors.elevatedSurface,
     },
     menuTextBlock: {
       flex: 1,
@@ -712,21 +717,21 @@ const createStyles = colors =>
     },
     menuLabel: {
       fontSize: 14,
-      fontWeight: '800',
+      fontWeight: '700',
       color: colors.title,
     },
     menuSubtitle: {
-      marginTop: 2,
+      marginTop: 1,
       fontSize: 12,
-      fontWeight: '500',
+      fontWeight: '400',
       color: colors.muted,
     },
     notifBadge: {
-      minWidth: 22,
-      height: 22,
+      minWidth: 20,
+      height: 20,
       marginRight: 8,
       paddingHorizontal: 5,
-      borderRadius: 11,
+      borderRadius: 10,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: colors.danger,
@@ -738,46 +743,47 @@ const createStyles = colors =>
     },
     menuDivider: {
       height: 1,
-      marginLeft: 68,
+      marginLeft: 64,
       backgroundColor: colors.borderLight,
     },
 
-    // ── Logout button ──
+    // ── Logout Button ──
     logoutBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 8,
       marginHorizontal: 18,
-      marginTop: 20,
-      height: 54,
-      borderRadius: 18,
-      borderWidth: 1.5,
+      marginTop: 22,
+      height: 50,
+      borderRadius: 16,
+      borderWidth: 1,
       borderColor: colors.danger,
       backgroundColor: colors.dangerLight,
     },
     logoutText: {
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '800',
       color: colors.danger,
-      letterSpacing: 0.1,
     },
 
     // ── Footer ──
     footerText: {
-      marginTop: 24,
+      marginTop: 22,
       color: colors.muted,
       fontSize: 12,
       textAlign: 'center',
     },
     versionText: {
-      marginTop: 5,
+      marginTop: 4,
       color: colors.subtle,
       fontSize: 10,
       fontWeight: '600',
       textAlign: 'center',
     },
 
-    // ── Shared ──
-    pressed: { opacity: 0.75, transform: [{ scale: 0.97 }] },
+    pressed: {
+      opacity: 0.7,
+      transform: [{ scale: 0.96 }],
+    },
   });

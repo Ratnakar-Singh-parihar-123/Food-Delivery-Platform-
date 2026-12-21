@@ -134,7 +134,7 @@ export const handleRazorpayWebhook = async (req, res) => {
             },
             $inc: { attempts: 1 },
           },
-          { new: true },
+          { returnDocument: "after" },
         );
         if (!existing) {
           return res.status(200).json({
@@ -184,7 +184,7 @@ export const handleRazorpayWebhook = async (req, res) => {
             status: { $in: ["created", "pending", "authorized", "processing"] },
           },
           { status: "failed", failureReason },
-          { new: true },
+          { returnDocument: "after" },
         );
       }
       if (paymentEntity?.order_id) {
@@ -225,7 +225,7 @@ export const handleRazorpayWebhook = async (req, res) => {
           ? await Refund.findOneAndUpdate(
               { razorpayRefundId: refundEntity.id, eventBookingId: { $ne: null } },
               { $set: { status: "completed", processedAt: new Date() } },
-              { new: true },
+              { returnDocument: "after" },
             )
           : null;
       if (eventRefund?.eventBookingId) {
@@ -260,7 +260,7 @@ export const handleRazorpayWebhook = async (req, res) => {
                     "Event refund failed at provider",
                 },
               },
-              { new: true },
+              { returnDocument: "after" },
             )
           : null;
       if (eventRefund?.eventBookingId) {

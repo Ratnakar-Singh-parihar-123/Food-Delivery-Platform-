@@ -761,7 +761,7 @@ export const verifyEventPayment = asyncHandler(async (req, res) => {
                 "financialSnapshot.capturedAt": new Date(),
               },
             },
-            { new: true, session },
+            { returnDocument: "after", session },
           );
           if (!refundedBooking) {
             throw new ApiError(409, "Expired event payment was already processed");
@@ -838,7 +838,7 @@ export const verifyEventPayment = asyncHandler(async (req, res) => {
             "financialSnapshot.capturedAt": capturedAt,
           },
         },
-        { new: true, runValidators: true, session },
+        { returnDocument: "after", runValidators: true, session },
       );
       if (!updated) {
         throw new ApiError(409, "Event payment was already processed");

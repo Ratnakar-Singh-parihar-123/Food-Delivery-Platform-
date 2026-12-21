@@ -1,10 +1,9 @@
 import {
   formatDistance,
+  formatDistanceDetails,
   formatDistanceKm,
   calculateDistanceMeters,
-  calculateDistanceKm,
   getFormattedDistance,
-  resolveDistanceInMeters,
 } from '../src/utils/distanceUtils';
 
 describe('Distance Formatting & Accuracy Suite (Phase 4 & Phase 10)', () => {
@@ -18,12 +17,21 @@ describe('Distance Formatting & Accuracy Suite (Phase 4 & Phase 10)', () => {
       expect(formatDistance(999.4)).toBe('999 m');
     });
 
-    test('formats 1,000 meters and above in kilometers without trailing .0', () => {
+    test('formats route distances with two decimal places and no trailing zeros', () => {
       expect(formatDistance(1000)).toBe('1 km');
       expect(formatDistance(1200)).toBe('1.2 km');
-      expect(formatDistance(1250)).toBe('1.3 km');
-      expect(formatDistance(2500)).toBe('2.5 km');
+      expect(formatDistance(1250)).toBe('1.25 km');
+      expect(formatDistance(2750)).toBe('2.75 km');
       expect(formatDistance(10000)).toBe('10 km');
+    });
+
+    test('formats detailed road distance in both km and meters', () => {
+      expect(formatDistanceDetails(350)).toBe('0.35 km (350 m)');
+      expect(formatDistanceDetails(850)).toBe('0.85 km (850 m)');
+      expect(formatDistanceDetails(1000)).toBe('1 km (1,000 m)');
+      expect(formatDistanceDetails(2750)).toBe('2.75 km (2,750 m)');
+      expect(formatDistanceDetails(2750.8)).toBe('2.75 km (2,751 m)');
+      expect(formatDistanceDetails(null)).toBeNull();
     });
 
     test('NEVER outputs "0.0 km" for small distances below 1km', () => {
@@ -95,24 +103,24 @@ describe('Distance Formatting & Accuracy Suite (Phase 4 & Phase 10)', () => {
     });
   });
 
-  describe('getFormattedDistance (entity integration)', () => {
-    test('extracts and formats distance from backend vendor object', () => {
+  describe('getFormattedDistance (verified road-route integration)', () => {
+    test('extracts and formats only an explicit road distance', () => {
       const vendor = {
         name: 'Royal Biryani Kitchen',
-        distance: 0.35, // 0.35 km from $geoNear
+        roadDistanceMeters: 350,
       };
       expect(getFormattedDistance(vendor)).toBe('350 m');
     });
 
-    test('extracts and formats distance from TiffinHouse object', () => {
+    test('reads route distance from a saved order snapshot', () => {
       const tiffinHouse = {
         businessName: 'Maa Ki Rasoi Tiffin',
-        distance: 0.8, // 0.8 km
+        pricing: { delivery: { distanceMeters: 2750 } },
       };
-      expect(getFormattedDistance(tiffinHouse)).toBe('800 m');
+      expect(getFormattedDistance(tiffinHouse)).toBe('2.75 km');
     });
 
-    test('recalculates distance live from userCoords and entity coordinates', () => {
+    test('does not present straight-line coordinates as a road distance', () => {
       const userCoords = { lat: 28.6139, lng: 77.209 };
       const vendor = {
         name: 'Corner Cafe',
@@ -123,7 +131,8 @@ describe('Distance Formatting & Accuracy Suite (Phase 4 & Phase 10)', () => {
           },
         },
       };
-      expect(getFormattedDistance(vendor, userCoords)).toBe('350 m');
+      expect(getFormattedDistance(vendor, userCoords)).toBeNull();
+      expect(getFormattedDistance({ distance: 0.35 })).toBeNull();
     });
 
     test('handles missing coordinates safely without fake distance', () => {

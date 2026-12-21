@@ -1,6 +1,12 @@
 import AppText from '../../components/common/AppText';
 import HeartButton from '../../components/common/HeartButton';
-import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
+import React, {
+  useMemo,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import {
   Animated,
   BackHandler,
@@ -13,13 +19,15 @@ import {
   StatusBar,
   ActivityIndicator,
   ScrollView,
-  Alert,
   Linking,
   RefreshControl,
   Share,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 import LinearGradient from 'react-native-linear-gradient';
 import Ionicons from '@react-native-vector-icons/ionicons';
@@ -28,6 +36,7 @@ import {
   getVendorById,
   getVendorItems,
 } from '../../api/vendorApi';
+import useDeliveryQuote from '../../hooks/useDeliveryQuote';
 import { getScreenColors } from '../../theme/theme';
 import { useAppTheme } from '../../theme/ThemeContext';
 import RatingBadge from '../../components/RatingBadge';
@@ -37,7 +46,7 @@ import FloatingCartBar from '../FloatingCartBar';
 import QuantityStepper from '../../components/QuantityStepper';
 import { getCartItemIdentity, useAppUI } from '../../context/AppUIContext';
 import { useFeedback } from '../../context/FeedbackContext';
-import { getFormattedDistance } from '../../utils/distanceUtils';
+import { formatDistanceDetails } from '../../utils/distanceUtils';
 import { getFoodIsVegetarian } from '../../utils/dietaryUtils';
 import { getFoodItemImageUri } from '../../utils/foodImageHelper';
 import { normalizeVendorId } from '../../utils/vendorNavigation';
@@ -86,7 +95,8 @@ const formatAddress = address => {
       return formatAddressText(formattedAddress);
     }
 
-    const primaryAddress = address.addressLine || address.line1 || address.street;
+    const primaryAddress =
+      address.addressLine || address.line1 || address.street;
     if (typeof primaryAddress === 'string') {
       const primaryParts = primaryAddress
         .split(',')
@@ -130,7 +140,9 @@ const formatMealTimings = mealTimings =>
     .filter(([, timing]) => timing?.start || timing?.end)
     .map(
       ([meal, timing]) =>
-        `${meal[0].toUpperCase()}${meal.slice(1)}: ${timing.start || '—'}–${timing.end || '—'}`,
+        `${meal[0].toUpperCase()}${meal.slice(1)}: ${timing.start || '—'}–${
+          timing.end || '—'
+        }`,
     )
     .join(' • ');
 
@@ -152,8 +164,8 @@ export default function VendorDetailScreen({ navigation, route }) {
     cartItems,
     decreaseCartItem,
     isFavourite,
-    locationCoords,
     removeFromCart,
+    selectedAddress,
     toggleFavourite,
   } = useAppUI();
 
@@ -185,6 +197,36 @@ export default function VendorDetailScreen({ navigation, route }) {
   const resumeAutoSlideTimeout = useRef(null);
 
   const isTiffinHouse = vendorType === 'tiffinHouse';
+  const vendorCartItems = useMemo(
+    () =>
+      cartItems.filter(item => {
+        const itemVendorId =
+          item.vendorId ||
+          item.vendor?._id ||
+          item.vendor ||
+          item.tiffinHouse?._id ||
+          item.tiffinHouse;
+        const itemVendorType =
+          item.vendorType || (item.tiffinHouse ? 'tiffinHouse' : 'vendor');
+        return (
+          String(itemVendorId) === String(vendorId) &&
+          itemVendorType === vendorType
+        );
+      }),
+    [cartItems, vendorId, vendorType],
+  );
+  const {
+    quote: deliveryQuote,
+    loading: deliveryQuoteLoading,
+    error: deliveryQuoteError,
+    retry: retryDeliveryQuote,
+  } = useDeliveryQuote({
+    items: vendorCartItems,
+    deliveryAddress: selectedAddress,
+    fallbackVendorId: vendorId,
+    fallbackVendorType: vendorType,
+    enabled: isFocused && Boolean(vendorId),
+  });
   const favouriteVendor = useMemo(() => {
     if (!vendor) return null;
     const id = vendor._id || vendor.id || vendorId;
@@ -211,7 +253,9 @@ export default function VendorDetailScreen({ navigation, route }) {
       requestController.current = controller;
       if (!vendorId) {
         setVendor(null);
-        setDetailError('This restaurant link does not contain a valid vendor ID.');
+        setDetailError(
+          'This restaurant link does not contain a valid vendor ID.',
+        );
         setSelectedCategoryId(null);
         setCategorySections({});
         setMenuSectionsLoading(false);
@@ -225,8 +269,7 @@ export default function VendorDetailScreen({ navigation, route }) {
         if (showLoading) {
           setLoading(true);
           setVendor(null);
-        }
-        else setRefreshing(true);
+        } else setRefreshing(true);
         setCategorySections({});
         setMenuSectionsLoading(false);
         const response = isTiffinHouse
@@ -238,7 +281,9 @@ export default function VendorDetailScreen({ navigation, route }) {
               signal: controller.signal,
             });
         if (response?.success !== true) {
-          throw new Error('The details service returned an unsuccessful response.');
+          throw new Error(
+            'The details service returned an unsuccessful response.',
+          );
         }
         const meals = Array.isArray(response?.data?.meals)
           ? response.data.meals
@@ -291,19 +336,32 @@ export default function VendorDetailScreen({ navigation, route }) {
         ) {
           setVendor(null);
         }
-        if (requestId === requestSequence.current && !controller.signal.aborted) {
+        if (
+          requestId === requestSequence.current &&
+          !controller.signal.aborted
+        ) {
           const status = error?.response?.status;
           setDetailError(
             status === 404
-              ? `This ${isTiffinHouse ? 'Tiffin House' : 'restaurant'} is no longer available.`
+              ? `This ${
+                  isTiffinHouse ? 'Tiffin House' : 'restaurant'
+                } is no longer available.`
               : error?.response
-                ? `Could not load ${isTiffinHouse ? 'Tiffin House' : 'restaurant'} details. Please try again.`
-                : 'Could not connect to the details service. Check your connection and try again.',
+              ? `Could not load ${
+                  isTiffinHouse ? 'Tiffin House' : 'restaurant'
+                } details. Please try again.`
+              : 'Could not connect to the details service. Check your connection and try again.',
           );
-          showError('Unable to load kitchen', 'See the message on this page and try again.');
+          showError(
+            'Unable to load kitchen',
+            'See the message on this page and try again.',
+          );
         }
       } finally {
-        if (requestId === requestSequence.current && !controller.signal.aborted) {
+        if (
+          requestId === requestSequence.current &&
+          !controller.signal.aborted
+        ) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -335,24 +393,27 @@ export default function VendorDetailScreen({ navigation, route }) {
     [isTiffinHouse, navigation, vendor?.businessName, vendorId, vendorType],
   );
 
-  const closeCategoryDrawer = useCallback(onClosed => {
-    Animated.parallel([
-      Animated.timing(drawerTranslateX, {
-        toValue: Math.max(320, screenWidth * 0.82),
-        duration: 180,
-        useNativeDriver: true,
-      }),
-      Animated.timing(drawerOpacity, {
-        toValue: 0,
-        duration: 160,
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (!finished) return;
-      setCategoryDrawerVisible(false);
-      if (typeof onClosed === 'function') onClosed();
-    });
-  }, [drawerOpacity, drawerTranslateX, screenWidth]);
+  const closeCategoryDrawer = useCallback(
+    onClosed => {
+      Animated.parallel([
+        Animated.timing(drawerTranslateX, {
+          toValue: Math.max(320, screenWidth * 0.82),
+          duration: 200,
+          useNativeDriver: true,
+        }),
+        Animated.timing(drawerOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (!finished) return;
+        setCategoryDrawerVisible(false);
+        if (typeof onClosed === 'function') onClosed();
+      });
+    },
+    [drawerOpacity, drawerTranslateX, screenWidth],
+  );
 
   useEffect(() => {
     if (!categoryDrawerVisible) return undefined;
@@ -373,7 +434,9 @@ export default function VendorDetailScreen({ navigation, route }) {
   const handleShare = async () => {
     try {
       await Share.share({
-        message: `Order delicious food from ${vendor?.businessName || 'this restaurant'} on FoodMitra!`,
+        message: `Order delicious food from ${
+          vendor?.businessName || 'this restaurant'
+        } on FoodMitra!`,
       });
     } catch (error) {
       // Ignore cancel
@@ -419,10 +482,7 @@ export default function VendorDetailScreen({ navigation, route }) {
           })
       : [];
     const legacyCover = buildImageUrl(vendor?.coverImage || vendor?.image);
-    if (
-      legacyCover &&
-      !savedImages.some(image => image.uri === legacyCover)
-    ) {
+    if (legacyCover && !savedImages.some(image => image.uri === legacyCover)) {
       savedImages.unshift({ uri: legacyCover, altText: businessName });
     }
     if (!savedImages.length && heroImage) {
@@ -602,9 +662,8 @@ export default function VendorDetailScreen({ navigation, route }) {
       : 'Restaurant details are not available.');
   const addressString = formatAddress(vendor?.address);
   const parsedRating = Number(vendor?.rating);
-  const rating = Number.isFinite(parsedRating) && parsedRating > 0
-    ? parsedRating
-    : null;
+  const rating =
+    Number.isFinite(parsedRating) && parsedRating > 0 ? parsedRating : null;
   const phone = getPhoneNumber(vendor?.phone || vendor?.contactNumber);
 
   const categories = useMemo(
@@ -691,10 +750,7 @@ export default function VendorDetailScreen({ navigation, route }) {
       visibleCategories.map(async category => {
         const categoryId = String(category.id);
         try {
-          const items = await fetchCategoryPreview(
-            category,
-            controller.signal,
-          );
+          const items = await fetchCategoryPreview(category, controller.signal);
           if (controller.signal.aborted) return;
           setCategorySections(previous => ({
             ...previous,
@@ -748,10 +804,7 @@ export default function VendorDetailScreen({ navigation, route }) {
     (categoryId, event) => {
       const id = String(categoryId);
       sectionOffsets.current[id] = event.nativeEvent.layout.y;
-      if (
-        pendingCategoryScroll.current === id &&
-        !menuSectionsLoading
-      ) {
+      if (pendingCategoryScroll.current === id && !menuSectionsLoading) {
         scrollToMenuCategory(id);
       }
     },
@@ -851,13 +904,16 @@ export default function VendorDetailScreen({ navigation, route }) {
       }),
       Animated.timing(drawerOpacity, {
         toValue: 1,
-        duration: 180,
+        duration: 200,
         useNativeDriver: true,
       }),
     ]).start();
   }, [drawerOpacity, drawerTranslateX, screenWidth, visibleCategories.length]);
   const displayCategories =
-    categories.map(category => category.name).filter(Boolean).join(' • ') ||
+    categories
+      .map(category => category.name)
+      .filter(Boolean)
+      .join(' • ') ||
     (isTiffinHouse ? 'Home-style meals' : 'Menu details unavailable');
   const openingHours = isTiffinHouse
     ? formatMealTimings(vendor?.mealTimings) || 'Meal times not provided'
@@ -867,13 +923,25 @@ export default function VendorDetailScreen({ navigation, route }) {
     vendor?.isOnline === true &&
     vendor?.isActive !== false &&
     vendor?.acceptingOrders !== false;
-  const distanceFormatted = getFormattedDistance(vendor, locationCoords);
+  const deliveryRoute = deliveryQuote?.pricing?.delivery?.vendors?.find(
+    entry =>
+      String(entry.vendorId) === String(vendorId) &&
+      entry.vendorType === vendorType,
+  );
+  const distanceFormatted = deliveryRoute
+    ? formatDistanceDetails(Number(deliveryRoute.distanceMeters))
+    : deliveryQuoteLoading
+      ? 'Calculating…'
+      : deliveryQuoteError
+        ? 'Unavailable'
+        : null;
   const metrics = isTiffinHouse
     ? [
         distanceFormatted && {
           icon: 'navigate-outline',
-          label: 'Distance',
+          label: 'Actual delivery distance',
           value: distanceFormatted,
+          loading: deliveryQuoteLoading,
         },
         {
           icon: 'restaurant-outline',
@@ -884,8 +952,9 @@ export default function VendorDetailScreen({ navigation, route }) {
     : [
         distanceFormatted && {
           icon: 'navigate-outline',
-          label: 'Distance',
+          label: 'Actual delivery distance',
           value: distanceFormatted,
+          loading: deliveryQuoteLoading,
         },
         vendor?.deliveryInfo && {
           icon: 'time-outline',
@@ -914,6 +983,7 @@ export default function VendorDetailScreen({ navigation, route }) {
     },
     [businessName, navigation, vendor?.businessName, vendorId, vendorType],
   );
+
   const renderMenuPreviewItem = item => {
     const itemId = item.id || item._id;
     const cartItem = cartItems.find(
@@ -951,18 +1021,20 @@ export default function VendorDetailScreen({ navigation, route }) {
             />
           ) : (
             <View
-              style={[
-                styles.menuPreviewImage,
-                styles.menuPreviewImageFallback,
-              ]}
+              style={[styles.menuPreviewImage, styles.menuPreviewImageFallback]}
             >
               <Ionicons
                 name="restaurant-outline"
-                size={25}
+                size={24}
                 color={COLORS.primary}
               />
             </View>
           )}
+          {isVeg !== null ? (
+            <View style={styles.menuPreviewVegBadge}>
+              <DietaryBadge isVeg={isVeg} size={11} />
+            </View>
+          ) : null}
         </Pressable>
         <View style={styles.menuPreviewDetails}>
           <Pressable
@@ -971,14 +1043,9 @@ export default function VendorDetailScreen({ navigation, route }) {
             onPress={() => handleMenuItemPress(item)}
             style={styles.menuPreviewCopy}
           >
-            <View style={styles.menuPreviewTitleRow}>
-              {isVeg !== null ? (
-                <DietaryBadge isVeg={isVeg} size={12} />
-              ) : null}
-              <AppText numberOfLines={2} style={styles.menuPreviewName}>
-                {item.name || 'Menu item'}
-              </AppText>
-            </View>
+            <AppText numberOfLines={2} style={styles.menuPreviewName}>
+              {item.name || 'Menu item'}
+            </AppText>
             {item.description ? (
               <AppText numberOfLines={2} style={styles.menuPreviewDescription}>
                 {item.description}
@@ -1072,9 +1139,14 @@ export default function VendorDetailScreen({ navigation, route }) {
           title={
             detailError.includes('no longer available')
               ? `${isTiffinHouse ? 'Tiffin House' : 'Restaurant'} not found`
-              : `Unable to load ${isTiffinHouse ? 'Tiffin House' : 'restaurant'}`
+              : `Unable to load ${
+                  isTiffinHouse ? 'Tiffin House' : 'restaurant'
+                }`
           }
-          subtitle={detailError || 'This place might be temporarily unavailable or closed.'}
+          subtitle={
+            detailError ||
+            'This place might be temporarily unavailable or closed.'
+          }
           actionLabel={vendorId ? 'Try Again' : 'Go Back'}
           onAction={() => (vendorId ? fetchVendor(true) : navigation.goBack())}
         />
@@ -1178,7 +1250,9 @@ export default function VendorDetailScreen({ navigation, route }) {
                         <>
                           <TouchableOpacity
                             accessibilityRole="button"
-                            accessibilityLabel={`Open ${image.altText} gallery image ${index + 1} fullscreen`}
+                            accessibilityLabel={`Open ${
+                              image.altText
+                            } gallery image ${index + 1} fullscreen`}
                             activeOpacity={1}
                             onPress={() => {
                               setGalleryIndex(index);
@@ -1260,7 +1334,12 @@ export default function VendorDetailScreen({ navigation, route }) {
             )}
             <LinearGradient
               pointerEvents="none"
-              colors={['rgba(0,0,0,0.45)', 'transparent', 'rgba(0,0,0,0.8)']}
+              colors={[
+                'rgba(0,0,0,0.55)',
+                'rgba(0,0,0,0.05)',
+                'rgba(0,0,0,0.85)',
+              ]}
+              locations={[0, 0.45, 1]}
               style={styles.heroGradient}
             />
           </View>
@@ -1272,7 +1351,9 @@ export default function VendorDetailScreen({ navigation, route }) {
                     <TouchableOpacity
                       key={`${image.uri}-dot`}
                       accessibilityRole="button"
-                      accessibilityLabel={`Show photo ${index + 1} of ${galleryImages.length}`}
+                      accessibilityLabel={`Show photo ${index + 1} of ${
+                        galleryImages.length
+                      }`}
                       accessibilityState={{
                         selected: index === activeGalleryIndex,
                       }}
@@ -1297,7 +1378,9 @@ export default function VendorDetailScreen({ navigation, route }) {
               )}
               <View
                 style={styles.galleryCounter}
-                accessibilityLabel={`Photo ${activeGalleryIndex + 1} of ${galleryImages.length}`}
+                accessibilityLabel={`Photo ${activeGalleryIndex + 1} of ${
+                  galleryImages.length
+                }`}
               >
                 <Ionicons name="images-outline" size={13} color="#FFFFFF" />
                 <AppText style={styles.galleryCounterText}>
@@ -1321,19 +1404,21 @@ export default function VendorDetailScreen({ navigation, route }) {
                 style={[styles.galleryArrow, styles.galleryArrowLeft]}
                 activeOpacity={0.8}
               >
-                <Ionicons name="chevron-back" size={23} color="#FFFFFF" />
+                <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
               </TouchableOpacity>
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Next gallery image"
                 onPress={() => {
                   pauseAutoSlide();
-                  goToGalleryImage((activeGalleryIndex + 1) % galleryImages.length);
+                  goToGalleryImage(
+                    (activeGalleryIndex + 1) % galleryImages.length,
+                  );
                 }}
                 style={[styles.galleryArrow, styles.galleryArrowRight]}
                 activeOpacity={0.8}
               >
-                <Ionicons name="chevron-forward" size={23} color="#FFFFFF" />
+                <Ionicons name="chevron-forward" size={22} color="#FFFFFF" />
               </TouchableOpacity>
             </>
           ) : null}
@@ -1368,7 +1453,11 @@ export default function VendorDetailScreen({ navigation, route }) {
                 style={styles.glassBtn}
                 activeOpacity={0.8}
               >
-                <Ionicons name="share-social-outline" size={20} color="#FFFFFF" />
+                <Ionicons
+                  name="share-social-outline"
+                  size={20}
+                  color="#FFFFFF"
+                />
               </TouchableOpacity>
             </View>
           </View>
@@ -1436,20 +1525,37 @@ export default function VendorDetailScreen({ navigation, route }) {
           {/* Key Metrics Chips */}
           {metrics.length > 0 ? (
             <View style={styles.metricsRow}>
-              {metrics.map((metric, index) => (
-                <React.Fragment key={metric.label}>
-                  {index > 0 ? <View style={styles.metricDivider} /> : null}
-                  <View style={styles.metricItem}>
+              {metrics.map(metric => (
+                <View key={metric.label} style={styles.metricItem}>
+                  <View style={styles.metricIconWrap}>
                     <Ionicons
                       name={metric.icon}
-                      size={16}
+                      size={15}
                       color={COLORS.primary}
                     />
-                    <AppText style={styles.metricValue}>{metric.value}</AppText>
-                    <AppText style={styles.metricLabel}>{metric.label}</AppText>
                   </View>
-                </React.Fragment>
+                  {metric.loading ? (
+                    <ActivityIndicator size="small" color={COLORS.primary} />
+                  ) : (
+                    <AppText style={styles.metricValue}>{metric.value}</AppText>
+                  )}
+                  <AppText style={styles.metricLabel}>{metric.label}</AppText>
+                </View>
               ))}
+            </View>
+          ) : null}
+          {deliveryQuoteError &&
+          selectedAddress &&
+          vendorCartItems.length ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <AppText style={[styles.metricLabel, { color: COLORS.danger }]}>
+                {deliveryQuoteError}
+              </AppText>
+              <Pressable onPress={retryDeliveryQuote} accessibilityRole="button">
+                <AppText style={[styles.metricLabel, { color: COLORS.primary }]}>
+                  Retry
+                </AppText>
+              </Pressable>
             </View>
           ) : null}
 
@@ -1486,7 +1592,9 @@ export default function VendorDetailScreen({ navigation, route }) {
             <AppText style={styles.descriptionText}>{description}</AppText>
 
             <View style={styles.hoursRow}>
-              <Ionicons name="time" size={16} color={COLORS.muted} />
+              <View style={styles.hoursIconWrap}>
+                <Ionicons name="time" size={14} color={COLORS.primary} />
+              </View>
               <AppText style={styles.hoursText}>
                 {isTiffinHouse ? 'Meal times' : 'Hours'}
                 {openingHours ? `: ${openingHours}` : ': Not provided'}
@@ -1512,8 +1620,16 @@ export default function VendorDetailScreen({ navigation, route }) {
         ) : null}
         {menuSections.map(category => {
           const categoryId = String(category.id);
-          const { items, loading: sectionLoading, error } =
-            category.sectionData;
+          const {
+            items,
+            loading: sectionLoading,
+            error,
+          } = category.sectionData;
+          const totalCount =
+            category.itemCount ??
+            (Array.isArray(category.items)
+              ? category.items.length
+              : items.length);
 
           return (
             <View
@@ -1527,16 +1643,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                     {category.name}
                   </AppText>
                   <AppText style={styles.menuCategoryCount}>
-                    {category.itemCount ??
-                      (Array.isArray(category.items)
-                        ? category.items.length
-                        : items.length)}{' '}
-                    {(category.itemCount ??
-                      (Array.isArray(category.items)
-                        ? category.items.length
-                        : items.length)) === 1
-                      ? 'item'
-                      : 'items'}
+                    {totalCount} {totalCount === 1 ? 'item' : 'items'}
                   </AppText>
                 </View>
                 <View style={styles.menuCategoryIcon}>
@@ -1580,8 +1687,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                 </View>
               )}
 
-              {!isTiffinHouse &&
-              Number(category.itemCount) > items.length ? (
+              {!isTiffinHouse && Number(category.itemCount) > items.length ? (
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => handleVisitMenu(category.id)}
@@ -1592,7 +1698,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                   </AppText>
                   <Ionicons
                     name="arrow-forward"
-                    size={16}
+                    size={15}
                     color={COLORS.primary}
                   />
                 </Pressable>
@@ -1617,17 +1723,14 @@ export default function VendorDetailScreen({ navigation, route }) {
             style={styles.stickyCategoriesAction}
           >
             <View style={styles.stickyCategoriesIcon}>
-              <Ionicons
-                name="grid-outline"
-                size={18}
-                color={COLORS.primary}
-              />
+              <Ionicons name="grid-outline" size={18} color={COLORS.primary} />
             </View>
             <View style={styles.stickyCategoriesCopy}>
-              <AppText style={styles.stickyCategoriesTitle}>
-                Categories
-              </AppText>
-              <AppText style={styles.stickyCategoriesSubtitle}>
+              <AppText style={styles.stickyCategoriesTitle}>Categories</AppText>
+              <AppText
+                numberOfLines={1}
+                style={styles.stickyCategoriesSubtitle}
+              >
                 {visibleCategories.find(
                   category =>
                     String(category.id) === String(selectedCategoryId),
@@ -1639,11 +1742,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                 {visibleCategories.length}
               </AppText>
             </View>
-            <Ionicons
-              name="chevron-down"
-              size={18}
-              color={COLORS.muted}
-            />
+            <Ionicons name="chevron-down" size={18} color={COLORS.muted} />
           </Pressable>
         ) : null}
         {vendor.tableBookingEnabled ? (
@@ -1658,8 +1757,14 @@ export default function VendorDetailScreen({ navigation, route }) {
             style={styles.reservationButton}
             activeOpacity={0.82}
           >
-            <Ionicons name="calendar-outline" size={17} color={COLORS.primary} />
-            <AppText style={styles.reservationButtonText}>Reserve a table</AppText>
+            <Ionicons
+              name="calendar-outline"
+              size={17}
+              color={COLORS.primary}
+            />
+            <AppText style={styles.reservationButtonText}>
+              Reserve a table
+            </AppText>
           </TouchableOpacity>
         ) : null}
         {vendor.eventBookingEnabled ? (
@@ -1674,8 +1779,14 @@ export default function VendorDetailScreen({ navigation, route }) {
             style={styles.reservationButton}
             activeOpacity={0.82}
           >
-            <Ionicons name="sparkles-outline" size={17} color={COLORS.primary} />
-            <AppText style={styles.reservationButtonText}>Plan an event</AppText>
+            <Ionicons
+              name="sparkles-outline"
+              size={17}
+              color={COLORS.primary}
+            />
+            <AppText style={styles.reservationButtonText}>
+              Plan an event
+            </AppText>
           </TouchableOpacity>
         ) : null}
         {vendor.businessType === 'hotel' ? (
@@ -1728,7 +1839,7 @@ export default function VendorDetailScreen({ navigation, route }) {
             style={[
               StyleSheet.absoluteFillObject,
               {
-                backgroundColor: 'rgba(15,23,42,0.42)',
+                backgroundColor: 'rgba(15,23,42,0.5)',
                 opacity: drawerOpacity,
               },
             ]}
@@ -1759,9 +1870,7 @@ export default function VendorDetailScreen({ navigation, route }) {
                 </AppText>
                 <AppText style={styles.categoryDrawerCount}>
                   {visibleCategories.length}{' '}
-                  {visibleCategories.length === 1
-                    ? 'category'
-                    : 'categories'}
+                  {visibleCategories.length === 1 ? 'category' : 'categories'}
                 </AppText>
               </View>
               <Pressable
@@ -1780,15 +1889,12 @@ export default function VendorDetailScreen({ navigation, route }) {
             >
               {visibleCategories.map(category => {
                 const categoryId = String(category.id);
-                const isActive =
-                  String(selectedCategoryId) === categoryId;
+                const isActive = String(selectedCategoryId) === categoryId;
                 const iconPath =
                   category.icon?.image ||
                   category.image ||
                   (typeof category.icon === 'string' &&
-                  /^(https?:\/\/|\/|uploads\/|images\/)/i.test(
-                    category.icon,
-                  )
+                  /^(https?:\/\/|\/|uploads\/|images\/)/i.test(category.icon)
                     ? category.icon
                     : null);
                 const categoryImage = buildImageUrl(iconPath);
@@ -1949,7 +2055,11 @@ export default function VendorDetailScreen({ navigation, route }) {
                     ) : (
                       <View style={styles.viewerPlaceholder}>
                         <Ionicons
-                          name={isTiffinHouse ? 'home-outline' : 'restaurant-outline'}
+                          name={
+                            isTiffinHouse
+                              ? 'home-outline'
+                              : 'restaurant-outline'
+                          }
                           size={48}
                           color="#FFFFFF"
                         />
@@ -1960,12 +2070,7 @@ export default function VendorDetailScreen({ navigation, route }) {
               })}
             </ScrollView>
           ) : null}
-          <View
-            style={[
-              styles.viewerHeader,
-              { paddingTop: insets.top + 10 },
-            ]}
-          >
+          <View style={[styles.viewerHeader, { paddingTop: insets.top + 10 }]}>
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Close gallery"
@@ -2003,7 +2108,9 @@ export default function VendorDetailScreen({ navigation, route }) {
                 accessibilityLabel="Next full-screen image"
                 onPress={() => {
                   pauseAutoSlide();
-                  goToGalleryImage((activeGalleryIndex + 1) % galleryImages.length);
+                  goToGalleryImage(
+                    (activeGalleryIndex + 1) % galleryImages.length,
+                  );
                 }}
                 style={[styles.viewerArrow, styles.viewerArrowRight]}
                 activeOpacity={0.8}
@@ -2048,8 +2155,9 @@ const createStyles = (COLORS, isDark) =>
     },
     headerBarTitle: {
       fontSize: 17,
-      fontWeight: '700',
+      fontWeight: '800',
       color: COLORS.title,
+      letterSpacing: -0.2,
     },
     loaderContainer: {
       flex: 1,
@@ -2064,8 +2172,8 @@ const createStyles = (COLORS, isDark) =>
       gap: 12,
     },
     skeletonHero: {
-      height: 210,
-      borderRadius: 24,
+      height: 230,
+      borderRadius: 28,
       backgroundColor: COLORS.surfaceSubtle,
     },
     skeletonTitle: {
@@ -2095,7 +2203,7 @@ const createStyles = (COLORS, isDark) =>
     skeletonCard: {
       height: 92,
       marginTop: 4,
-      borderRadius: 18,
+      borderRadius: 20,
       backgroundColor: COLORS.surfaceSubtle,
     },
     loadingText: {
@@ -2124,7 +2232,7 @@ const createStyles = (COLORS, isDark) =>
     },
     galleryClip: {
       ...StyleSheet.absoluteFillObject,
-      borderRadius: 26,
+      borderRadius: 28,
       overflow: 'hidden',
       backgroundColor: COLORS.surfaceSubtle,
     },
@@ -2166,7 +2274,7 @@ const createStyles = (COLORS, isDark) =>
       maxWidth: '60%',
       paddingHorizontal: 7,
       borderRadius: 18,
-      backgroundColor: 'rgba(0,0,0,0.38)',
+      backgroundColor: 'rgba(0,0,0,0.42)',
     },
     galleryDotTouchTarget: {
       minWidth: 26,
@@ -2181,7 +2289,7 @@ const createStyles = (COLORS, isDark) =>
       backgroundColor: 'rgba(255,255,255,0.55)',
     },
     galleryDotActive: {
-      width: 15,
+      width: 16,
       backgroundColor: '#FFFFFF',
     },
     galleryCounter: {
@@ -2192,7 +2300,7 @@ const createStyles = (COLORS, isDark) =>
       gap: 6,
       paddingHorizontal: 11,
       borderRadius: 18,
-      backgroundColor: 'rgba(0,0,0,0.48)',
+      backgroundColor: 'rgba(0,0,0,0.52)',
     },
     galleryCounterText: {
       color: '#FFFFFF',
@@ -2203,15 +2311,15 @@ const createStyles = (COLORS, isDark) =>
     galleryArrow: {
       position: 'absolute',
       top: '50%',
-      width: 44,
-      height: 44,
-      marginTop: -22,
-      borderRadius: 22,
+      width: 42,
+      height: 42,
+      marginTop: -21,
+      borderRadius: 21,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: 'rgba(0,0,0,0.38)',
+      backgroundColor: 'rgba(0,0,0,0.42)',
       borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.26)',
+      borderColor: 'rgba(255,255,255,0.22)',
     },
     galleryArrowLeft: {
       left: 10,
@@ -2236,9 +2344,11 @@ const createStyles = (COLORS, isDark) =>
       width: 40,
       height: 40,
       borderRadius: 20,
-      backgroundColor: 'rgba(0,0,0,0.45)',
+      backgroundColor: 'rgba(0,0,0,0.48)',
       alignItems: 'center',
       justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.14)',
     },
     viewerRoot: {
       flex: 1,
@@ -2328,12 +2438,12 @@ const createStyles = (COLORS, isDark) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      backgroundColor: 'rgba(22, 101, 52, 0.92)',
+      backgroundColor: 'rgba(22, 101, 52, 0.94)',
       paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 20,
       borderWidth: 1,
-      borderColor: 'rgba(255,255,255,0.2)',
+      borderColor: 'rgba(255,255,255,0.18)',
     },
     statusPillClosed: {
       backgroundColor: 'rgba(55, 65, 81, 0.94)',
@@ -2349,25 +2459,26 @@ const createStyles = (COLORS, isDark) =>
     },
     statusPillText: {
       color: '#FFFFFF',
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 0.1,
     },
     avatarContainer: {
       position: 'absolute',
-      bottom: -28,
+      bottom: -30,
       left: 20,
-      width: 68,
-      height: 68,
-      borderRadius: 20,
-      borderWidth: 3,
+      width: 72,
+      height: 72,
+      borderRadius: 22,
+      borderWidth: 4,
       borderColor: COLORS.surface,
       overflow: 'hidden',
       backgroundColor: COLORS.surface,
-      elevation: 6,
+      elevation: 8,
       shadowColor: '#000',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: 0.2,
-      shadowRadius: 5,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.22,
+      shadowRadius: 8,
     },
     avatarImage: {
       width: '100%',
@@ -2382,7 +2493,7 @@ const createStyles = (COLORS, isDark) =>
     },
     // Info Container
     infoContainer: {
-      marginTop: 42,
+      marginTop: 44,
       paddingHorizontal: 16,
       gap: 14,
     },
@@ -2391,16 +2502,16 @@ const createStyles = (COLORS, isDark) =>
       alignItems: 'flex-start',
       justifyContent: 'space-between',
       gap: 12,
-      padding: 17,
-      borderRadius: 22,
+      padding: 18,
+      borderRadius: 24,
       borderWidth: 1,
       borderColor: COLORS.border,
       backgroundColor: COLORS.surface,
       shadowColor: COLORS.shadow,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0.14 : 0.045,
-      shadowRadius: 9,
-      elevation: 2,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: isDark ? 0.16 : 0.05,
+      shadowRadius: 12,
+      elevation: 3,
     },
     titleCol: {
       flex: 1,
@@ -2409,13 +2520,15 @@ const createStyles = (COLORS, isDark) =>
       fontSize: 26,
       fontWeight: '900',
       color: COLORS.title,
-      letterSpacing: -0.4,
+      letterSpacing: -0.5,
+      lineHeight: 32,
     },
     cuisinesText: {
       fontSize: 13,
       color: COLORS.muted,
-      marginTop: 4,
-      fontWeight: '500',
+      marginTop: 5,
+      fontWeight: '600',
+      letterSpacing: 0.1,
     },
     // Metrics
     metricsRow: {
@@ -2423,70 +2536,47 @@ const createStyles = (COLORS, isDark) =>
       alignItems: 'center',
       justifyContent: 'space-around',
       backgroundColor: COLORS.surface,
-      borderRadius: 20,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: COLORS.border,
-      paddingVertical: 15,
+      paddingVertical: 16,
       paddingHorizontal: 8,
+      gap: 6,
     },
     metricItem: {
       alignItems: 'center',
-      gap: 3,
+      gap: 4,
       flex: 1,
     },
+    metricIconWrap: {
+      width: 34,
+      height: 34,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.primaryLight,
+    },
     metricValue: {
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: 13,
+      fontWeight: '800',
       color: COLORS.title,
+      marginTop: 2,
     },
     metricLabel: {
-      fontSize: 11,
+      fontSize: 10,
       color: COLORS.muted,
-      fontWeight: '500',
+      fontWeight: '600',
+      letterSpacing: 0.2,
     },
     metricDivider: {
       width: 1,
       height: 28,
       backgroundColor: COLORS.borderLight,
     },
-    // Offer
-    offerBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: isDark ? 'rgba(255, 107, 0, 0.12)' : '#FFF3EB',
-      borderRadius: 18,
-      padding: 14,
-      gap: 12,
-    },
-    offerIconWrap: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      backgroundColor: isDark ? 'rgba(255, 107, 0, 0.25)' : '#FFE3D3',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    offerContent: {
-      flex: 1,
-    },
-    offerTitle: {
-      fontSize: 13,
-      fontWeight: '800',
-      color: COLORS.primary,
-    },
-    offerSubtitle: {
-      fontSize: 11,
-      color: COLORS.text,
-      marginTop: 2,
-    },
-    codeText: {
-      fontWeight: '800',
-      color: COLORS.primary,
-    },
     // Contact & Address
     contactCard: {
       backgroundColor: COLORS.surface,
-      borderRadius: 20,
+      borderRadius: 22,
       padding: 16,
       gap: 14,
       borderWidth: 1,
@@ -2495,13 +2585,13 @@ const createStyles = (COLORS, isDark) =>
     contactRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 10,
+      gap: 12,
     },
     contactIconWrap: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: COLORS.surfaceSubtle,
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: COLORS.primaryLight,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -2509,26 +2599,30 @@ const createStyles = (COLORS, isDark) =>
       flex: 1,
       fontSize: 13,
       color: COLORS.text,
-      lineHeight: 18,
+      lineHeight: 19,
+      fontWeight: '500',
     },
     callPill: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
-      paddingVertical: 9,
-      borderRadius: 14,
+      gap: 7,
+      paddingVertical: 11,
+      borderRadius: 16,
       backgroundColor: COLORS.primaryLight,
+      borderWidth: 1,
+      borderColor: COLORS.primaryBorder,
     },
     callPillText: {
       fontSize: 13,
-      fontWeight: '700',
+      fontWeight: '800',
       color: COLORS.primary,
+      letterSpacing: 0.1,
     },
     // Details
     detailsCard: {
       backgroundColor: COLORS.surface,
-      borderRadius: 20,
+      borderRadius: 22,
       padding: 18,
       gap: 12,
       borderWidth: 1,
@@ -2537,52 +2631,55 @@ const createStyles = (COLORS, isDark) =>
     menuSectionsIntro: {
       gap: 5,
       paddingHorizontal: 18,
-      paddingTop: 28,
-      paddingBottom: 14,
+      paddingTop: 30,
+      paddingBottom: 16,
     },
     menuSectionsEyebrow: {
       color: COLORS.primary,
       fontSize: 10,
       fontWeight: '900',
-      letterSpacing: 1.1,
+      letterSpacing: 1.4,
     },
     menuSectionsTitle: {
       color: COLORS.title,
-      fontSize: 23,
+      fontSize: 24,
       fontWeight: '900',
-      letterSpacing: -0.35,
+      letterSpacing: -0.4,
     },
     menuSectionsSubtitle: {
       color: COLORS.muted,
       fontSize: 13,
       lineHeight: 19,
+      fontWeight: '500',
     },
     menuCategorySection: {
       marginHorizontal: 16,
       marginBottom: 18,
       padding: 14,
       gap: 12,
-      borderRadius: 20,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: COLORS.border,
       backgroundColor: COLORS.surface,
     },
     stickyCategoriesAction: {
-      minHeight: 48,
+      minHeight: 50,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
       marginBottom: 10,
       paddingHorizontal: 12,
-      borderRadius: 14,
+      borderRadius: 16,
       backgroundColor: COLORS.primaryLight,
+      borderWidth: 1,
+      borderColor: COLORS.primaryBorder,
     },
     stickyCategoriesIcon: {
-      width: 34,
-      height: 34,
+      width: 36,
+      height: 36,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 11,
+      borderRadius: 12,
       backgroundColor: COLORS.surface,
     },
     stickyCategoriesCopy: {
@@ -2593,6 +2690,7 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.title,
       fontSize: 12,
       fontWeight: '900',
+      letterSpacing: 0.1,
     },
     stickyCategoriesSubtitle: {
       color: COLORS.muted,
@@ -2600,11 +2698,11 @@ const createStyles = (COLORS, isDark) =>
       fontWeight: '600',
     },
     stickyCategoriesCountWrap: {
-      minWidth: 24,
-      height: 24,
+      minWidth: 26,
+      height: 26,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 12,
+      borderRadius: 13,
       backgroundColor: COLORS.surface,
     },
     stickyCategoriesCount: {
@@ -2626,15 +2724,17 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.title,
       fontSize: 17,
       fontWeight: '900',
+      letterSpacing: -0.2,
     },
     menuCategoryCount: {
       color: COLORS.muted,
       fontSize: 11,
-      fontWeight: '600',
+      fontWeight: '700',
+      letterSpacing: 0.1,
     },
     menuCategoryIcon: {
-      width: 34,
-      height: 34,
+      width: 36,
+      height: 36,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 12,
@@ -2648,15 +2748,18 @@ const createStyles = (COLORS, isDark) =>
       flexDirection: 'row',
       gap: 12,
       padding: 10,
-      borderRadius: 16,
+      borderRadius: 18,
       backgroundColor: COLORS.background,
+      borderWidth: 1,
+      borderColor: COLORS.borderLight,
     },
     menuPreviewImagePress: {
-      width: 84,
-      height: 84,
+      width: 86,
+      height: 86,
       overflow: 'hidden',
-      borderRadius: 13,
+      borderRadius: 15,
       alignSelf: 'center',
+      position: 'relative',
     },
     menuPreviewImage: {
       width: '100%',
@@ -2667,6 +2770,17 @@ const createStyles = (COLORS, isDark) =>
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: COLORS.primaryLight,
+    },
+    menuPreviewVegBadge: {
+      position: 'absolute',
+      top: 5,
+      left: 5,
+      width: 20,
+      height: 20,
+      borderRadius: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(255,255,255,0.92)',
     },
     menuPreviewDetails: {
       flex: 1,
@@ -2685,14 +2799,16 @@ const createStyles = (COLORS, isDark) =>
     menuPreviewName: {
       flex: 1,
       color: COLORS.title,
-      fontSize: 13,
-      lineHeight: 17,
+      fontSize: 14,
+      lineHeight: 18,
       fontWeight: '800',
+      letterSpacing: -0.1,
     },
     menuPreviewDescription: {
       color: COLORS.muted,
       fontSize: 11,
       lineHeight: 15,
+      fontWeight: '500',
     },
     menuPreviewFooter: {
       flexDirection: 'row',
@@ -2702,8 +2818,9 @@ const createStyles = (COLORS, isDark) =>
     },
     menuPreviewPrice: {
       color: COLORS.title,
-      fontSize: 14,
+      fontSize: 15,
       fontWeight: '900',
+      letterSpacing: -0.2,
     },
     menuPreviewLoading: {
       minHeight: 74,
@@ -2724,12 +2841,15 @@ const createStyles = (COLORS, isDark) =>
       fontSize: 12,
       lineHeight: 17,
       textAlign: 'center',
+      fontWeight: '500',
     },
     menuRetryButton: {
       paddingHorizontal: 16,
       paddingVertical: 8,
       borderRadius: 16,
       backgroundColor: COLORS.primaryLight,
+      borderWidth: 1,
+      borderColor: COLORS.primaryBorder,
     },
     menuRetryButtonText: {
       color: COLORS.primary,
@@ -2737,42 +2857,56 @@ const createStyles = (COLORS, isDark) =>
       fontWeight: '800',
     },
     menuViewAllButton: {
-      minHeight: 40,
+      minHeight: 42,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 7,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: COLORS.border,
+      marginTop: 2,
     },
     menuViewAllText: {
       color: COLORS.primary,
       fontSize: 12,
       fontWeight: '800',
+      letterSpacing: 0.1,
     },
     cardPressed: {
       opacity: 0.78,
     },
     sectionHeading: {
       fontSize: 15,
-      fontWeight: '800',
+      fontWeight: '900',
       color: COLORS.title,
+      letterSpacing: -0.1,
     },
     descriptionText: {
       fontSize: 13,
       color: COLORS.muted,
       lineHeight: 20,
+      fontWeight: '500',
     },
     hoursRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 9,
       marginTop: 4,
     },
+    hoursIconWrap: {
+      width: 28,
+      height: 28,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: COLORS.primaryLight,
+    },
     hoursText: {
+      flex: 1,
       fontSize: 12,
       color: COLORS.muted,
-      fontWeight: '500',
+      fontWeight: '600',
+      lineHeight: 17,
     },
     categoryDrawerBackdrop: {
       flex: 1,
@@ -2781,17 +2915,17 @@ const createStyles = (COLORS, isDark) =>
     categoryDrawer: {
       height: '100%',
       alignSelf: 'flex-end',
-      borderTopLeftRadius: 28,
-      borderBottomLeftRadius: 28,
+      borderTopLeftRadius: 30,
+      borderBottomLeftRadius: 30,
       backgroundColor: COLORS.surface,
       shadowColor: '#000',
       shadowOffset: { width: -8, height: 0 },
-      shadowOpacity: 0.24,
-      shadowRadius: 22,
-      elevation: 20,
+      shadowOpacity: 0.26,
+      shadowRadius: 24,
+      elevation: 22,
     },
     categoryDrawerHeader: {
-      minHeight: 64,
+      minHeight: 66,
       paddingHorizontal: 16,
       paddingBottom: 10,
       flexDirection: 'row',
@@ -2804,7 +2938,7 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.title,
       fontSize: 18,
       fontWeight: '900',
-      letterSpacing: -0.2,
+      letterSpacing: -0.25,
     },
     categoryDrawerCount: {
       marginTop: 3,
@@ -2827,7 +2961,7 @@ const createStyles = (COLORS, isDark) =>
       gap: 8,
     },
     categoryDrawerItem: {
-      minHeight: 68,
+      minHeight: 70,
       paddingHorizontal: 10,
       flexDirection: 'row',
       alignItems: 'center',
@@ -2842,12 +2976,12 @@ const createStyles = (COLORS, isDark) =>
     },
     categoryDrawerItemPressed: { opacity: 0.72 },
     categoryDrawerIcon: {
-      width: 46,
-      height: 46,
+      width: 48,
+      height: 48,
       overflow: 'hidden',
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 14,
+      borderRadius: 15,
       backgroundColor: COLORS.surface,
     },
     categoryDrawerIconActive: { backgroundColor: COLORS.primary },
@@ -2856,7 +2990,7 @@ const createStyles = (COLORS, isDark) =>
       height: '100%',
       resizeMode: 'cover',
     },
-    categoryDrawerCopy: { flex: 1, marginHorizontal: 10 },
+    categoryDrawerCopy: { flex: 1, marginHorizontal: 11 },
     categoryDrawerItemName: {
       color: COLORS.title,
       fontSize: 13,
@@ -2882,15 +3016,15 @@ const createStyles = (COLORS, isDark) =>
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: COLORS.borderLight,
       shadowColor: '#000',
-      shadowOffset: { width: 0, height: -3 },
-      shadowOpacity: isDark ? 0.25 : 0.07,
-      shadowRadius: 10,
-      elevation: 7,
+      shadowOffset: { width: 0, height: -4 },
+      shadowOpacity: isDark ? 0.28 : 0.08,
+      shadowRadius: 12,
+      elevation: 9,
     },
     reservationButton: {
-      minHeight: 44,
+      minHeight: 46,
       marginBottom: 9,
-      borderRadius: 14,
+      borderRadius: 16,
       borderWidth: 1,
       borderColor: COLORS.primaryBorder,
       backgroundColor: COLORS.primaryLight,
@@ -2903,16 +3037,22 @@ const createStyles = (COLORS, isDark) =>
       color: COLORS.primary,
       fontSize: 13,
       fontWeight: '900',
+      letterSpacing: 0.1,
     },
     fullMenuButton: {
-      borderRadius: 16,
+      borderRadius: 18,
       overflow: 'hidden',
+      shadowColor: COLORS.primary,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.25,
+      shadowRadius: 10,
+      elevation: 4,
     },
     gradientBtn: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 14,
+      paddingVertical: 15,
       paddingHorizontal: 20,
     },
     menuBtnContent: {
@@ -2923,7 +3063,7 @@ const createStyles = (COLORS, isDark) =>
     menuBtnText: {
       color: '#FFFFFF',
       fontSize: 16,
-      fontWeight: '800',
+      fontWeight: '900',
       letterSpacing: 0.2,
     },
   });

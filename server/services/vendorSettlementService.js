@@ -44,7 +44,7 @@ async function holdSettlement(settlementId, holdCode, reason) {
         updatedAt: new Date(),
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (settlement) {
     await syncVendorCodSettlementStatus(settlement.orderId, "held");
@@ -364,7 +364,7 @@ export async function initiateVendorSettlement({
       },
       $inc: { attemptCount: 1 },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   if (!claimed) {
     throw new ApiError(409, "Settlement was claimed by another request.");

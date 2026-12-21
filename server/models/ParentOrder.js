@@ -125,6 +125,8 @@ const parentOrderSchema = new mongoose.Schema(
       discount: { type: Number, default: 0, min: 0 },
       tip: { type: Number, default: 0, min: 0 },
       grandTotal: { type: Number, required: true, min: 0 },
+      delivery: { type: mongoose.Schema.Types.Mixed, default: null },
+      breakdown: { type: [mongoose.Schema.Types.Mixed], default: [] },
     },
     deliveryAddress: { type: addressSchema, required: true },
     customerNote: { type: String, maxlength: 500, default: "", trim: true },

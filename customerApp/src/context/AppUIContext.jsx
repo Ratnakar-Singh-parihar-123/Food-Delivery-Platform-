@@ -30,6 +30,7 @@ const ORDERS_KEY = '@khaoji/orders';
 const FAVOURITES_KEY = '@foodmitra/favourites';
 const SELECTED_ADDRESS_KEY = '@foodmitra/selected-delivery-address';
 const LOCATION_COORDS_KEY = '@foodmitra/location-coordinates';
+const LOCATION_LABEL_KEY = '@foodmitra/location-label';
 const getUserStorageKey = (key, customerId) => `${key}:${customerId}`;
 
 export const normalizeDeliveryAddress = address => {
@@ -203,6 +204,7 @@ export function AppUIProvider({ children }) {
   const [isFavouritesLoading, setIsFavouritesLoading] = useState(false);
   const [favouritesError, setFavouritesError] = useState('');
   const [locationCoords, setLocationCoordsState] = useState(null);
+  const [locationLabel, setLocationLabelState] = useState('');
   const [selectedAddress, setSelectedAddressState] = useState(null);
   const [customerId, setCustomerId] = useState(null);
   const [isAddressReady, setIsAddressReady] = useState(false);
@@ -338,6 +340,7 @@ export function AppUIProvider({ children }) {
       setFavouritesError('');
       setSelectedAddressState(null);
       setLocationCoordsState(null);
+      setLocationLabelState('');
       setIsAddressReady(!token);
 
       if (!token) {
@@ -354,9 +357,15 @@ export function AppUIProvider({ children }) {
           throw new Error('Authenticated customer profile has no customer ID.');
         }
 
-        const [storedAddress, storedCoords, currentToken] = await Promise.all([
+        const [
+          storedAddress,
+          storedCoords,
+          storedLocationLabel,
+          currentToken,
+        ] = await Promise.all([
           AsyncStorage.getItem(getUserStorageKey(SELECTED_ADDRESS_KEY, id)),
           AsyncStorage.getItem(getUserStorageKey(LOCATION_COORDS_KEY, id)),
+          AsyncStorage.getItem(getUserStorageKey(LOCATION_LABEL_KEY, id)),
           getCustomerToken(),
         ]);
         if (
@@ -430,12 +439,28 @@ export function AppUIProvider({ children }) {
             console.warn("Unable to parse this customer's saved location:", error);
           }
         }
+        const restoredCurrentLocationLabel = cachedCoords
+          ? storedLocationLabel || ''
+          : '';
+        if (storedLocationLabel && !cachedCoords) {
+          AsyncStorage.removeItem(
+            getUserStorageKey(LOCATION_LABEL_KEY, customerKey),
+          ).catch(error =>
+            console.warn('Unable to clear an invalid current-location label:', error),
+          );
+        }
 
         if (cachedAddress) {
           const cachedAddressCoordinates =
             getAddressCoordinates(cachedAddress);
           setSelectedAddressState(cachedAddress);
           setLocationCoordsState(cachedAddressCoordinates);
+          setLocationLabelState('');
+          AsyncStorage.removeItem(
+            getUserStorageKey(LOCATION_LABEL_KEY, customerKey),
+          ).catch(error =>
+            console.warn('Unable to clear stale current-location label:', error),
+          );
           const locationStorageKey = getUserStorageKey(
             LOCATION_COORDS_KEY,
             customerKey,
@@ -452,6 +477,7 @@ export function AppUIProvider({ children }) {
         } else {
           setSelectedAddressState(null);
           setLocationCoordsState(cachedCoords);
+          setLocationLabelState(restoredCurrentLocationLabel);
         }
 
         try {
@@ -471,9 +497,11 @@ export function AppUIProvider({ children }) {
             : null;
           const selected =
             address ||
-            addresses.find(item => item.isDefault || item.default) ||
-            addresses[0] ||
-            null;
+            (restoredCurrentLocationLabel
+              ? null
+              : addresses.find(item => item.isDefault || item.default) ||
+                addresses[0] ||
+                null);
           pendingAddressRef.current = null;
 
           if (selected) {
@@ -481,6 +509,10 @@ export function AppUIProvider({ children }) {
             const coords = getAddressCoordinates(normalizedAddress);
             setSelectedAddressState(normalizedAddress);
             setLocationCoordsState(coords);
+            setLocationLabelState('');
+            await AsyncStorage.removeItem(
+              getUserStorageKey(LOCATION_LABEL_KEY, customerKey),
+            );
             await AsyncStorage.setItem(
               getUserStorageKey(SELECTED_ADDRESS_KEY, customerKey),
               JSON.stringify(normalizedAddress),
@@ -497,6 +529,7 @@ export function AppUIProvider({ children }) {
             }
           } else {
             setSelectedAddressState(null);
+            setLocationLabelState(restoredCurrentLocationLabel);
             const hasIndependentCachedLocation = !cachedAddress && cachedCoords;
             setLocationCoordsState(
               hasIndependentCachedLocation ? cachedCoords : null,
@@ -593,6 +626,44 @@ export function AppUIProvider({ children }) {
     }
   }, []);
 
+  const setCurrentLocation = useCallback(value => {
+    pendingAddressRef.current = null;
+    setSelectedAddressState(null);
+    setLocationCoordsState(value);
+
+    const activeCustomerId = customerIdRef.current;
+    if (!activeCustomerId) {
+      setLocationLabelState(value?.label || '');
+      return;
+    }
+
+    setLocationLabelState(value?.label || '');
+
+    Promise.all([
+      AsyncStorage.removeItem(
+        getUserStorageKey(SELECTED_ADDRESS_KEY, activeCustomerId),
+      ),
+      value?.lat !== undefined && value?.lng !== undefined
+        ? AsyncStorage.setItem(
+            getUserStorageKey(LOCATION_COORDS_KEY, activeCustomerId),
+            JSON.stringify({ lat: value.lat, lng: value.lng }),
+          )
+        : AsyncStorage.removeItem(
+            getUserStorageKey(LOCATION_COORDS_KEY, activeCustomerId),
+          ),
+      value?.label
+        ? AsyncStorage.setItem(
+            getUserStorageKey(LOCATION_LABEL_KEY, activeCustomerId),
+            value.label,
+          )
+        : AsyncStorage.removeItem(
+            getUserStorageKey(LOCATION_LABEL_KEY, activeCustomerId),
+          ),
+    ]).catch(error =>
+      console.warn('Unable to persist the current location:', error),
+    );
+  }, []);
+
   const setSelectedAddress = useCallback(address => {
     const normalizedAddress = normalizeDeliveryAddress(address);
     setSelectedAddressState(normalizedAddress);
@@ -600,6 +671,7 @@ export function AppUIProvider({ children }) {
     if (!activeCustomerId) {
       pendingAddressRef.current = normalizedAddress;
       setLocationCoordsState(getAddressCoordinates(normalizedAddress));
+      setLocationLabelState('');
       return;
     }
     const addressStorageKey = getUserStorageKey(
@@ -611,11 +683,17 @@ export function AppUIProvider({ children }) {
       activeCustomerId,
     );
     if (normalizedAddress) {
+      setLocationLabelState('');
       AsyncStorage.setItem(
         addressStorageKey,
         JSON.stringify(normalizedAddress),
       ).catch(error =>
         console.warn('Unable to save selected address:', error),
+      );
+      AsyncStorage.removeItem(
+        getUserStorageKey(LOCATION_LABEL_KEY, activeCustomerId),
+      ).catch(error =>
+        console.warn('Unable to clear current-location label:', error),
       );
       const coordinates = getAddressCoordinates(normalizedAddress);
       setLocationCoordsState(coordinates);
@@ -630,12 +708,18 @@ export function AppUIProvider({ children }) {
         );
       }
     } else {
+      setLocationLabelState('');
       setLocationCoordsState(null);
       AsyncStorage.removeItem(addressStorageKey).catch(error =>
         console.warn('Unable to clear selected address:', error),
       );
       AsyncStorage.removeItem(locationStorageKey).catch(error =>
         console.warn('Unable to clear saved location:', error),
+      );
+      AsyncStorage.removeItem(
+        getUserStorageKey(LOCATION_LABEL_KEY, activeCustomerId),
+      ).catch(error =>
+        console.warn('Unable to clear current-location label:', error),
       );
     }
   }, []);
@@ -1120,6 +1204,8 @@ export function AppUIProvider({ children }) {
       customerId,
       locationCoords,
       setLocationCoords,
+      setCurrentLocation,
+      locationLabel,
       selectedAddress,
       setSelectedAddress,
 
@@ -1162,6 +1248,8 @@ export function AppUIProvider({ children }) {
       customerId,
       locationCoords,
       setLocationCoords,
+      setCurrentLocation,
+      locationLabel,
       selectedAddress,
       setSelectedAddress,
       showFloatingCart,

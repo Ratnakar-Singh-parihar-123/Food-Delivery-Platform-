@@ -105,7 +105,7 @@ const applyCapturedFeaturePayment = async (subscription, payment) => {
             expiresAt,
           },
         },
-        { new: true, runValidators: true, session },
+        { returnDocument: "after", runValidators: true, session },
       );
       if (updated) await activateFeature(updated, session);
     });

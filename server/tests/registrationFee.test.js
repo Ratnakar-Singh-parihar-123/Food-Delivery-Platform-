@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import mongoose from "mongoose";
 import Vendor from "../models/vendor.js";
 import RegistrationFeeConfiguration from "../models/RegistrationFeeConfiguration.js";
@@ -9,7 +10,13 @@ import {
   getVendorRegistrationFeeStatus,
   createVendorRegistrationFeeOrder,
   captureRegistrationFeePaymentFromProvider,
+  verifyVendorRegistrationFeePayment,
 } from "../services/registrationFeeService.js";
+
+const originalRazorpayKeyId = process.env.RAZORPAY_KEY_ID;
+const originalRazorpayKeySecret = process.env.RAZORPAY_KEY_SECRET;
+delete process.env.RAZORPAY_KEY_ID;
+delete process.env.RAZORPAY_KEY_SECRET;
 
 const original = [];
 const replace = (object, key, value) => {
@@ -112,7 +119,15 @@ await assert.rejects(
     idempotencyKey: "fee-request-1",
     paymentMethod: "upi",
   }),
-  /only Razorpay verification/,
+  /UPI payment verification is not supported/,
+);
+await assert.rejects(
+  createVendorRegistrationFeeOrder({
+    vendorId: "pending-vendor",
+    idempotencyKey: "fee-request-2",
+    paymentMethod: "razorpay",
+  }),
+  /No verified registration payment method/,
 );
 
 const model = new VendorRegistrationPayment({
@@ -123,6 +138,11 @@ const model = new VendorRegistrationPayment({
 });
 await model.validate();
 assert.equal(model.status, "pending");
+assert.equal(model.providerPaymentId, undefined);
+assert.ok(VendorRegistrationPayment.schema.path("providerPaymentId"));
+model.providerPaymentId = "pay_fee_schema_test";
+await model.validate();
+assert.equal(model.providerPaymentId, "pay_fee_schema_test");
 
 let capturedPayment = null;
 replace(VendorRegistrationPayment, "findOne", async () => capturedPayment);
@@ -149,6 +169,49 @@ assert.equal(
 assert.equal(capturedPayment.status, "verified");
 assert.equal(capturedPayment.providerPaymentId, "pay_fee_test");
 
+const previousRazorpaySecret = process.env.RAZORPAY_KEY_SECRET;
+process.env.RAZORPAY_KEY_SECRET = "registration-fee-test-secret";
+const verifiedPayment = {
+  _id: "fee-payment-record",
+  vendorId: "pending-vendor",
+  providerOrderId: "order_fee_test",
+  providerPaymentId: "pay_fee_test",
+  amountPaise: 29900,
+  status: "verified",
+};
+replace(VendorRegistrationPayment, "findOne", async () => verifiedPayment);
+const paymentSignature = paymentId =>
+  crypto
+    .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+    .update(`order_fee_test|${paymentId}`)
+    .digest("hex");
+assert.equal(
+  await verifyVendorRegistrationFeePayment({
+    vendorId: "pending-vendor",
+    paymentId: "fee-payment-record",
+    razorpayOrderId: "order_fee_test",
+    razorpayPaymentId: "pay_fee_test",
+    razorpaySignature: paymentSignature("pay_fee_test"),
+  }),
+  verifiedPayment,
+);
+await assert.rejects(
+  verifyVendorRegistrationFeePayment({
+    vendorId: "pending-vendor",
+    paymentId: "fee-payment-record",
+    razorpayOrderId: "order_fee_test",
+    razorpayPaymentId: "pay_different",
+    razorpaySignature: paymentSignature("pay_different"),
+  }),
+  /different Razorpay payment was already verified/,
+);
+if (previousRazorpaySecret === undefined) {
+  delete process.env.RAZORPAY_KEY_SECRET;
+} else {
+  process.env.RAZORPAY_KEY_SECRET = previousRazorpaySecret;
+}
+
+replace(VendorRegistrationPayment, "findOne", async () => capturedPayment);
 capturedPayment.status = "pending";
 capturedPayment.providerPaymentId = "";
 await assert.rejects(
@@ -163,4 +226,14 @@ await assert.rejects(
 );
 
 restore();
+if (originalRazorpayKeyId === undefined) {
+  delete process.env.RAZORPAY_KEY_ID;
+} else {
+  process.env.RAZORPAY_KEY_ID = originalRazorpayKeyId;
+}
+if (originalRazorpayKeySecret === undefined) {
+  delete process.env.RAZORPAY_KEY_SECRET;
+} else {
+  process.env.RAZORPAY_KEY_SECRET = originalRazorpayKeySecret;
+}
 console.log("vendor registration fee configuration, exemption, and payment checks passed");

@@ -12,7 +12,6 @@ import {
   FlatList,
   Image,
   Keyboard,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -30,7 +29,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import Geolocation from '@react-native-community/geolocation';
-import { PERMISSIONS, request, check, RESULTS } from 'react-native-permissions';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
   ActiveOrdersSection,
@@ -55,6 +54,11 @@ import { useAppUI } from '../context/AppUIContext';
 import { useVegFilter } from '../context/VegFilterContext';
 import { useNotificationBadge } from '../context/NotificationBadgeContext';
 import { fetchAddressFromCoords } from '../services/locationService';
+import {
+  getForegroundLocationPermissionStatus,
+  requestForegroundLocationPermission,
+} from '../services/locationPermissionService';
+import { RESULTS } from 'react-native-permissions';
 import useCustomerHomeData from '../hooks/useCustomerHomeData';
 import useCustomerHomeSearch from '../hooks/useCustomerHomeSearch';
 import DietaryBadge from '../components/DietaryBadge';
@@ -70,36 +74,6 @@ import { buildImageUrl } from '../utils/foodImageHelper';
 import { getVendorDetailParams } from '../utils/vendorNavigation';
 import { performBannerDestination } from '../utils/bannerDestination';
 import { createCustomerHomeStyles } from './CustomerHomeScreen.styles';
-
-const requestLocationPermission = async () => {
-  try {
-    const permission =
-      Platform.OS === 'ios'
-        ? PERMISSIONS.IOS.LOCATION_WHEN_IN_USE
-        : PERMISSIONS.ANDROID.ACCESS_FINE_LOCATION;
-    const status = await check(permission);
-    if (status === RESULTS.GRANTED) return true;
-    if (status === RESULTS.DENIED) {
-      const result = await request(permission);
-      return result === RESULTS.GRANTED;
-    }
-    if (status === RESULTS.BLOCKED) {
-      Alert.alert(
-        'Location Permission',
-        'Please enable location from settings to discover kitchens near you.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Open Settings', onPress: () => Linking.openSettings() },
-        ],
-      );
-      return false;
-    }
-    return false;
-  } catch (error) {
-    console.error('Permission error:', error);
-    return false;
-  }
-};
 
 const getCurrentPosition = () =>
   new Promise((resolve, reject) => {
@@ -121,6 +95,8 @@ export default function CustomerHomeScreen({ navigation }) {
     removeFromCart,
     locationCoords,
     setLocationCoords,
+    setCurrentLocation,
+    locationLabel,
     selectedAddress,
     setSelectedAddress,
     isAddressReady,
@@ -532,7 +508,7 @@ export default function CustomerHomeScreen({ navigation }) {
     try {
       setIsFetchingLocation(true);
       setLocationError('');
-      const hasPermission = await requestLocationPermission();
+      const hasPermission = await requestForegroundLocationPermission();
       if (lookupId !== addressLookupId.current) return;
       if (!hasPermission) {
         setLocationError(
@@ -552,42 +528,15 @@ export default function CustomerHomeScreen({ navigation }) {
         return;
       }
 
-      Alert.alert(
-        'Location found',
-        `${addressData.display}\n\nYour saved delivery address will not change unless you review and save this address.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Review address',
-            onPress: () => {
-              if (lookupId !== addressLookupId.current) return;
-              setLocationPickerVisible(false);
-              savedAddressController.current?.abort();
-              navigation.navigate('Addresses', {
-                locationDraft: {
-                  house: addressData.house || addressData.street || '',
-                  area: addressData.area || '',
-                  landmark: addressData.landmark || '',
-                  city: addressData.city || '',
-                  state: addressData.state || '',
-                  pincode: addressData.pincode || '',
-                  coordinates: { latitude, longitude },
-                },
-              });
-            },
-          },
-          {
-            text: 'Browse here',
-            onPress: () => {
-              if (lookupId !== addressLookupId.current) return;
-              setLocationCoords({ lat: latitude, lng: longitude });
-              setDeliveryLocation(addressData.display);
-              savedAddressController.current?.abort();
-              setLocationPickerVisible(false);
-            },
-          },
-        ],
-      );
+      if (lookupId !== addressLookupId.current) return;
+      setCurrentLocation({
+        lat: latitude,
+        lng: longitude,
+        label: addressData.display,
+      });
+      setDeliveryLocation(addressData.display);
+      savedAddressController.current?.abort();
+      setLocationPickerVisible(false);
     } catch (error) {
       if (lookupId !== addressLookupId.current) return;
       console.warn('Location fetch failed:', error);
@@ -599,7 +548,82 @@ export default function CustomerHomeScreen({ navigation }) {
     } finally {
       if (lookupId === addressLookupId.current) setIsFetchingLocation(false);
     }
-  }, [navigation, setLocationCoords]);
+  }, [setCurrentLocation]);
+
+  useEffect(() => {
+    const FIRST_LOCATION_PERMISSION_KEY =
+      '@foodmitra/first-location-permission-requested';
+
+    if (!isAddressReady || selectedAddress) return undefined;
+
+    let active = true;
+    const markPrompted = async () => {
+      try {
+        await AsyncStorage.setItem(FIRST_LOCATION_PERMISSION_KEY, 'true');
+      } catch (error) {
+        console.warn('Unable to persist the location permission choice:', error);
+      }
+    };
+    const requestFirstLocationPermission = async () => {
+      try {
+        const requested = await AsyncStorage.getItem(
+          FIRST_LOCATION_PERMISSION_KEY,
+        );
+        if (!active || requested === 'true') return;
+
+        const status = await getForegroundLocationPermissionStatus();
+
+        if (status === RESULTS.GRANTED) {
+          await markPrompted();
+          await handleUpdateLocation();
+          return;
+        }
+
+        if (status === RESULTS.DENIED) {
+          Alert.alert(
+            'Enable location for nearby food',
+            'FoodMitra uses your location to show nearby kitchens and calculate the correct delivery area. You can also choose a saved address.',
+            [
+              {
+                text: 'Not now',
+                style: 'cancel',
+                onPress: () => {
+                  if (active) markPrompted();
+                },
+              },
+              {
+                text: 'Use location',
+                onPress: () => {
+                  if (!active) return;
+                  markPrompted();
+                  handleUpdateLocation();
+                },
+              },
+            ],
+          );
+        } else if (status === RESULTS.BLOCKED) {
+          await markPrompted();
+          Alert.alert(
+            'Location access is disabled',
+            'Enable location from device settings or choose a saved address.',
+            [
+              { text: 'Not now', style: 'cancel' },
+              { text: 'Open settings', onPress: () => Linking.openSettings() },
+            ],
+          );
+        } else {
+          await markPrompted();
+        }
+      } catch (error) {
+        console.warn('Unable to initialize location permission:', error);
+      }
+    };
+
+    requestFirstLocationPermission();
+    return () => {
+      active = false;
+    };
+  }, [handleUpdateLocation, isAddressReady, selectedAddress]);
 
   const loadSavedAddresses = useCallback(async () => {
     savedAddressController.current?.abort();
@@ -683,7 +707,6 @@ export default function CustomerHomeScreen({ navigation }) {
       setDeliveryLocation(label || 'Saved delivery address');
       setSelectedAddress(address);
       addressLookupId.current += 1;
-      setLocationCoords(hasCoordinates ? { lat, lng } : null);
       closeLocationPicker();
       if (!hasCoordinates) {
         Alert.alert(
@@ -692,14 +715,15 @@ export default function CustomerHomeScreen({ navigation }) {
         );
       }
     },
-    [closeLocationPicker, setLocationCoords, setSelectedAddress],
+    [closeLocationPicker, setSelectedAddress],
   );
 
   useEffect(() => {
     if (!selectedAddress) {
-      setDeliveryLocation('Choose delivery location');
+      setDeliveryLocation(locationLabel || 'Choose delivery location');
       return;
     }
+    addressLookupId.current += 1;
     const coordinates =
       selectedAddress.location?.coordinates ||
       (Number.isFinite(Number(selectedAddress.longitude)) &&
@@ -734,7 +758,7 @@ export default function CustomerHomeScreen({ navigation }) {
       return;
     }
     setLocationCoords({ lat, lng });
-  }, [selectedAddress, setLocationCoords]);
+  }, [locationLabel, selectedAddress, setLocationCoords]);
 
   useEffect(() => {
     loadInitialData();
@@ -1334,7 +1358,7 @@ export default function CustomerHomeScreen({ navigation }) {
                       ]}
                     >
                       {isListening
-                        ? '🎙️ Listening... Speak dish or kitchen'
+                        ? '🎙️ Listening...'
                         : SEARCH_PLACEHOLDERS[placeholderIdx]}
                     </Animated.Text>
                   )}
@@ -1430,6 +1454,27 @@ export default function CustomerHomeScreen({ navigation }) {
             </View>
           </LinearGradient>
 
+          <CustomerPromoCarousel
+            onPromoPress={slide => {
+              performBannerDestination(slide, {
+                navigate: (route, params) => navigation.navigate(route, params),
+                openExternal: url =>
+                  Linking.openURL(url).catch(error => {
+                    console.warn('Unable to open promotional link:', error);
+                    Alert.alert(
+                      'Unable to open promotion',
+                      'Please try again later.',
+                    );
+                  }),
+                onUnsupported: () =>
+                  Alert.alert(
+                    'Promotion unavailable',
+                    'This banner destination is not supported.',
+                  ),
+              });
+            }}
+          />
+
           {/* ─── MAIN CONTENT ─── */}
           {loading && showInitialSkeleton ? (
             <HomeSkeleton />
@@ -1456,7 +1501,7 @@ export default function CustomerHomeScreen({ navigation }) {
           ) : (
             <>
               {/* 2x2 Quick Discovery Bento Grid */}
-              <View style={styles.quickHubGrid}>
+              {/* <View style={styles.quickHubGrid}>
                 {[
                   {
                     key: 'fast',
@@ -1543,9 +1588,101 @@ export default function CustomerHomeScreen({ navigation }) {
                     </ScalePressable>
                   </StaggeredItem>
                 ))}
+              </View> */}
+              {/* ─── QUICK DISCOVERY CIRCLES ─── */}
+
+              <View style={styles.quickHubRow}>
+                {[
+                  {
+                    key: 'fast',
+                    title: 'Quick Prep',
+                    icon: 'flash',
+                    tint: '#FFF0E2',
+                    darkTint: '#382719',
+                    color: '#F47B20',
+                    onPress: () => navigation.navigate('FastDeliveryList'),
+                  },
+                  {
+                    key: 'tiffin',
+                    title: 'Tiffin Houses',
+                    icon: 'home',
+                    tint: '#E8F7ED',
+                    darkTint: '#193729',
+                    color: '#20A56B',
+                    onPress: () =>
+                      locationCoords
+                        ? navigation.navigate('TiffinHousesListScreen', {
+                            lat: locationCoords.lat,
+                            lng: locationCoords.lng,
+                          })
+                        : openLocationPicker(),
+                  },
+                  {
+                    key: 'assistant',
+                    title: 'AI Food Guide',
+                    icon: 'sparkles',
+                    tint: '#F1EAFF',
+                    darkTint: '#302247',
+                    color: '#9363E8',
+                    onPress: () => navigation.navigate('FoodAssistant'),
+                  },
+                  {
+                    key: 'nearby',
+                    title: 'Nearby Spots',
+                    icon: 'compass',
+                    tint: '#E9F1FF',
+                    darkTint: '#1D304C',
+                    color: '#4385E8',
+                    onPress: () =>
+                      locationCoords
+                        ? navigation.navigate('NearbyVendors', {
+                            lat: locationCoords.lat,
+                            lng: locationCoords.lng,
+                          })
+                        : openLocationPicker(),
+                  },
+                ].map((hub, idx) => (
+                  <StaggeredItem
+                    key={hub.key}
+                    index={idx}
+                    stepMs={55}
+                    distance={8}
+                    style={styles.quickHubItem}
+                  >
+                    <ScalePressable
+                      onPress={hub.onPress}
+                      accessibilityRole="button"
+                      accessibilityLabel={hub.title}
+                      style={styles.quickHubButton}
+                    >
+                      <View
+                        style={[
+                          styles.quickHubCircle,
+                          {
+                            backgroundColor: isDark ? hub.darkTint : hub.tint,
+                            borderColor: isDark
+                              ? 'rgba(255,255,255,0.09)'
+                              : 'rgba(0,0,0,0.045)',
+                          },
+                        ]}
+                      >
+                        <Ionicons name={hub.icon} size={27} color={hub.color} />
+                      </View>
+
+                      <AppText
+                        style={[styles.quickHubLabel, { color: colors.text }]}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.85}
+                      >
+                        {hub.title}
+                      </AppText>
+                    </ScalePressable>
+                  </StaggeredItem>
+                ))}
               </View>
 
-              <CustomerPromoCarousel
+              {/* <CustomerPromoCarousel
                 onPromoPress={slide => {
                   performBannerDestination(slide, {
                     navigate: (route, params) =>
@@ -1565,7 +1702,7 @@ export default function CustomerHomeScreen({ navigation }) {
                       ),
                   });
                 }}
-              />
+              /> */}
 
               {foodCategories.length > 0 ? (
                 <>
@@ -1947,11 +2084,19 @@ export default function CustomerHomeScreen({ navigation }) {
         colors={colors}
         isFetchingLocation={isFetchingLocation}
         loadingAddresses={loadingAddresses}
+        currentLocationLabel={
+          selectedAddress ? '' : locationLabel || deliveryLocation
+        }
+        selectedAddressId={selectedAddress?._id || selectedAddress?.id || ''}
         locationError={locationError}
         onClose={closeLocationPicker}
         onManageAddresses={() => {
           closeLocationPicker();
           navigation.navigate('Addresses');
+        }}
+        onSearchLocation={() => {
+          closeLocationPicker();
+          navigation.navigate('SelectAddress', { selectMode: true });
         }}
         onSelectAddress={selectSavedAddress}
         onUseCurrentLocation={handleUpdateLocation}

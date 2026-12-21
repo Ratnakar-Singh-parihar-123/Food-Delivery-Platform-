@@ -71,15 +71,34 @@ export const errorHandler = (err, req, res, next) => {
     message = "Authentication token has expired";
   }
 
+  if (statusCode >= 500) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "http_request_failed",
+        requestId: req.requestId || null,
+        method: req.method,
+        path: req.originalUrl?.split("?")[0],
+        statusCode,
+        errorName: err.name || "Error",
+        errorCode: err.errorCode || err.code || null,
+        message: err.message || "Internal Server Error",
+        stack: err.stack || null,
+      }),
+    );
+  }
+
   res.status(statusCode).json({
     success: false,
 
-    message,
+    message:
+      statusCode >= 500 && !err.statusCode
+        ? "Internal Server Error"
+        : message,
 
-    errors: err.errors || [],
-
-    ...(process.env.NODE_ENV === "development" && {
-      stack: err.stack,
-    }),
+    errors: statusCode >= 500 ? [] : err.errors || [],
+    ...(err.errorCode ? { errorCode: err.errorCode } : {}),
+    ...(err.diagnostics ? { diagnostics: err.diagnostics } : {}),
+    ...(req.requestId ? { requestId: req.requestId } : {}),
   });
 };

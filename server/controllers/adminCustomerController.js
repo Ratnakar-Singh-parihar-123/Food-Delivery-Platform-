@@ -183,7 +183,7 @@ export const updateCustomerStatus = asyncHandler(async (req, res) => {
     },
 
     {
-      new: true,
+      returnDocument: "after",
       runValidators: true,
     },
   );

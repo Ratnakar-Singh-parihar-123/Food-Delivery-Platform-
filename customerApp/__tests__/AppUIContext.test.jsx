@@ -528,3 +528,88 @@ test('clears stale coordinates when selecting an address without a map pin', asy
   ).toBe(false);
   await ReactTestRenderer.act(async () => renderer.unmount());
 });
+
+function CurrentLocationProbe({ selectCurrentLocation }) {
+  const {
+    customerId,
+    isAddressReady,
+    locationCoords,
+    locationLabel,
+    selectedAddress,
+    setCurrentLocation,
+  } = useAppUI();
+  const selectedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (customerId && isAddressReady && selectCurrentLocation && !selectedRef.current) {
+      selectedRef.current = true;
+      setCurrentLocation({
+        lat: 37.7749,
+        lng: -122.4194,
+        label: 'San Francisco',
+      });
+    }
+  }, [customerId, isAddressReady, selectCurrentLocation, setCurrentLocation]);
+
+  return (
+    <Text testID="current-location-state">
+      {JSON.stringify({ locationCoords, locationLabel, selectedAddress })}
+    </Text>
+  );
+}
+
+test('persists current-location selection and restores it without choosing a saved default', async () => {
+  mockStorage.clear();
+  mockStorage.set('customerToken', 'token-current-location');
+  getCustomerProfile.mockResolvedValue({
+    data: { customer: { _id: 'user-current-location' } },
+  });
+  getAddresses.mockResolvedValue({
+    data: [
+      {
+        _id: 'default-address',
+        isDefault: true,
+        location: { type: 'Point', coordinates: [-122.4, 37.7] },
+      },
+    ],
+  });
+
+  let renderer;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <AppUIProvider>
+        <CurrentLocationProbe selectCurrentLocation />
+      </AppUIProvider>,
+    );
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+  await ReactTestRenderer.act(async () => renderer.unmount());
+
+  expect(
+    mockStorage.get('@foodmitra/location-label:user-current-location'),
+  ).toBe('San Francisco');
+  expect(
+    JSON.parse(
+      mockStorage.get('@foodmitra/location-coordinates:user-current-location'),
+    ),
+  ).toEqual({ lat: 37.7749, lng: -122.4194 });
+
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <AppUIProvider>
+        <CurrentLocationProbe selectCurrentLocation={false} />
+      </AppUIProvider>,
+    );
+    await new Promise(resolve => setTimeout(resolve, 15));
+  });
+  const restored = JSON.parse(
+    renderer.root.findByProps({ testID: 'current-location-state' }).props
+      .children,
+  );
+  expect(restored).toMatchObject({
+    locationCoords: { lat: 37.7749, lng: -122.4194 },
+    locationLabel: 'San Francisco',
+    selectedAddress: null,
+  });
+  await ReactTestRenderer.act(async () => renderer.unmount());
+});

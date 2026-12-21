@@ -57,6 +57,12 @@ const STATUS_COLORS = {
   rejected: '#6b7280',
 };
 
+const formatRoadDistance = meters => {
+  if (!Number.isFinite(meters) || meters < 0) return null;
+  const km = (meters / 1000).toFixed(2).replace(/\.?0+$/, '');
+  return `${km} km (${Math.round(meters).toLocaleString('en-IN')} m)`;
+};
+
 // ─── Helper: Image URL with base URL ─────────────────────
 // ─── Helper: Image URL with base URL ─────────────────────
 const BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
@@ -172,6 +178,10 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
     return () => clearTimeout(timer);
   }, [developmentDeliveryOtp, developmentDeliveryOtpExpiresAt]);
 
+  const deliveryDistance = formatRoadDistance(
+    order?.pricing?.delivery?.distanceMeters,
+  );
+
   const getStatusLabel = status => {
     const map = {
       placed: 'Placed',
@@ -185,6 +195,7 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
       cancelled: 'Cancelled',
       rejected: 'Rejected',
     };
+
     return map[status] || status;
   };
 
@@ -379,6 +390,18 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
           {order.deliveryAddress?.phone && (
             <Text style={styles.cardPhone}>{order.deliveryAddress.phone}</Text>
           )}
+          {deliveryDistance ? (
+            <Text style={styles.cardSubtext}>
+              Verified pickup-to-dropoff road distance: {deliveryDistance}
+            </Text>
+          ) : null}
+          {Number.isSafeInteger(order.financialSnapshot?.riderDeliveryFeePaise) ? (
+            <Text style={styles.cardSubtext}>
+              Rider delivery earning: ₹
+              {(order.financialSnapshot.riderDeliveryFeePaise / 100).toFixed(2)}
+              {' · calculated separately from the customer delivery fee'}
+            </Text>
+          ) : null}
         </View>
 
         {/* ─── Pickup Code (if applicable) ──────────────────── */}

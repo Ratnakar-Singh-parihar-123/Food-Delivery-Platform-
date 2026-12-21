@@ -7,7 +7,7 @@ const getConfig = () =>
   PlatformConfiguration.findOneAndUpdate(
     { key: "operations" },
     { $setOnInsert: { key: "operations" } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
   );
 
 export const getPublicPlatformConfiguration = asyncHandler(async (_req, res) => {

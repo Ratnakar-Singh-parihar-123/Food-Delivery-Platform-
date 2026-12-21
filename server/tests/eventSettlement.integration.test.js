@@ -78,7 +78,7 @@ const claimTransfer = async (settlementId, amountPaise, attemptId) => {
         },
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   );
   return { claimed, referenceId };
 };
@@ -192,7 +192,7 @@ try {
         remainingSettlementPaise: { $gte: 1 },
       },
       { $set: { status: "processing" } },
-      { new: true },
+      { returnDocument: "after" },
     ),
     null,
     "completed settlements cannot be over-settled",

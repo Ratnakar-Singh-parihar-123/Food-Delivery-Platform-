@@ -1,8 +1,6 @@
 import AppText from './common/AppText';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
-
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,6 +9,7 @@ import { useAppTheme } from '../theme/ThemeContext';
 
 // ------------------------------------------
 // TAB CONFIGURATION
+// ------------------------------------------
 
 const TAB_CONFIG = {
   Home: { label: 'Home', activeIcon: 'home', inactiveIcon: 'home-outline' },
@@ -41,21 +40,15 @@ const TAB_CONFIG = {
   },
 };
 
-const PILL_WIDTH = 52;
-const PILL_HEIGHT = 40;
+const BAR_HEIGHT = 64;
+const PILL_HEIGHT = 48;
+const MAX_PILL_WIDTH = 68;
 
 // ------------------------------------------
 // TAB ITEM
 // ------------------------------------------
 
-function TabItem({
-  route,
-  active,
-  onPress,
-  onLongPress,
-  badge = 0,
-  colors,
-}) {
+function TabItem({ route, active, onPress, onLongPress, badge = 0, colors }) {
   const config = TAB_CONFIG[route.name];
 
   const pressScale = useRef(new Animated.Value(1)).current;
@@ -65,45 +58,57 @@ function TabItem({
     Animated.spring(activeProgress, {
       toValue: active ? 1 : 0,
       damping: 20,
-      stiffness: 200,
-      mass: 0.5,
+      stiffness: 260,
+      mass: 0.48,
       useNativeDriver: true,
     }).start();
   }, [active, activeProgress]);
 
   if (!config) return null;
 
-  // Icon pop with overshoot on activation
   const iconScale = activeProgress.interpolate({
-    inputRange: [0, 0.6, 1],
-    outputRange: [1, 1.12, 1.08],
+    inputRange: [0, 0.5, 1],
+    outputRange: [1, 1.16, 1.06],
   });
 
   const iconTranslateY = activeProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -1.5],
+    outputRange: [1, -1.5],
   });
 
   const inactiveOpacity = activeProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0],
+    inputRange: [0, 0.4, 1],
+    outputRange: [1, 0.2, 0],
   });
 
-  const activeOpacity = activeProgress;
+  const activeOpacity = activeProgress.interpolate({
+    inputRange: [0, 0.3, 1],
+    outputRange: [0, 0.6, 1],
+  });
 
-  const onPressIn = () => {
+  const labelTranslateY = activeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, -0.5],
+  });
+
+  const labelOpacity = activeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.68, 1],
+  });
+
+  const handlePressIn = () => {
     Animated.spring(pressScale, {
-      toValue: 0.9,
-      damping: 15,
-      stiffness: 340,
+      toValue: 0.86,
+      damping: 16,
+      stiffness: 420,
       useNativeDriver: true,
     }).start();
   };
 
-  const onPressOut = () => {
+  const handlePressOut = () => {
     Animated.spring(pressScale, {
       toValue: 1,
-      damping: 15,
+      damping: 14,
       stiffness: 260,
       useNativeDriver: true,
     }).start();
@@ -112,90 +117,109 @@ function TabItem({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${config.label} tab`}
+      accessibilityLabel={
+        badge > 0
+          ? `${config.label} tab, ${badge} active`
+          : `${config.label} tab`
+      }
       accessibilityState={{ selected: active }}
       onPress={onPress}
       onLongPress={onLongPress}
-      onPressIn={onPressIn}
-      onPressOut={onPressOut}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
       style={styles.tabButton}
     >
       <Animated.View
         style={[styles.tabContent, { transform: [{ scale: pressScale }] }]}
       >
-        <Animated.View
-          style={[
-            styles.iconStack,
-            {
-              transform: [{ scale: iconScale }, { translateY: iconTranslateY }],
-            },
-          ]}
-        >
+        <View style={styles.iconWrapper}>
           <Animated.View
-            style={[styles.inactiveIcon, { opacity: inactiveOpacity }]}
-            pointerEvents="none"
-          >
-            <Ionicons
-              name={config.inactiveIcon}
-              size={21}
-              color={colors.muted}
-            />
-          </Animated.View>
-
-          <Animated.View style={{ opacity: activeOpacity }}>
-            <Ionicons
-              name={config.activeIcon}
-              size={21}
-              color={colors.primary}
-            />
-          </Animated.View>
-        </Animated.View>
-
-        {badge > 0 && (
-          <View
             style={[
-              styles.badge,
+              styles.iconStack,
               {
-                backgroundColor: colors.danger,
-                borderColor: colors.surface,
+                transform: [
+                  { scale: iconScale },
+                  { translateY: iconTranslateY },
+                ],
               },
             ]}
           >
-            <AppText style={styles.badgeText}>
-              {badge > 9 ? '9+' : badge}
-            </AppText>
-          </View>
-        )}
+            <Animated.View
+              style={[styles.inactiveIcon, { opacity: inactiveOpacity }]}
+              pointerEvents="none"
+            >
+              <Ionicons
+                name={config.inactiveIcon}
+                size={21}
+                color={colors.muted}
+              />
+            </Animated.View>
 
-        <AppText
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-          style={[
-            styles.label,
-            {
-              color: active ? colors.primary : colors.muted,
-            },
-            active ? styles.labelActive : styles.labelInactive,
-          ]}
+            <Animated.View style={{ opacity: activeOpacity }}>
+              <Ionicons
+                name={config.activeIcon}
+                size={21}
+                color={colors.primary}
+              />
+            </Animated.View>
+          </Animated.View>
+
+          {badge > 0 ? (
+            <View
+              style={[
+                styles.badge,
+                {
+                  backgroundColor: colors.danger,
+                  borderColor: colors.surface,
+                },
+              ]}
+            >
+              <AppText style={styles.badgeText}>
+                {badge > 9 ? '9+' : badge}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+
+        <Animated.View
+          style={{
+            opacity: labelOpacity,
+            transform: [{ translateY: labelTranslateY }],
+          }}
         >
-          {config.label}
-        </AppText>
+          <AppText
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={[
+              styles.label,
+              {
+                color: active ? colors.primary : colors.muted,
+              },
+              active ? styles.labelActive : styles.labelInactive,
+            ]}
+          >
+            {config.label}
+          </AppText>
+        </Animated.View>
       </Animated.View>
     </Pressable>
   );
 }
 
 // ------------------------------------------
-// SLIDING GLASS PILL
+// SLIDING LIQUID PILL + TOP INDICATOR
 // ------------------------------------------
 
 function SlidingPill({ activeIndex, tabWidth, colors }) {
   const translateX = useRef(new Animated.Value(0)).current;
-  const pillScale = useRef(new Animated.Value(1)).current;
+  const pillScaleX = useRef(new Animated.Value(1)).current;
+  const pillScaleY = useRef(new Animated.Value(1)).current;
   const pillOpacity = useRef(new Animated.Value(0)).current;
+  const lastIndex = useRef(activeIndex);
   const initialized = useRef(false);
-  const pillWidth = Math.max(0, Math.min(PILL_WIDTH, tabWidth - 8));
+
+  const pillWidth = Math.max(0, Math.min(MAX_PILL_WIDTH, tabWidth - 8));
 
   useEffect(() => {
     if (tabWidth <= 0 || activeIndex < 0) return;
@@ -205,56 +229,96 @@ function SlidingPill({ activeIndex, tabWidth, colors }) {
     if (!initialized.current) {
       translateX.setValue(targetX);
       pillOpacity.setValue(1);
+      lastIndex.current = activeIndex;
       initialized.current = true;
       return;
     }
 
-    // Smooth glide + micro squash-stretch
+    const distance = Math.abs(activeIndex - lastIndex.current);
+    lastIndex.current = activeIndex;
+
+    // Distance-aware liquid stretch: bigger jump = smoother elastic stretch
+    const stretchX = Math.min(1 + distance * 0.06, 1.24);
+    const squashY = Math.max(1 - distance * 0.03, 0.9);
+
     Animated.parallel([
       Animated.spring(translateX, {
         toValue: targetX,
-        damping: 24,
-        stiffness: 180,
-        mass: 0.55,
+        damping: 21,
+        stiffness: 200,
+        mass: 0.52,
         useNativeDriver: true,
       }),
       Animated.sequence([
-        Animated.timing(pillScale, {
-          toValue: 0.94,
-          duration: 110,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.spring(pillScale, {
-          toValue: 1,
-          damping: 14,
-          stiffness: 200,
-          useNativeDriver: true,
-        }),
+        Animated.parallel([
+          Animated.timing(pillScaleX, {
+            toValue: stretchX,
+            duration: 100,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(pillScaleY, {
+            toValue: squashY,
+            duration: 100,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.parallel([
+          Animated.spring(pillScaleX, {
+            toValue: 1,
+            damping: 14,
+            stiffness: 230,
+            useNativeDriver: true,
+          }),
+          Animated.spring(pillScaleY, {
+            toValue: 1,
+            damping: 14,
+            stiffness: 230,
+            useNativeDriver: true,
+          }),
+        ]),
       ]),
-      Animated.timing(pillOpacity, {
-        toValue: 1,
-        duration: 180,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
     ]).start();
-  }, [activeIndex, pillWidth, tabWidth, translateX, pillScale, pillOpacity]);
+  }, [
+    activeIndex,
+    pillWidth,
+    tabWidth,
+    translateX,
+    pillScaleX,
+    pillScaleY,
+    pillOpacity,
+  ]);
 
   return (
     <Animated.View
       pointerEvents="none"
       style={[
-        styles.slidingPill,
+        styles.slidingPillContainer,
         {
-          backgroundColor: colors.primaryLight,
-          borderColor: colors.primaryBorder,
-          opacity: pillOpacity,
           width: pillWidth,
-          transform: [{ translateX }, { scale: pillScale }],
+          opacity: pillOpacity,
+          transform: [
+            { translateX },
+            { scaleX: pillScaleX },
+            { scaleY: pillScaleY },
+          ],
         },
       ]}
-    />
+    >
+      <View
+        style={[
+          styles.slidingPill,
+          {
+            backgroundColor: colors.primaryLight,
+            borderColor: colors.primaryBorder,
+          },
+        ]}
+      />
+      <View
+        style={[styles.topIndicator, { backgroundColor: colors.primary }]}
+      />
+    </Animated.View>
   );
 }
 
@@ -264,9 +328,8 @@ function SlidingPill({ activeIndex, tabWidth, colors }) {
 
 export default function BottomTabBar({ state, navigation }) {
   const insets = useSafeAreaInsets();
-
   const { badgeCount, fetchActiveOrdersCount } = useOrderBadge();
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
 
   const [barWidth, setBarWidth] = useState(0);
 
@@ -308,13 +371,11 @@ export default function BottomTabBar({ state, navigation }) {
 
   const handlePress = route => {
     if (!route) return;
-
     const event = navigation.emit({
       type: 'tabPress',
       target: route.key,
       canPreventDefault: true,
     });
-
     if (
       state.routes[state.index]?.key !== route.key &&
       !event.defaultPrevented
@@ -334,8 +395,8 @@ export default function BottomTabBar({ state, navigation }) {
         styles.wrapper,
         {
           bottom: Math.max(insets.bottom, 12),
-          backgroundColor: colors.surface,
-          shadowColor: colors.shadowColor,
+          shadowColor: isDark ? '#000000' : colors.shadowColor,
+          shadowOpacity: isDark ? 0.38 : 0.11,
         },
       ]}
     >
@@ -344,35 +405,33 @@ export default function BottomTabBar({ state, navigation }) {
           styles.barSurface,
           {
             backgroundColor: colors.surface,
-            borderColor: colors.border,
+            borderColor: colors.borderLight || colors.border,
           },
         ]}
       >
-        <View style={styles.navContent}>
-          <View
-            style={styles.navInner}
-            onLayout={e => setBarWidth(e.nativeEvent.layout.width)}
-          >
-            {activeIndex >= 0 && tabWidth > 0 && (
-              <SlidingPill
-                activeIndex={activeIndex}
-                tabWidth={tabWidth}
-                colors={colors}
-              />
-            )}
+        <View
+          style={styles.navInner}
+          onLayout={e => setBarWidth(e.nativeEvent.layout.width)}
+        >
+          {activeIndex >= 0 && tabWidth > 0 && (
+            <SlidingPill
+              activeIndex={activeIndex}
+              tabWidth={tabWidth}
+              colors={colors}
+            />
+          )}
 
-            {tabList.map(({ key, route }) => (
-              <TabItem
-                key={key}
-                route={route}
-                active={state.routes[state.index]?.key === route.key}
-                onPress={() => handlePress(route)}
-                onLongPress={() => handleLongPress(route)}
-                badge={key === 'orders' ? badgeCount : 0}
-                colors={colors}
-              />
-            ))}
-          </View>
+          {tabList.map(({ key, route }) => (
+            <TabItem
+              key={key}
+              route={route}
+              active={state.routes[state.index]?.key === route.key}
+              onPress={() => handlePress(route)}
+              onLongPress={() => handleLongPress(route)}
+              badge={key === 'orders' ? badgeCount : 0}
+              colors={colors}
+            />
+          ))}
         </View>
       </View>
     </View>
@@ -389,23 +448,18 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     zIndex: 100,
-    borderRadius: 24,
-    shadowOpacity: 0.1,
-    shadowOffset: { width: 0, height: 5 },
-    shadowRadius: 12,
-    elevation: 6,
+    borderRadius: 28,
+    shadowOffset: { width: 0, height: 10 },
+    shadowRadius: 22,
+    elevation: 12,
   },
 
   barSurface: {
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-
-  navContent: {
-    height: 68,
+    height: BAR_HEIGHT,
+    borderRadius: 28,
+    borderWidth: 1,
     paddingHorizontal: 6,
+    overflow: 'hidden',
   },
 
   navInner: {
@@ -416,14 +470,28 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
 
-  slidingPill: {
+  slidingPillContainer: {
     position: 'absolute',
-    top: 14,
+    top: (BAR_HEIGHT - PILL_HEIGHT) / 2,
     left: 0,
-    width: PILL_WIDTH,
     height: PILL_HEIGHT,
-    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  slidingPill: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+
+  topIndicator: {
+    position: 'absolute',
+    top: -8,
+    width: 20,
+    height: 3.5,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
   },
 
   tabButton: {
@@ -435,37 +503,45 @@ const styles = StyleSheet.create({
   },
 
   tabContent: {
-    width: '100%',
-    height: 60,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  iconWrapper: {
     position: 'relative',
+    width: 28,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   iconStack: {
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   inactiveIcon: {
     position: 'absolute',
   },
 
   label: {
     fontSize: 10,
-    marginTop: 4,
+    marginTop: 2,
     letterSpacing: 0.15,
   },
+
   labelActive: {
     fontWeight: '800',
   },
+
   labelInactive: {
     fontWeight: '500',
   },
 
   badge: {
     position: 'absolute',
-    top: 4,
-    right: 6,
+    top: -3,
+    right: -6,
     minWidth: 16,
     height: 16,
     borderRadius: 8,
@@ -473,12 +549,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
 
   badgeText: {
     color: '#FFFFFF',
-    fontSize: 8,
+    fontSize: 8.5,
     fontWeight: '800',
+    includeFontPadding: false,
   },
 });

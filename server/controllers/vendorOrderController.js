@@ -154,7 +154,7 @@ export const acceptVendorOrder = asyncHandler(async (req, res) => {
           ],
         },
         { $set: { status: "preparing", "timeline.preparationStartedAt": now } },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
   if (!order) {
     const current = await Order.findOne({
@@ -220,7 +220,7 @@ export const rejectVendorOrder = asyncHandler(async (req, res) => {
     : await Order.findOneAndUpdate(
         { _id: req.params.orderId, vendor: req.vendor._id, status: "placed" },
         { $set: { status: "rejected", cancellation } },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
   if (!order) {
     const current = await Order.findOne({

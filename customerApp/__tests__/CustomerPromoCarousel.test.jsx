@@ -129,7 +129,7 @@ describe('CustomerPromoCarousel', () => {
   });
 
   it.each([4, 5])(
-    'keeps %i backend banners in order and advances after four seconds',
+    'keeps %i backend banners in order and advances after 4.2 seconds',
     async count => {
       const banners = makeBanners(count);
       const renderer = await mountCarousel(banners);
@@ -148,7 +148,7 @@ describe('CustomerPromoCarousel', () => {
       }
 
       await act(async () => {
-        jest.advanceTimersByTime(3999);
+        jest.advanceTimersByTime(4199);
       });
       expect(mockScrollToOffset).not.toHaveBeenCalled();
 
@@ -201,7 +201,7 @@ describe('CustomerPromoCarousel', () => {
       });
     });
     await act(async () => {
-      jest.advanceTimersByTime(4000);
+      jest.advanceTimersByTime(4200);
     });
     expect(mockScrollToOffset).toHaveBeenLastCalledWith({
       offset: 4 * 328,
@@ -225,7 +225,7 @@ describe('CustomerPromoCarousel', () => {
     await act(async () => renderer.unmount());
   });
 
-  it('pauses during a manual swipe and resumes the four-second interval after settling', async () => {
+  it('pauses during a manual swipe and resumes the 4.2-second interval after settling', async () => {
     const renderer = await mountCarousel(makeBanners(3));
     mockScrollToOffset.mockClear();
 
@@ -254,7 +254,7 @@ describe('CustomerPromoCarousel', () => {
     ).toBe(true);
 
     await act(async () => {
-      jest.advanceTimersByTime(3999);
+      jest.advanceTimersByTime(4199);
     });
     expect(mockScrollToOffset).not.toHaveBeenCalled();
     await act(async () => {

@@ -78,6 +78,10 @@ const restaurantBookingSchema = new mongoose.Schema(
       bookingFeePaise: { type: Number, required: true, min: 0 },
       currency: { type: String, enum: ["INR"], default: "INR" },
     },
+    financialSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     decidedAt: { type: Date, default: null },
     decisionNote: { type: String, trim: true, maxlength: 500, default: "" },
   },

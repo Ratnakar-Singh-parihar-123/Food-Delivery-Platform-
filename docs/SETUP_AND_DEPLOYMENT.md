@@ -17,7 +17,7 @@ Use the Node version required by each app manifest. Install dependencies separat
    ```
 
 4. The default HTTP port is `9000`; API prefix is `/api/2026`. Health check: `GET /api/2026/health`.
-5. Backend environment variable names include: `PORT`, `MONGODB_URI`, `CLIENT_URL`, role-specific `JWT_*_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, Firebase Admin fields, `GOOGLE_MAPS_API_KEY`, SMTP fields, Twilio fields, and `NODE_ENV`. Values must remain private.
+5. Backend environment variable names include: `PORT`, `MONGODB_URI`, `CLIENT_URL`, role-specific `JWT_*_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, Firebase Admin fields, `ROUTING_PROVIDER=google`, `GOOGLE_MAPS_API_KEY`, SMTP fields, Twilio fields, and `NODE_ENV`. Values must remain private.
 
 ### Local MongoDB replica set for integration testing
 

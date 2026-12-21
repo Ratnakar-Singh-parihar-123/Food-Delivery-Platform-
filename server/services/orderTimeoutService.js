@@ -44,7 +44,7 @@ export const processExpiredVendorOrders = async () => {
               vendorAcceptanceDeadlineAt: { $lte: now },
             },
             { $set: { status: "cancelled", cancellation } },
-            { new: true, runValidators: true },
+            { returnDocument: "after", runValidators: true },
           );
       if (!order) continue;
 

@@ -57,6 +57,11 @@ export const getVendorRegistrationFeeStatus = async (vendor) => {
   return {
     required: true,
     amountPaise: config.amountPaise,
+    availablePaymentMethods:
+      isRazorpayConfigured() &&
+      (config.supportedPaymentMethods || ["razorpay"]).includes("razorpay")
+        ? ["razorpay"]
+        : [],
     status:
       vendor.registrationFeeStatus === "verified"
         ? "verified"
@@ -86,10 +91,22 @@ export const createVendorRegistrationFeeOrder = async ({
   if (!feeStatus.required) {
     return { vendor, feeStatus, payment: null, alreadySubmitted: false };
   }
+  const configuration = feeStatus.configuration;
+  const razorpayAllowed =
+    (configuration?.supportedPaymentMethods || ["razorpay"]).includes(
+      "razorpay",
+    ) &&
+    (isRazorpayConfigured() || Boolean(provider));
   if (paymentMethod === "upi") {
     throw new ApiError(
       400,
-      "UPI QR display is available, but only Razorpay verification can confirm the fee",
+      "UPI payment verification is not supported; select Razorpay",
+    );
+  }
+  if (paymentMethod !== "razorpay" || !razorpayAllowed) {
+    throw new ApiError(
+      503,
+      "No verified registration payment method is currently available",
     );
   }
 
@@ -186,7 +203,6 @@ export const verifyVendorRegistrationFeePayment = async ({
     vendorId,
   });
   if (!payment) throw new ApiError(404, "Registration fee payment not found");
-  if (payment.status === "verified") return payment;
   if (
     !razorpayOrderId ||
     !razorpayPaymentId ||
@@ -205,6 +221,15 @@ export const verifyVendorRegistrationFeePayment = async ({
     razorpaySignature !== expected
   ) {
     throw new ApiError(400, "Invalid registration fee payment signature");
+  }
+  if (payment.status === "verified") {
+    if (
+      payment.providerPaymentId &&
+      payment.providerPaymentId !== razorpayPaymentId
+    ) {
+      throw new ApiError(409, "A different Razorpay payment was already verified");
+    }
+    if (payment.providerPaymentId === razorpayPaymentId) return payment;
   }
   if (!provider && !isRazorpayConfigured()) {
     throw new ApiError(503, "Razorpay is not configured");
@@ -300,7 +325,9 @@ export const failRegistrationFeePaymentFromProvider = async (
     {
       $set: {
         status: "failed",
-        providerPaymentId: paymentEntity.id || "",
+        ...(paymentEntity.id
+          ? { providerPaymentId: paymentEntity.id }
+          : {}),
         failureReason:
           paymentEntity.error_description ||
           paymentEntity.error_reason ||
