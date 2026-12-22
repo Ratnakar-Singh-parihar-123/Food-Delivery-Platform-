@@ -45,6 +45,28 @@ source.
 
 `BANK_DETAILS_ENCRYPTION_KEY` must be exactly 64 hexadecimal characters when encryption migration is applied.
 
+## Banner image storage
+
+| Variable | Required when | Purpose |
+|---|---|---|
+| `BANNER_STORAGE_DRIVER` | Always in production | `local` for a mounted persistent disk or `s3` for S3-compatible object storage. Development defaults to local. |
+| `BANNER_STORAGE_DIR` | Production local storage | Absolute path to the persistent disk mount's banner directory. |
+| `BANNER_PUBLIC_URL_BASE` | Production; optional in development | Public backend origin for local files or public CDN/object URL prefix for S3. Do not include `/api/2026`. |
+| `BANNER_S3_BUCKET` | S3 storage | Bucket name. |
+| `BANNER_S3_REGION` or `AWS_REGION` | S3 storage | Bucket region. |
+| `BANNER_S3_ENDPOINT` | S3-compatible services other than AWS | Provider endpoint. |
+| `BANNER_S3_FORCE_PATH_STYLE` | Optional | Set to `true` for providers requiring path-style addressing. |
+| `BANNER_S3_ACCESS_KEY_ID`, `BANNER_S3_SECRET_ACCESS_KEY` | Optional pair | Explicit object-store credentials; omit both to use the AWS SDK credential provider chain. |
+
+Development uses the existing `server/uploads/banners` directory by default.
+Production refuses to start without an explicit storage driver and its required
+durable-storage configuration; it never falls back to container-local disk.
+For local production storage, mount the persistent disk at `BANNER_STORAGE_DIR`
+and set `BANNER_PUBLIC_URL_BASE` to the public backend origin. For S3, configure
+a public-read/CDN URL in `BANNER_PUBLIC_URL_BASE`; keep the bucket credentials
+in the deployment's secret store. Existing relative `/uploads/banners/...`
+records remain supported for legacy images.
+
 ## Optional behavior
 
 `MAX_FILE_SIZE` overrides the Multer upload size default. `SHOW_TEST_OTP` enables development OTP display only outside production and only in development. `TIFFIN_DISCOVERY_MAX_RADIUS_KM` caps discovery radius. `TIFFIN_DISCOVERY_DIAGNOSTICS` enables optional production-safe diagnostics.

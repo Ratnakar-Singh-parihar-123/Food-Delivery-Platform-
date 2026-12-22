@@ -32,20 +32,15 @@ import {
   toLocalDateTimeInput,
   toUtcIsoFromLocalDateTime,
 } from "../../src/utils/bannerSchedule";
+import { resolveBannerImageUrl } from "../../src/utils/bannerImageUrl";
+import { API_BASE_URL } from "../../src/config/serverUrls";
 import {
   AdminPageHeader,
   fmBtnPrimary,
-  fmBtnSecondary,
-  AdminSearchInput,
-  AdminErrorBanner,
-  AdminLoadingState,
-  AdminEmptyState,
-  AdminTableWrapper,
-  AdminModal,
   AdminConfirmDialog,
 } from "../components/ui/AdminUI";
 
-const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
+const API_ORIGIN = new URL(API_BASE_URL).origin;
 
 const initialForm = {
   title: "",
@@ -80,6 +75,8 @@ export default function AdminBanners() {
 
   const [preview, setPreview] = useState("");
 
+  const [filterSearch, setFilterSearch] = useState(search);
+
   const [loading, setLoading] = useState(true);
 
   const [saving, setSaving] = useState(false);
@@ -111,8 +108,33 @@ export default function AdminBanners() {
   };
 
   useEffect(() => {
-    loadBanners();
-  }, [filter]);
+    let active = true;
+    getAdminBanners({ target: filter, search: filterSearch })
+      .then((response) => {
+        if (active) {
+          setBanners(response?.data?.banners || []);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setError(getApiError(error, "Unable to load banners"));
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [filter, filterSearch]);
+
+  useEffect(() => {
+    if (!preview.startsWith("blob:")) return undefined;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
 
   /* ==========================================
      FORM
@@ -135,6 +157,17 @@ export default function AdminBanners() {
     setFile(selected);
 
     setPreview(URL.createObjectURL(selected));
+  };
+
+  const handleFilterChange = (target) => {
+    setError("");
+    if (target === filter) {
+      loadBanners();
+      return;
+    }
+    setLoading(true);
+    setFilterSearch(search);
+    setFilter(target);
   };
 
   const openCreate = () => {
@@ -170,7 +203,7 @@ export default function AdminBanners() {
 
     setFile(null);
 
-    setPreview(banner.image ? `${API_ORIGIN}${banner.image}` : "");
+    setPreview(resolveBannerImageUrl(banner.image, API_ORIGIN));
 
     setModalOpen(true);
   };
@@ -277,16 +310,6 @@ export default function AdminBanners() {
     }
   };
 
-  // Helper to get display label for target
-  const getTargetLabel = (target) => {
-    const map = {
-      customer: "Customer App",
-      rider: "Rider App",
-      tiffin: "Tiffin House",
-    };
-    return map[target] || target;
-  };
-
   return (
     <div className="mx-auto max-w-[1600px] space-y-5">
       <AdminPageHeader
@@ -309,14 +332,14 @@ export default function AdminBanners() {
           active={filter === "customer"}
           icon={Smartphone}
           label="Customer App"
-          onClick={() => setFilter("customer")}
+          onClick={() => handleFilterChange("customer")}
         />
 
         <TabButton
           active={filter === "rider"}
           icon={Bike}
           label="Rider App"
-          onClick={() => setFilter("rider")}
+          onClick={() => handleFilterChange("rider")}
         />
 
         {/* NEW TAB for Tiffin House */}
@@ -324,7 +347,7 @@ export default function AdminBanners() {
           active={filter === "tiffin"}
           icon={Utensils}
           label="Tiffin House"
-          onClick={() => setFilter("tiffin")}
+          onClick={() => handleFilterChange("tiffin")}
         />
       </div>
 
@@ -440,7 +463,7 @@ function BannerCard({ banner, onEdit, onDelete, onToggle }) {
     <div className="overflow-hidden rounded-[24px] border border-gray-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
       <div className="relative aspect-[16/7] overflow-hidden bg-gray-100">
         <img
-          src={`${API_ORIGIN}${banner.image}`}
+          src={resolveBannerImageUrl(banner.image, API_ORIGIN)}
           alt={banner.title}
           className="object-cover w-full h-full"
         />

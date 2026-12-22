@@ -86,6 +86,11 @@ import {
   getRedisCacheStatus,
 } from "./services/redisCache.js";
 import { uploadsDirectory } from "./utils/uploadPaths.js";
+import {
+  defaultBannerStorageDirectory,
+  localBannerStorageDirectory,
+  bannerStorageConfig,
+} from "./services/bannerStorage.js";
 
 const app = express();
 const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
@@ -257,6 +262,14 @@ app.use("/api", apiLimiter);
 app.use("/uploads/vendors/documents", (req, res) => {
   res.sendStatus(404);
 });
+app.use(
+  "/uploads/banners",
+  express.static(
+    bannerStorageConfig.driver === "local"
+      ? localBannerStorageDirectory
+      : defaultBannerStorageDirectory,
+  ),
+);
 app.use("/uploads", express.static(uploadsDirectory));
 
 /* =================================================

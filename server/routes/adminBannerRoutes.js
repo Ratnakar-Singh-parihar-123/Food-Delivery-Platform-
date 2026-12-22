@@ -11,7 +11,10 @@ import {
 
 import { protectAdmin } from "../middleware/adminAuth.js";
 
-import { uploadBannerImage } from "../middleware/bannerUpload.js";
+import {
+  uploadBannerImage,
+  validateBannerImage,
+} from "../middleware/bannerUpload.js";
 
 const router = express.Router();
 
@@ -19,11 +22,16 @@ router.use(protectAdmin);
 
 router.get("/", getAllBanners);
 
-router.post("/", uploadBannerImage, createBanner);
+router.post("/", uploadBannerImage, validateBannerImage, createBanner);
 
 router.get("/:bannerId", getBannerById);
 
-router.patch("/:bannerId", uploadBannerImage, updateBanner);
+router.patch(
+  "/:bannerId",
+  uploadBannerImage,
+  validateBannerImage,
+  updateBanner,
+);
 
 router.patch("/:bannerId/toggle", toggleBannerStatus);
 

@@ -46,6 +46,7 @@ api.interceptors.response.use(
 );
 
 export const tiffinHouseApi = {
+  getBanners: () => api.get('/banners/tiffin'),
   sendOtp: phone => api.post('/house/tiffin/send-otp', { phone }),
   resendOtp: phone => api.post('/house/tiffin/resend-otp', { phone }),
   verifyOtp: (phone, otp) =>

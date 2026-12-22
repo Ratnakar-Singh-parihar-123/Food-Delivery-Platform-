@@ -419,34 +419,33 @@
 //   });
 // });
 
-import fs from "fs";
-
 import Banner from "../models/banner.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
-import { resolveUploadPath } from "../utils/uploadPaths.js";
+import { bannerStorage } from "../services/bannerStorage.js";
 import {
   buildActiveBannerQuery,
   parseBannerDateTime,
 } from "../utils/bannerSchedule.js";
 
-/* =====================================================
-   DELETE FILE HELPER
-===================================================== */
-
-const deleteBannerFile = (imagePath) => {
-  if (!imagePath) return;
-
-  const absolutePath = resolveUploadPath(imagePath);
-  if (!absolutePath) {
-    console.warn("Skipping banner image deletion outside the uploads directory.");
-    return;
+const cleanupBannerImage = async (imageUrl, context) => {
+  try {
+    await bannerStorage.delete(imageUrl);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        event: "banner_image_cleanup_failed",
+        context,
+        errorName: error.name || "Error",
+        errorCode: error.code || null,
+        message: error.message,
+      }),
+    );
+    return error;
   }
-
-  if (fs.existsSync(absolutePath)) {
-    fs.unlinkSync(absolutePath);
-  }
+  return null;
 };
 
 /* =====================================================
@@ -485,7 +484,6 @@ export const createBanner = asyncHandler(async (req, res) => {
   const parsedStartAt = parseBannerDateTime(startAt);
   const parsedEndAt = parseBannerDateTime(endAt);
   if (parsedStartAt === undefined || parsedEndAt === undefined) {
-    deleteBannerFile(`/uploads/banners/${req.file.filename}`);
     throw new ApiError(
       400,
       "Start and end dates must be valid date/time values",
@@ -493,41 +491,34 @@ export const createBanner = asyncHandler(async (req, res) => {
   }
 
   if (parsedStartAt && parsedEndAt && parsedEndAt <= parsedStartAt) {
-    deleteBannerFile(`/uploads/banners/${req.file.filename}`);
-
     throw new ApiError(400, "End date must be after start date");
   }
 
-  const banner = await Banner.create({
-    title: title.trim(),
-
-    subtitle: subtitle?.trim() || "",
-
-    image: `/uploads/banners/${req.file.filename}`,
-
-    target,
-
-    type: type || "general",
-
-    action: {
-      label: actionLabel?.trim() || "",
-      url: actionUrl?.trim() || "",
-    },
-
-    vendor: vendor || null,
-
-    couponCode: couponCode?.trim() || "",
-
-    sortOrder: Number(sortOrder || 0),
-
-    isActive: isActive === undefined ? true : String(isActive) === "true",
-
-    startAt: parsedStartAt,
-
-    endAt: parsedEndAt,
-
-    createdBy: req.admin._id,
-  });
+  const image = await bannerStorage.save(req.file);
+  let banner;
+  try {
+    banner = await Banner.create({
+      title: title.trim(),
+      subtitle: subtitle?.trim() || "",
+      image,
+      target,
+      type: type || "general",
+      action: {
+        label: actionLabel?.trim() || "",
+        url: actionUrl?.trim() || "",
+      },
+      vendor: vendor || null,
+      couponCode: couponCode?.trim() || "",
+      sortOrder: Number(sortOrder || 0),
+      isActive: isActive === undefined ? true : String(isActive) === "true",
+      startAt: parsedStartAt,
+      endAt: parsedEndAt,
+      createdBy: req.admin._id,
+    });
+  } catch (error) {
+    await cleanupBannerImage(image, "create_rollback");
+    throw error;
+  }
 
   return res.status(201).json({
     success: true,
@@ -642,10 +633,6 @@ export const updateBanner = asyncHandler(async (req, res) => {
   const banner = await Banner.findById(req.params.bannerId);
 
   if (!banner) {
-    if (req.file) {
-      deleteBannerFile(`/uploads/banners/${req.file.filename}`);
-    }
-
     throw new ApiError(404, "Banner not found");
   }
 
@@ -678,9 +665,6 @@ export const updateBanner = asyncHandler(async (req, res) => {
   const newEnd = endAt !== undefined ? parseBannerDateTime(endAt) : banner.endAt;
 
   if (newStart === undefined || newEnd === undefined) {
-    if (req.file) {
-      deleteBannerFile(`/uploads/banners/${req.file.filename}`);
-    }
     throw new ApiError(
       400,
       "Start and end dates must be valid date/time values",
@@ -688,10 +672,6 @@ export const updateBanner = asyncHandler(async (req, res) => {
   }
 
   if (newStart && newEnd && newEnd <= newStart) {
-    if (req.file) {
-      deleteBannerFile(`/uploads/banners/${req.file.filename}`);
-    }
-
     throw new ApiError(400, "End date must be after start date");
   }
 
@@ -743,15 +723,26 @@ export const updateBanner = asyncHandler(async (req, res) => {
     banner.endAt = newEnd;
   }
 
-  if (req.file) {
-    deleteBannerFile(banner.image);
+  const previousImage = banner.image;
+  let replacementImage;
+  try {
+    if (req.file) {
+      replacementImage = await bannerStorage.save(req.file);
+      banner.image = replacementImage;
+    }
 
-    banner.image = `/uploads/banners/${req.file.filename}`;
+    banner.updatedBy = req.admin._id;
+    await banner.save();
+  } catch (error) {
+    if (replacementImage) {
+      await cleanupBannerImage(replacementImage, "update_rollback");
+    }
+    throw error;
   }
 
-  banner.updatedBy = req.admin._id;
-
-  await banner.save();
+  if (replacementImage) {
+    await cleanupBannerImage(previousImage, "replace_after_commit");
+  }
 
   return res.status(200).json({
     success: true,
@@ -802,9 +793,20 @@ export const deleteBanner = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Banner not found");
   }
 
-  deleteBannerFile(banner.image);
-
   await banner.deleteOne();
+
+  const cleanupError = await cleanupBannerImage(
+    banner.image,
+    "delete_after_commit",
+  );
+  if (cleanupError) {
+    throw new ApiError(
+      500,
+      "Banner was deleted, but its image could not be removed from storage.",
+      [],
+      "BANNER_IMAGE_CLEANUP_FAILED",
+    );
+  }
 
   return res.status(200).json({
     success: true,

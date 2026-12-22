@@ -21,8 +21,12 @@ import Ionicons from '@react-native-vector-icons/ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import { COLORS } from '../../constants/colors';
 import { getUserData } from '../../utils/storage';
-import { tiffinHouseApi } from '../../api/tiffinHouseApi';
+import {
+  API_BASE_URL,
+  tiffinHouseApi,
+} from '../../api/tiffinHouseApi';
 import { getDiscoveryReadinessPresentation } from '../../utils/discoveryReadiness';
+import { resolveBannerImageUrl } from '../../utils/bannerImageUrl';
 
 const { width } = Dimensions.get('window');
 
@@ -107,7 +111,7 @@ const HomeScreen = ({ navigation }) => {
   const [isOnline, setIsOnline] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [banner] = useState(null);
+  const [banner, setBanner] = useState(null);
   const [newOrders, setNewOrders] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [stats, setStats] = useState([]);
@@ -124,12 +128,17 @@ const HomeScreen = ({ navigation }) => {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [userData, dashboardResponse] = await Promise.all([
+      const [userData, dashboardResponse, bannersResponse] = await Promise.all([
         getUserData(),
         tiffinHouseApi.getDashboard().catch(() => ({ data: { data: {} } })),
+        tiffinHouseApi.getBanners().catch(error => {
+          console.error('Unable to load Tiffin House banners:', error.message);
+          return null;
+        }),
       ]);
 
       const dashboard = dashboardResponse?.data?.data || {};
+      setBanner(bannersResponse?.data?.data?.banners?.[0] || null);
       const statsData = dashboard.stats || {};
       const user = userData || {};
       const nextProfileName =
@@ -335,7 +344,12 @@ const HomeScreen = ({ navigation }) => {
         ]}
         onPress={() => Alert.alert('Offer', 'Banner action is coming soon.')}
       >
-        <Image source={{ uri: banner.image }} style={styles.bannerImage} />
+        <Image
+          source={{
+            uri: resolveBannerImageUrl(banner.image, API_BASE_URL),
+          }}
+          style={styles.bannerImage}
+        />
         <LinearGradient
           colors={['transparent', 'rgba(0,0,0,0.7)']}
           style={styles.bannerGradient}
