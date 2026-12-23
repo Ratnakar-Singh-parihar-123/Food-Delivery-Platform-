@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { ApiError } from "../utils/ApiError.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,81 +24,123 @@ const baseUploads = path.join(__dirname, "..", "uploads");
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 });
 
-// ─── Admin profile upload ──────────────────────────────
-const adminStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(baseUploads, "admin"));
+const uploadStorage = createUploadStorage();
+const createSharedStorage = prefixResolver => ({
+  _handleFile: async (req, file, cb) => {
+    const chunks = [];
+    file.stream.on("data", chunk => chunks.push(chunk));
+    file.stream.on("error", cb);
+    file.stream.on("end", async () => {
+      try {
+        const saved = await uploadStorage.save(
+          {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer: Buffer.concat(chunks),
+          },
+          prefixResolver(file),
+        );
+        cb(null, {
+          filename: path.basename(saved.key),
+          path: saved.path,
+          url: saved.url,
+          key: saved.key,
+          size: Buffer.concat(chunks).length,
+        });
+      } catch (error) {
+        cb(error);
+      }
+    });
   },
-  filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname).toLowerCase();
-    const uniqueName =
-      `admin-${req.admin?._id || "profile"}-` +
-      `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
-    cb(null, uniqueName);
+  _removeFile: async (req, file, cb) => {
+    try {
+      await uploadStorage.delete(file.url || file.key);
+      cb(null);
+    } catch (error) {
+      cb(error);
+    }
   },
 });
+
+// ─── Admin profile upload ──────────────────────────────
+const adminStorage = createSharedStorage(() => "admin");
 
 // ─── Menu item upload ──────────────────────────────────
-const menuStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(baseUploads, "vendors/menu"));
-  },
-  filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `menu-${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
-    cb(null, uniqueName);
-  },
-});
+const menuStorage = createSharedStorage(() => "vendors/menu");
 
 // ─── Predefined icons (admin managed) ──────────────────
-const iconStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(baseUploads, "icons"));
-  },
-  filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `icon-${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
-    cb(null, uniqueName);
-  },
-});
+const iconStorage = createSharedStorage(() => "icons");
 
 // ─── Category icons (vendor uploaded) ──────────────────
-const categoryIconStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(baseUploads, "categories"));
-  },
-  filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `category-${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
-    cb(null, uniqueName);
-  },
-});
+const categoryIconStorage = createSharedStorage(() => "categories");
 
-// ─── Generic upload (for rider documents, etc.) ─────────
-const genericStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    let folder = "users";
-    if (req.user?.type === "rider") folder = "riders";
-    else if (req.user?.type === "vendor") folder = "vendors";
-    else if (req.user?.type === "admin") folder = "admin";
-    if (file.fieldname === "document") folder = "documents";
-    const fullPath = path.join(baseUploads, folder);
-    if (!fs.existsSync(fullPath)) fs.mkdirSync(fullPath, { recursive: true });
-    cb(null, fullPath);
+const genericStorage = {
+  _handleFile: async (req, file, cb) => {
+    const chunks = [];
+    file.stream.on("data", (chunk) => chunks.push(chunk));
+    file.stream.on("error", cb);
+    file.stream.on("end", async () => {
+      try {
+        const typePrefix =
+          file.fieldname === "document"
+            ? "private/rider-documents"
+            : req.user?.type === "rider"
+              ? "private/riders"
+              : req.user?.type === "vendor"
+                ? "vendors"
+                : req.user?.type === "admin"
+                  ? "admin"
+                  : "users";
+        const saved = await uploadStorage.save(
+          {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer: Buffer.concat(chunks),
+          },
+          typePrefix,
+        );
+        cb(null, {
+          filename: path.basename(saved.key),
+          path: saved.path,
+          url: saved.url,
+          key: saved.key,
+          size: Buffer.concat(chunks).length,
+        });
+      } catch (error) {
+        cb(error);
+      }
+    });
   },
-  filename: (req, file, cb) => {
-    const unique = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    const ext = path.extname(file.originalname);
-    cb(null, `${file.fieldname}-${unique}${ext}`);
+  _removeFile: async (req, file, cb) => {
+    try {
+      await uploadStorage.delete(file.url || file.key);
+      cb(null);
+    } catch (error) {
+      cb(error);
+    }
   },
-});
+};
 
 // ─── File filter ──────────────────────────────────────
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+  const allowedTypes =
+    file.fieldname === "document"
+      ? [
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "application/pdf",
+        ]
+      : ["image/jpeg", "image/jpg", "image/png", "image/webp"];
   if (!allowedTypes.includes(file.mimetype)) {
     return cb(
-      new ApiError(400, "Only JPG, JPEG, PNG and WEBP images are allowed"),
+      new ApiError(
+        400,
+        file.fieldname === "document"
+          ? "Only JPG, JPEG, PNG, WEBP and PDF files are allowed"
+          : "Only JPG, JPEG, PNG and WEBP images are allowed",
+      ),
       false,
     );
   }

@@ -518,6 +518,21 @@ export const getRiderByIdApi = async (riderId) => {
   return response.data;
 };
 
+export const verifyRiderDocumentApi = async (riderId, documentId) => {
+  const response = await api.patch(
+    `/admin/riders/${riderId}/documents/${documentId}/verify`,
+  );
+  return response.data;
+};
+
+export const rejectRiderDocumentApi = async (riderId, documentId, reason) => {
+  const response = await api.patch(
+    `/admin/riders/${riderId}/documents/${documentId}/reject`,
+    { reason },
+  );
+  return response.data;
+};
+
 export const createRiderByAdminApi = async (formData) => {
   const response = await api.post("/admin/riders", formData);
   return response.data;

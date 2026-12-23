@@ -21,14 +21,31 @@ const riderDocumentSchema = new mongoose.Schema(
       required: true,
     },
     fileUrl: { type: String, required: true },
+    fileKey: { type: String, default: "", select: false },
     status: {
       type: String,
-      enum: ["pending", "verified", "rejected"],
+      enum: ["pending", "verified", "rejected", "approved"],
       default: "pending",
     },
     rejectionReason: String,
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Admin" },
     verifiedAt: Date,
+    verificationHistory: [
+      {
+        status: {
+          type: String,
+          enum: ["pending", "verified", "rejected", "approved"],
+          required: true,
+        },
+        reason: { type: String, default: "" },
+        adminId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Admin",
+          default: null,
+        },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true },
 );

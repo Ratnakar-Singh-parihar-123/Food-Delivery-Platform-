@@ -9,6 +9,9 @@ import Delivery from "../models/Delivery.js";
 import Customer from "../models/customer.js";
 import Vendor from "../models/vendor.js";
 import RiderPayout from "../models/RiderPayout.js";
+import FinancialConfiguration from "../models/FinancialConfiguration.js";
+import RiderEarning from "../models/RiderEarning.js";
+import RiderWalletTransaction from "../models/RiderWalletTransaction.js";
 import { socketAuth } from "../socket/socketAuth.js";
 import { errorHandler } from "../middleware/error.js";
 import {
@@ -220,21 +223,49 @@ console.log("Starting Backend Audit & Security Integration Test Suite...\n");
 
   // 3d: requestWithdrawal
   const origCreate = RiderPayout.create;
+  const origPayoutFindOne = RiderPayout.findOne;
+  const origFinancialFindOne = FinancialConfiguration.findOne;
+  const origEarningFind = RiderEarning.find;
+  const origEarningUpdateMany = RiderEarning.updateMany;
+  const origWalletFindOneAndUpdate = RiderWalletTransaction.findOneAndUpdate;
   let createdPayout = null;
+  RiderPayout.findOne = async () => null;
+  FinancialConfiguration.findOne = () => ({
+    sort: () => ({
+      lean: async () => null,
+    }),
+  });
+  RiderEarning.find = () => ({
+    lean: async () => [{
+      amountPaise: 150000,
+      amount: 1500,
+      earningType: "delivery",
+      earnedAt: new Date(),
+    }],
+  });
+  RiderEarning.updateMany = async () => ({ acknowledged: true, modifiedCount: 1 });
+  RiderWalletTransaction.findOneAndUpdate = async (filter) => ({
+    idempotencyKey: filter.idempotencyKey,
+  });
   RiderPayout.create = async (doc) => {
     createdPayout = doc;
     return doc;
   };
   resData = null;
   await requestWithdrawal(
-    { user: { id: "rider-endpoints-1" }, body: { amount: 1500 } },
+    { user: { id: "64b000000000000000000001" }, body: { amount: 1500 } },
     mockRes,
   );
-  assert.equal(resData.code, 200);
+  assert.equal(resData.code, 201);
   assert.equal(createdPayout.grossEarnings, 1500);
   assert.equal(createdPayout.status, "pending");
 
   RiderPayout.create = origCreate;
+  RiderPayout.findOne = origPayoutFindOne;
+  FinancialConfiguration.findOne = origFinancialFindOne;
+  RiderEarning.find = origEarningFind;
+  RiderEarning.updateMany = origEarningUpdateMany;
+  RiderWalletTransaction.findOneAndUpdate = origWalletFindOneAndUpdate;
   Rider.findById = origFindById;
   console.log("✔ Rider endpoints (change-password, bank-details, withdraw) passed");
 }

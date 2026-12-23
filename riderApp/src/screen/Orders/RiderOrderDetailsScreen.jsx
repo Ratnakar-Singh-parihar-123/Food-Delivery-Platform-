@@ -628,7 +628,7 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
                 try {
                   const res = await resendDeliveryOtp(order._id);
                   Alert.alert('Delivery OTP', res?.message || 'A new OTP has been sent.');
-                  loadOrder();
+                  fetchOrderDetails();
                 } catch (err) {
                   Alert.alert(
                     'Could not resend OTP',
@@ -774,7 +774,7 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
                       'Could not cancel order.';
                     setShowCancelModal(false);
                     Alert.alert('Cancellation Status', msg);
-                    loadOrder();
+                    fetchOrderDetails();
                   } finally {
                     setCancelBusy(false);
                   }

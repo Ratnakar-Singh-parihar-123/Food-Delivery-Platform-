@@ -23,6 +23,10 @@ import {
   blockRiderApi,
   unblockRiderApi,
   updateRiderStatusApi,
+  approveRiderApi,
+  rejectRiderApi,
+  verifyRiderDocumentApi,
+  rejectRiderDocumentApi,
 } from "../../src/api/adminApi";
 import { useNavigate } from "react-router-dom";
 import {
@@ -132,6 +136,8 @@ export default function AdminRiders({ initialWorkStatus = "" }) {
   const [error, setError] = useState("");
   const [blockDialog, setBlockDialog] = useState(null);
   const [blockLoading, setBlockLoading] = useState(false);
+  const [documentRejectDialog, setDocumentRejectDialog] = useState(null);
+  const [documentRejectLoading, setDocumentRejectLoading] = useState(false);
 
   const loadData = async (selectedPage = page) => {
     try {
@@ -166,9 +172,76 @@ export default function AdminRiders({ initialWorkStatus = "" }) {
     try {
       setActionLoading(riderId);
       const response = await getRiderByIdApi(riderId);
-      setSelectedRider(response?.data?.rider || null);
+      setSelectedRider({
+        ...(response?.data?.rider || {}),
+        documents: response?.data?.documents || [],
+      });
     } catch (err) {
       setError(err?.response?.data?.message || "Unable to load rider");
+    } finally {
+      setActionLoading("");
+    }
+  };
+
+  const verifyDocument = async (document) => {
+    if (!selectedRider) return;
+    try {
+      setActionLoading(document._id);
+      await verifyRiderDocumentApi(selectedRider._id, document._id);
+      setSelectedRider((previous) => ({
+        ...previous,
+        documents: previous.documents.map((item) =>
+          item._id === document._id
+            ? { ...item, status: "verified", rejectionReason: "" }
+            : item,
+        ),
+      }));
+    } catch (err) {
+      setError(err?.response?.data?.message || "Unable to verify document");
+    } finally {
+      setActionLoading("");
+    }
+  };
+
+  const rejectDocument = async (reason) => {
+    if (!documentRejectDialog || !selectedRider) return;
+    try {
+      setDocumentRejectLoading(true);
+      await rejectRiderDocumentApi(
+        selectedRider._id,
+        documentRejectDialog._id,
+        reason,
+      );
+      setSelectedRider((previous) => ({
+        ...previous,
+        approvalStatus: "pending",
+        documents: previous.documents.map((item) =>
+          item._id === documentRejectDialog._id
+            ? { ...item, status: "rejected", rejectionReason: reason }
+            : item,
+        ),
+      }));
+      setDocumentRejectDialog(null);
+    } catch (err) {
+      setError(err?.response?.data?.message || "Unable to reject document");
+    } finally {
+      setDocumentRejectLoading(false);
+    }
+  };
+
+  const approveRider = async () => {
+    if (!selectedRider) return;
+    try {
+      setActionLoading(selectedRider._id);
+      await approveRiderApi(selectedRider._id);
+      setSelectedRider((previous) => ({
+        ...previous,
+        approvalStatus: "approved",
+        kycStatus: "verified",
+      }));
+      await loadData(page);
+    } catch (err) {
+      setError(err?.response?.data?.message || "Unable to approve rider");
     } finally {
       setActionLoading("");
     }
@@ -666,6 +739,88 @@ export default function AdminRiders({ initialWorkStatus = "" }) {
                 />
               </div>
             </motion.div>
+
+            <motion.div variants={drawerItem} className="space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-bold text-slate-900">Rider documents</p>
+                <AdminBadge status={selectedRider.kycStatus || "pending"} />
+              </div>
+              {selectedRider.documents?.length ? (
+                <div className="grid grid-cols-1 gap-3">
+                  {selectedRider.documents.map((document) => {
+                    const url = `${API_ORIGIN}/api/2026/admin/riders/${selectedRider._id}/documents/${document._id}/file`;
+                    return (
+                      <div
+                        key={document._id}
+                        className="overflow-hidden border rounded-xl border-slate-200"
+                      >
+                        {url && (
+                          <a href={url} target="_blank" rel="noreferrer">
+                            <img
+                              src={url}
+                              alt={document.type}
+                              className="h-44 w-full object-contain bg-slate-50"
+                            />
+                          </a>
+                        )}
+                        <div className="space-y-2 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-semibold capitalize text-slate-800">
+                              {document.type.replace(/_/g, " ")}
+                            </p>
+                            <AdminBadge status={document.status} />
+                          </div>
+                          {document.rejectionReason && (
+                            <p className="text-xs text-rose-600">
+                              Rejection reason: {document.rejectionReason}
+                            </p>
+                          )}
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => verifyDocument(document)}
+                              disabled={actionLoading === document._id}
+                              className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700"
+                            >
+                              Verify
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDocumentRejectDialog(document)}
+                              className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700"
+                            >
+                              Reject
+                            </button>
+                            {url && (
+                              <a
+                                href={url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700"
+                              >
+                                Open
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+                  No documents uploaded.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={approveRider}
+                disabled={actionLoading === selectedRider._id}
+                className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+              >
+                Approve rider
+              </button>
+            </motion.div>
           </motion.div>
         )}
       </AdminDrawer>
@@ -683,6 +838,19 @@ export default function AdminRiders({ initialWorkStatus = "" }) {
         inputPlaceholder="Enter reason for blocking..."
         tone="danger"
         loading={blockLoading}
+      />
+      <AdminConfirmDialog
+        open={!!documentRejectDialog}
+        onClose={() => setDocumentRejectDialog(null)}
+        onConfirm={rejectDocument}
+        title="Reject document"
+        message="Enter the exact reason that will be shown to the rider."
+        confirmLabel="Reject document"
+        requireInput
+        inputLabel="Rejection reason"
+        inputPlaceholder="Explain what needs to be corrected..."
+        tone="danger"
+        loading={documentRejectLoading}
       />
     </div>
   );

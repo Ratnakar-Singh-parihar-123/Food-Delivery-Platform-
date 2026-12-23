@@ -1,4 +1,5 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const documentFields = {
   fssaiCertificate: "private",
@@ -18,7 +19,7 @@ export const buildVendorRegistrationDocuments = (files = {}) =>
         field,
         file
           ? storage === "private"
-            ? file.filename
+            ? file.key || file.filename
             : `/uploads/vendors/profiles/${file.filename}`
           : "",
       ];
@@ -32,9 +33,13 @@ export const resolveVendorRegistrationDocumentPath = (storedPath) => {
 
   const legacyPrefix = "/uploads/vendors/documents/";
   const isLegacyPath = storedPath.startsWith(legacyPrefix);
+  const storageKeyPrefix = "private/vendors/registration-documents/";
+  const isStorageKey = storedPath.startsWith(storageKeyPrefix);
   const filename = isLegacyPath
     ? storedPath.slice(legacyPrefix.length)
-    : storedPath;
+    : isStorageKey
+      ? storedPath.slice(storageKeyPrefix.length)
+      : storedPath;
   if (
     !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename) ||
     filename.includes("..")
@@ -42,6 +47,18 @@ export const resolveVendorRegistrationDocumentPath = (storedPath) => {
     return null;
   }
 
+  if (isStorageKey) {
+    const serverDirectory = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+    );
+    return path.join(
+      serverDirectory,
+      "uploads",
+      storageKeyPrefix,
+      filename,
+    );
+  }
   return path.join(
     isLegacyPath ? legacyPublicDirectory : privateDirectory,
     filename,

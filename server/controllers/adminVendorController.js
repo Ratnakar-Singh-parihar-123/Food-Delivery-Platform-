@@ -21,6 +21,7 @@ import { validateCoordinates } from "../utils/geoUtils.js";
 import axios from "axios";
 import { getVendorRegistrationFeeStatus } from "../services/registrationFeeService.js";
 import { getEffectiveCodStatus, getEffectiveSettlementPreference } from "../services/vendorOperationsService.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 // ... (existing imports and code remain unchanged)
 
 export const getVendorOperationsControl = asyncHandler(async (req, res) => {
@@ -215,7 +216,17 @@ export const getVendorRegistrationDocument = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Vendor not found");
   }
 
-  const filePath = resolveVendorRegistrationDocumentPath(vendor[field]);
+  const storedValue = vendor[field];
+  const storage = createUploadStorage();
+  if (storedValue?.startsWith("private/vendors/registration-documents/")) {
+    if (storage.config.driver === "s3") {
+      const signedUrl = await storage.signedReadUrl(storedValue);
+      res.set("Cache-Control", "private, no-store");
+      return res.redirect(302, signedUrl);
+    }
+  }
+
+  const filePath = resolveVendorRegistrationDocumentPath(storedValue);
   if (!filePath) {
     throw new ApiError(404, "Registration document not found");
   }

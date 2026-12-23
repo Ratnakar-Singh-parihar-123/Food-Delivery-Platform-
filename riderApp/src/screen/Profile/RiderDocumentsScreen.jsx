@@ -64,10 +64,16 @@ export default function RiderDocumentsScreen({ navigation }) {
   };
 
   const getStatusColor = status => {
-    if (status === 'approved') return COLORS.success;
+    if (status === 'approved' || status === 'verified') return COLORS.success;
     if (status === 'rejected') return COLORS.danger;
     return '#f59e0b'; // pending
   };
+  const getStatusLabel = status =>
+    status === 'verified' || status === 'approved'
+      ? 'Verified'
+      : status === 'rejected'
+        ? 'Re-upload required'
+        : 'Pending verification';
 
   if (loading) {
     return (
@@ -121,10 +127,18 @@ export default function RiderDocumentsScreen({ navigation }) {
                         { color: getStatusColor(doc.status) },
                       ]}
                     >
-                      {doc.status || 'Pending'}
+                      {getStatusLabel(doc.status)}
                     </Text>
                   </View>
                 </View>
+                {doc.status === 'rejected' && doc.rejectionReason ? (
+                  <View style={styles.rejectionReason}>
+                    <Text style={styles.rejectionReasonTitle}>Rejection reason</Text>
+                    <Text style={styles.rejectionReasonText}>
+                      {doc.rejectionReason}
+                    </Text>
+                  </View>
+                ) : null}
                 <View style={styles.docImageFrame}>
                   {imageUrl && !unavailableImages[doc._id] ? (
                     <>
@@ -214,6 +228,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     textTransform: 'capitalize',
+  },
+  rejectionReason: {
+    marginBottom: 8,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  rejectionReasonTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.danger,
+  },
+  rejectionReasonText: {
+    marginTop: 2,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.danger,
   },
   docImageFrame: { width: '100%', height: 150, borderRadius: 12, backgroundColor: '#f1f5f9', overflow: 'hidden' },
   docImage: {

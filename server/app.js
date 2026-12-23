@@ -268,6 +268,10 @@ app.use("/api", apiLimiter);
 app.use("/uploads/vendors/documents", (req, res) => {
   res.sendStatus(404);
 });
+app.use(["/uploads/documents", "/uploads/riders/documents", "/uploads/private"], (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  res.sendStatus(404);
+});
 app.use(
   "/uploads/banners",
   express.static(

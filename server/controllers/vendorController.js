@@ -1733,7 +1733,9 @@ export const getNearbyVendors = asyncHandler(async (req, res) => {
 // ─── GET VENDOR BY ID (public) ────────────────────────────
 export const getVendorById = asyncHandler(async (req, res) => {
   const { vendorId } = req.params;
-  const vendor = await Vendor.findById(vendorId).select("-password");
+  const vendor = await Vendor.findById(vendorId).select(
+    "-password -bankDetails -resetPasswordOtp -resetPasswordOtpExpires -emailOtp -emailOtpExpires",
+  );
   if (!vendor) throw new ApiError(404, "Vendor not found");
 
   let categoryQuery = Category.find({ vendorId, isActive: true });

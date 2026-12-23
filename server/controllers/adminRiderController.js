@@ -1,8 +1,12 @@
 import Rider from "../models/rider.js";
+import RiderDocument from "../models/RiderDocument.js";
 
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { isBankAccountEncryptionConfigured } from "../services/bankAccountEncryption.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
+import fs from "node:fs/promises";
+import path from "node:path";
 
 const getFilePath = (file, folder) =>
   file ? `/uploads/riders/${folder}/${file.filename}` : "";
@@ -387,13 +391,79 @@ export const getRiderById = asyncHandler(async (req, res) => {
   if (!rider) {
     throw new ApiError(404, "Rider not found");
   }
+  const documents = await RiderDocument.find({ riderId: rider._id }).sort({
+    type: 1,
+  });
 
   res.status(200).json({
     success: true,
     data: {
       rider,
+      documents,
     },
   });
+});
+
+export const getRiderDocumentFile = asyncHandler(async (req, res) => {
+  const document = await RiderDocument.findOne({
+    _id: req.params.documentId,
+    riderId: req.params.riderId,
+  }).select("+fileKey");
+  if (!document) {
+    throw new ApiError(404, "Rider document not found");
+  }
+
+  const storage = createUploadStorage();
+  if (storage.config.driver === "s3") {
+    if (!document.fileKey) throw new ApiError(404, "Document file not found");
+    const signedUrl = await storage.signedReadUrl(document.fileKey);
+    res.set("Cache-Control", "private, no-store");
+    return res.redirect(302, signedUrl);
+  }
+
+  let absolutePath = null;
+  if (document.fileKey) {
+    absolutePath = path.resolve(storage.config.directory, document.fileKey);
+  } else if (document.fileUrl?.startsWith("/uploads/")) {
+    absolutePath = path.resolve(
+      storage.config.directory,
+      document.fileUrl.replace(/^\/uploads\//, ""),
+    );
+  }
+  if (!absolutePath) throw new ApiError(404, "Document file not found");
+  const relativePath = path.relative(storage.config.directory, absolutePath);
+  if (
+    relativePath === ".." ||
+    relativePath.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativePath)
+  ) {
+    throw new ApiError(404, "Document file not found");
+  }
+
+  let contents;
+  try {
+    contents = await fs.readFile(absolutePath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new ApiError(404, "Document file not found");
+    }
+    throw error;
+  }
+  const contentType =
+    {
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".pdf": "application/pdf",
+    }[path.extname(absolutePath).toLowerCase()] ||
+    "application/octet-stream";
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `inline; filename="${path.basename(absolutePath)}"`,
+    "Content-Type": contentType,
+  });
+  res.send(contents);
 });
 
 /* =====================================================
@@ -406,10 +476,24 @@ export const approveRider = asyncHandler(async (req, res) => {
   if (!rider) {
     throw new ApiError(404, "Rider not found");
   }
-
-  // if (!rider.isEmailVerified) {
-  //   throw new ApiError(400, "Rider email is not verified");
-  // }
+  const requiredTypes = ["aadhaar_front", "aadhaar_back", "license", "vehicle_rc"];
+  const documents = await RiderDocument.find({
+    riderId: rider._id,
+    type: { $in: requiredTypes },
+  });
+  const documentByType = new Map(documents.map(document => [document.type, document]));
+  const missingOrUnverified = requiredTypes.filter(type => {
+    const document = documentByType.get(type);
+    return !document || !["verified", "approved"].includes(document.status);
+  });
+  if (missingOrUnverified.length > 0) {
+    throw new ApiError(
+      400,
+      "All mandatory rider documents must be verified before approval",
+      [{ missingOrUnverified }],
+      "RIDER_DOCUMENTS_NOT_VERIFIED",
+    );
+  }
 
   rider.approvalStatus = "approved";
   rider.kycStatus = "verified";
@@ -453,6 +537,78 @@ export const rejectRider = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Rider rejected successfully",
+  });
+});
+
+export const verifyRiderDocument = asyncHandler(async (req, res) => {
+  const document = await RiderDocument.findOne({
+    _id: req.params.documentId,
+    riderId: req.params.riderId,
+  });
+  if (!document) {
+    throw new ApiError(404, "Rider document not found");
+  }
+
+  document.status = "verified";
+  document.rejectionReason = "";
+  document.verifiedBy = req.admin._id;
+  document.verifiedAt = new Date();
+  document.verificationHistory.push({
+    status: "verified",
+    reason: "",
+    adminId: req.admin._id,
+  });
+  await document.save();
+
+  res.status(200).json({
+    success: true,
+    message: "Document verified successfully",
+    data: { document },
+  });
+});
+
+export const rejectRiderDocument = asyncHandler(async (req, res) => {
+  const reason = String(req.body.reason || "").trim();
+  if (!reason) {
+    throw new ApiError(400, "A document rejection reason is required");
+  }
+
+  const document = await RiderDocument.findOne({
+    _id: req.params.documentId,
+    riderId: req.params.riderId,
+  });
+  if (!document) {
+    throw new ApiError(404, "Rider document not found");
+  }
+
+  document.status = "rejected";
+  document.rejectionReason = reason;
+  document.verifiedBy = req.admin._id;
+  document.verifiedAt = new Date();
+  document.verificationHistory.push({
+    status: "rejected",
+    reason,
+    adminId: req.admin._id,
+  });
+  await document.save();
+
+  await Rider.updateOne(
+    { _id: req.params.riderId },
+    {
+      $set: {
+        approvalStatus: "pending",
+        kycStatus: "pending",
+        rejectionReason: "",
+        approvedAt: null,
+        approvedBy: null,
+      },
+    },
+  );
+
+  res.status(200).json({
+    success: true,
+    message: "Document rejected successfully",
+    data: { document },
   });
 });
 

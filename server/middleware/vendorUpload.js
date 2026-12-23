@@ -2,6 +2,7 @@
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 import { ApiError } from "../utils/ApiError.js";
 
@@ -27,93 +28,70 @@ const categoryDirectory = path.resolve("uploads/categories"); // ✅ new
    REGISTRATION STORAGE
 ===================================================== */
 
-const registrationStorage = multer.diskStorage({
-  destination(req, file, cb) {
-    if (file.fieldname === "businessFrontPhoto") {
-      cb(null, profileDirectory);
-      return;
-    }
-    cb(null, documentDirectory);
+const sharedStorage = createUploadStorage();
+const createSharedStorage = prefixResolver => ({
+  _handleFile: async (req, file, cb) => {
+    const chunks = [];
+    file.stream.on("data", chunk => chunks.push(chunk));
+    file.stream.on("error", cb);
+    file.stream.on("end", async () => {
+      try {
+        const prefix = prefixResolver(file);
+        const saved = await sharedStorage.save(
+          {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer: Buffer.concat(chunks),
+          },
+          prefix,
+        );
+        cb(null, {
+          filename: path.basename(saved.key),
+          path: saved.path,
+          url: saved.url,
+          key: saved.key,
+          size: Buffer.concat(chunks).length,
+        });
+      } catch (error) {
+        cb(error);
+      }
+    });
   },
-  filename(req, file, cb) {
-    const extension = {
-      "image/jpeg": ".jpg",
-      "image/png": ".png",
-      "image/webp": ".webp",
-      "application/pdf": ".pdf",
-    }[file.mimetype];
-    const filename = `${file.fieldname}-${Date.now()}-${Math.floor(
-      Math.random() * 1000000,
-    )}${extension}`;
-    cb(null, filename);
+  _removeFile: async (req, file, cb) => {
+    try {
+      await sharedStorage.delete(file.url || file.key);
+      cb(null);
+    } catch (error) {
+      cb(error);
+    }
   },
 });
+
+const registrationStorage = createSharedStorage(file =>
+  file.fieldname === "businessFrontPhoto"
+    ? "vendors/profiles"
+    : "private/vendors/registration-documents",
+);
 
 /* =====================================================
    MENU ITEM STORAGE
 ===================================================== */
 
-const menuStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, menuDirectory);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    const ext = path.extname(file.originalname);
-    cb(null, `menu-${uniqueSuffix}${ext}`);
-  },
-});
+const menuStorage = createSharedStorage(() => "vendors/menu");
 
 /* =====================================================
    PROFILE STORAGE
 ===================================================== */
 
-const profileStorage = multer.diskStorage({
-  destination(req, file, cb) {
-    cb(null, profileDirectory);
-  },
-  filename(req, file, cb) {
-    const extension = path.extname(file.originalname).toLowerCase();
-    cb(
-      null,
-      `vendor-${req.vendor?._id || "unknown"}-${Date.now()}${extension}`,
-    );
-  },
-});
+const profileStorage = createSharedStorage(() => "vendors/profiles");
 
-const galleryStorage = multer.diskStorage({
-  destination(req, file, cb) {
-    cb(null, galleryDirectory);
-  },
-  filename(req, file, cb) {
-    const extension = {
-      "image/jpeg": ".jpg",
-      "image/png": ".png",
-      "image/webp": ".webp",
-    }[file.mimetype];
-    if (!extension) {
-      cb(new ApiError(400, "Only JPG, PNG and WEBP images are allowed"));
-      return;
-    }
-    const suffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `gallery-${req.vendor?._id || "unknown"}-${suffix}${extension}`);
-  },
-});
+const galleryStorage = createSharedStorage(() => "vendors/gallery");
 
 /* =====================================================
    CATEGORY ICON STORAGE
 ===================================================== */
 
-const categoryIconStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, categoryDirectory);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    const ext = path.extname(file.originalname);
-    cb(null, `category-${uniqueSuffix}${ext}`);
-  },
-});
+const categoryIconStorage = createSharedStorage(() => "categories");
 
 /* =====================================================
    FILE FILTERS

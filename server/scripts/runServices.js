@@ -7,6 +7,9 @@ const serverDirectory = path.resolve(
   "..",
 );
 const isDevelopment = process.argv.includes("--dev");
+if (isDevelopment) {
+  process.env.NODE_ENV = "development";
+}
 const children = new Set();
 let shuttingDown = false;
 let exitCode = 0;

@@ -15,6 +15,7 @@ const originalEnv = {
   nodeEnv: process.env.NODE_ENV,
   showTestOtp: process.env.SHOW_TEST_OTP,
   riderDevPhones: process.env.RIDER_DEV_OTP_PHONES,
+  riderFallback: process.env.RIDER_DEV_OTP_FALLBACK_ENABLED,
   riderSecret: process.env.JWT_RIDER_SECRET,
   twilioSid: process.env.TWILIO_ACCOUNT_SID,
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN,
@@ -45,6 +46,7 @@ try {
   process.env.NODE_ENV = "development";
   process.env.SHOW_TEST_OTP = "true";
   process.env.RIDER_DEV_OTP_PHONES = "9876543210,9123456789";
+  process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = "true";
   process.env.JWT_RIDER_SECRET = "test-rider-login-otp-secret";
   delete process.env.TWILIO_ACCOUNT_SID;
   delete process.env.TWILIO_AUTH_TOKEN;
@@ -203,6 +205,10 @@ try {
   if (originalEnv.riderDevPhones === undefined)
     delete process.env.RIDER_DEV_OTP_PHONES;
   else process.env.RIDER_DEV_OTP_PHONES = originalEnv.riderDevPhones;
+  if (originalEnv.riderFallback === undefined)
+    delete process.env.RIDER_DEV_OTP_FALLBACK_ENABLED;
+  else
+    process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = originalEnv.riderFallback;
   if (originalEnv.riderSecret === undefined)
     delete process.env.JWT_RIDER_SECRET;
   else process.env.JWT_RIDER_SECRET = originalEnv.riderSecret;

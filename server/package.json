@@ -6,6 +6,8 @@
   "scripts": {
     "test": "node tests/orderLifecycle.test.js && node tests/paymentSignature.test.js && node tests/webhookSignature.test.js && node tests/financialConfiguration.test.js && node tests/multiVendorOrder.test.js && node tests/checkoutAndPayments.test.js && node tests/indianPhone.test.js && node tests/customerPhone.test.js && node tests/bannerScheduling.test.js && node tests/bannerStorage.test.js && node tests/bannerControllerPersistence.test.js && node tests/bannerStaticServing.test.js && node tests/uploadPaths.test.js && node tests/houseTiffinContracts.test.js && node tests/socketAuth.test.js && node tests/nearbyVendors.test.js && node tests/locationServiceability.test.js && node tests/customerMenuPagination.test.js && node tests/popularFoodsGeoPagination.test.js && node tests/vendorMenuPagination.test.js && node tests/globalCategoryManagement.test.js && node tests/backendAuditSecurity.test.js && node tests/restaurantBooking.test.js && node tests/roomReservation.test.js && node tests/vendorGallery.test.js && node tests/vendorGalleryModeration.test.js && node tests/eventBooking.test.js && node tests/eventCancellation.test.js && node tests/featureSubscriptions.test.js && node tests/menuImport.test.js && node tests/vendorSettlement.test.js && node tests/webhookLifecycle.test.js && node tests/riderCodFinancial.test.js && node tests/vendorCodReconciliation.test.js && node tests/registrationFee.test.js && node tests/vendorServiceAreaRequest.test.js && node tests/adminFinanceCentre.test.js && node tests/bakeryAddons.test.js && node tests/redisCache.test.js && node tests/vendorAuthSessions.test.js && node tests/vendorRegistrationDocuments.test.js && node tests/vendorRouteAuthorization.test.js && node tests/orderItemImages.test.js && node tests/orderRoomAuthorization.test.js && node tests/riderAssignmentPayload.test.js && node tests/bankAccountEncryption.test.js && node tests/receivingAccounts.test.js",
     "test:rider-otp": "node tests/developmentOtp.test.js && node tests/riderLoginOtp.test.js",
+    "test:security-fourth": "node tests/securityRegressionFourthPhase.test.js && node tests/riderDocumentVerification.test.js && node tests/uploadStorage.test.js && node tests/vendorSecondPhase.test.js && node tests/vendorRegistrationDocuments.test.js",
+    "test:upload-storage": "node tests/uploadStorage.test.js && node tests/securityRegressionFourthPhase.test.js",
     "test:isolated": "node scripts/runIsolatedBackendTests.js",
     "test:weekly-schedule": "node tests/weeklySettlementSchedule.test.js",
     "test:customer-push": "node tests/customerPushTokens.test.js",
@@ -26,6 +28,7 @@
   "type": "module",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1196.0",
     "@napi-rs/canvas": "^0.1.100",
     "@tesseract.js-data/eng": "^1.0.0",
     "axios": "^1.19.0",

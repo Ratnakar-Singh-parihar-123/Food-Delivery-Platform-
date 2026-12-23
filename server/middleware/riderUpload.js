@@ -1,6 +1,7 @@
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 import { ApiError } from "../utils/ApiError.js";
 
@@ -16,26 +17,47 @@ const documentDirectory = path.resolve("uploads/riders/documents");
   }
 });
 
-const storage = multer.diskStorage({
-  destination(req, file, cb) {
-    if (file.fieldname === "profileImage") {
-      cb(null, profileDirectory);
-      return;
+const sharedStorage = createUploadStorage();
+const storage = {
+  _handleFile: async (req, file, cb) => {
+    const chunks = [];
+    file.stream.on("data", chunk => chunks.push(chunk));
+    file.stream.on("error", cb);
+    file.stream.on("end", async () => {
+      try {
+        const prefix =
+          file.fieldname === "profileImage"
+            ? "riders/profiles"
+            : "private/riders/documents";
+        const saved = await sharedStorage.save(
+          {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer: Buffer.concat(chunks),
+          },
+          prefix,
+        );
+        cb(null, {
+          filename: path.basename(saved.key),
+          path: saved.path,
+          url: saved.url,
+          key: saved.key,
+          size: Buffer.concat(chunks).length,
+        });
+      } catch (error) {
+        cb(error);
+      }
+    });
+  },
+  _removeFile: async (req, file, cb) => {
+    try {
+      await sharedStorage.delete(file.url || file.key);
+      cb(null);
+    } catch (error) {
+      cb(error);
     }
-
-    cb(null, documentDirectory);
   },
-
-  filename(req, file, cb) {
-    const extension = path.extname(file.originalname).toLowerCase();
-
-    const name = `${file.fieldname}-${Date.now()}-${Math.floor(
-      Math.random() * 1_000_000,
-    )}${extension}`;
-
-    cb(null, name);
-  },
-});
+};
 
 const fileFilter = (req, file, cb) => {
   const allowedTypes = [

@@ -10,6 +10,7 @@ import {
 const originalNodeEnv = process.env.NODE_ENV;
 const originalTestOtp = process.env.SHOW_TEST_OTP;
 const originalRiderDevPhones = process.env.RIDER_DEV_OTP_PHONES;
+const originalRiderFallback = process.env.RIDER_DEV_OTP_FALLBACK_ENABLED;
 const orderId = "development-otp-test-order";
 
 try {
@@ -21,6 +22,7 @@ try {
 
   process.env.SHOW_TEST_OTP = "true";
   process.env.RIDER_DEV_OTP_PHONES = "9876543210,+919123456789";
+  process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = "true";
   assert.equal(isDevelopmentOtpEnabled(), true);
   assert.equal(isRiderDevelopmentOtpAllowed("9876543210"), true);
   assert.equal(isRiderDevelopmentOtpAllowed("+91 91234 56789"), true);
@@ -33,11 +35,13 @@ try {
   });
 
   process.env.NODE_ENV = "production";
+  process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = "true";
   assert.equal(isDevelopmentOtpEnabled(), false);
   assert.equal(isRiderDevelopmentOtpAllowed("9876543210"), false);
   assert.equal(getDevelopmentDeliveryOtp(orderId), null);
 
   process.env.NODE_ENV = "development";
+  process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = "true";
   process.env.SHOW_TEST_OTP = "true";
   clearDevelopmentDeliveryOtp(orderId);
   storeDevelopmentDeliveryOtp(orderId, "345678", Date.now() - 1);
@@ -51,6 +55,10 @@ try {
   if (originalRiderDevPhones === undefined)
     delete process.env.RIDER_DEV_OTP_PHONES;
   else process.env.RIDER_DEV_OTP_PHONES = originalRiderDevPhones;
+  if (originalRiderFallback === undefined)
+    delete process.env.RIDER_DEV_OTP_FALLBACK_ENABLED;
+  else
+    process.env.RIDER_DEV_OTP_FALLBACK_ENABLED = originalRiderFallback;
 }
 
 console.log("Development OTP gate and expiry tests passed.");

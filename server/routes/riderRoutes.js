@@ -1,6 +1,7 @@
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { protectUser, protectAdmin } from "../middleware/auth.js";
+import { requireAdminPermission } from "../middleware/adminAuth.js";
 import { upload } from "../middleware/upload.js";
 import { ApiError } from "../utils/ApiError.js";
 import {
@@ -28,6 +29,7 @@ import {
   requestWithdrawal,
   registerRiderPushToken,
   removeRiderPushToken,
+  getRiderDocumentFile,
 } from "../controllers/riderController.js";
 import {
   getRiderEarnings,
@@ -69,7 +71,12 @@ const riderOtpVerifyLimiter = rateLimit({
 });
 
 // ─── ADMIN ONLY (Specific route) ──────────────────────────
-router.put("/admin/status", protectAdmin, adminUpdateRiderStatus);
+router.put(
+  "/admin/status",
+  protectAdmin,
+  requireAdminPermission("riders:manage"),
+  adminUpdateRiderStatus,
+);
 
 // ─── PUBLIC ROUTES (No Token Required) ────────────────────
 router.post("/send/otp", riderOtpSendLimiter, riderSendOtp);
@@ -119,6 +126,7 @@ router.post(
 );
 router.post("/documents/submit", riderSubmitDocuments);
 router.get("/documents", getRiderDocuments);
+router.get("/documents/:documentId/file", getRiderDocumentFile);
 
 router.put("/location", updateRiderLocation);
 router.put("/online", toggleRiderOnline);

@@ -17,6 +17,8 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { generateToken } from "../utils/generateToken.js";
 import { calculateDistance } from "../utils/geoUtils.js";
 import crypto from "crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
 import {
   isBankAccountEncryptionConfigured,
   maskBankAccountNumber,
@@ -41,6 +43,7 @@ import {
   RIDER_LOGIN_OTP_SEND_WINDOW_MS,
   riderLoginOtpMatches,
 } from "../utils/riderLoginOtp.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 // ─── Helper: Get Socket.IO instance ─────────────────────
 const getIO = (req) => {
@@ -391,7 +394,7 @@ export const riderVerifyOtp = asyncHandler(async (req, res) => {
   ];
   const uploadedDocs = await RiderDocument.find({
     riderId: rider._id,
-    status: { $in: ["pending", "approved"] },
+    status: { $in: ["pending", "verified", "approved"] },
   });
   const uploadedTypes = uploadedDocs.map((d) => d.type);
   const allDocsSubmitted = requiredDocs.every((type) =>
@@ -464,6 +467,9 @@ export const riderCompleteProfile = asyncHandler(async (req, res) => {
       "Rider ID, first name, last name and email required",
     );
   }
+  if (String(req.user?._id || req.user?.id || "") !== String(riderId)) {
+    throw new ApiError(403, "You can only complete your own rider profile");
+  }
 
   const rider = await Rider.findById(riderId);
   if (!rider) throw new ApiError(404, "Rider not found");
@@ -503,9 +509,11 @@ export const riderCompleteProfile = asyncHandler(async (req, res) => {
 // ─── 4. UPLOAD DOCUMENT (individual) ──────────────────────
 // ─── 4. UPLOAD DOCUMENT (individual) ──────────────────────
 export const riderUploadDocument = asyncHandler(async (req, res) => {
-  console.log("📥 Upload request received");
-  const riderId = req.body.riderId || req.user?.id;
+  const riderId = String(req.user?._id || req.user?.id || req.body.riderId || "");
   if (!riderId) throw new ApiError(400, "Rider ID is required");
+  if (String(req.user?._id || "") !== riderId) {
+    throw new ApiError(403, "You can only upload documents for your own rider account");
+  }
 
   const { type } = req.body;
   if (!req.file) throw new ApiError(400, "File is required");
@@ -524,30 +532,72 @@ export const riderUploadDocument = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Invalid document type");
   }
 
-  // ✅ Choose folder based on type
-  let folder = "riders"; // default for documents
-  if (type === "profile_photo") {
-    folder = "riders/profiles";
-  }
-  const fileUrl = `/uploads/${folder}/${req.file.filename}`;
+  const fileUrl =
+    req.file.url ||
+    (req.file.path
+      ? `/uploads/${req.file.path.split("/uploads/")[1]?.replace(/\\/g, "/")}`
+      : `/uploads/documents/${req.file.filename}`);
 
   // ... rest of code (find or create RiderDocument, save)
   let doc = await RiderDocument.findOne({ riderId, type });
+  const previousFileKey = doc?.fileKey || "";
+  const previousFileUrl = doc?.fileUrl || "";
   if (doc) {
     doc.fileUrl = fileUrl;
+    doc.fileKey = req.file.key || "";
     doc.status = "pending";
     doc.rejectionReason = "";
     doc.verifiedBy = null;
     doc.verifiedAt = null;
+    doc.verificationHistory.push({
+      status: "pending",
+      reason: "Document re-uploaded",
+    });
   } else {
     doc = new RiderDocument({
       riderId,
       type,
       fileUrl,
+      fileKey: req.file.key || "",
       status: "pending",
     });
   }
   await doc.save();
+  doc.fileUrl = `/api/2026/rider/documents/${doc._id}/file`;
+  await doc.save();
+  if (
+    previousFileKey &&
+    previousFileKey !== req.file.key &&
+    previousFileKey
+  ) {
+    try {
+      await createUploadStorage().delete(previousFileKey);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "rider_document_old_file_cleanup_failed",
+          documentId: String(doc._id),
+          errorName: error.name || "Error",
+        }),
+      );
+    }
+  } else if (
+    previousFileUrl &&
+    previousFileUrl !== doc.fileUrl &&
+    !previousFileUrl.startsWith("/api/")
+  ) {
+    try {
+      await createUploadStorage().delete(previousFileUrl);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: "rider_document_old_file_cleanup_failed",
+          documentId: String(doc._id),
+          errorName: error.name || "Error",
+        }),
+      );
+    }
+  }
 
   res.json({
     success: true,
@@ -557,7 +607,11 @@ export const riderUploadDocument = asyncHandler(async (req, res) => {
 });
 
 export const riderSubmitDocuments = asyncHandler(async (req, res) => {
-  const riderId = req.body.riderId || req.user?.id;
+  const riderId = String(req.user?._id || req.user?.id || "");
+  if (!riderId) throw new ApiError(401, "Authentication required");
+  if (req.body.riderId && String(req.body.riderId) !== riderId) {
+    throw new ApiError(403, "You can only submit documents for your own rider account");
+  }
   if (!riderId) {
     throw new ApiError(400, "Rider ID is required");
   }
@@ -573,7 +627,7 @@ export const riderSubmitDocuments = asyncHandler(async (req, res) => {
   ];
   const uploadedDocs = await RiderDocument.find({
     riderId,
-    status: { $in: ["pending", "approved"] },
+    status: { $in: ["pending", "verified", "approved"] },
   });
   const uploadedTypes = uploadedDocs.map((d) => d.type);
   const allSubmitted = requiredDocs.every((type) =>
@@ -620,7 +674,12 @@ export const adminUpdateRiderStatus = asyncHandler(async (req, res) => {
   // Update RiderDocument statuses
   await RiderDocument.updateMany(
     { riderId },
-    { status: status === "approved" ? "approved" : "rejected" },
+    {
+      status: status === "approved" ? "verified" : "rejected",
+      rejectionReason: status === "approved" ? "" : rider.rejectionReason,
+      verifiedBy: req.admin?._id || null,
+      verifiedAt: new Date(),
+    },
   );
 
   res.json({
@@ -837,8 +896,68 @@ export const getNearbyOrders = asyncHandler(async (req, res) => {
 // ─── 13. GET RIDER DOCUMENTS ──────────────────────────────
 export const getRiderDocuments = asyncHandler(async (req, res) => {
   const riderId = req.user.id;
-  const docs = await RiderDocument.find({ riderId });
-  res.json({ success: true, data: { documents: docs } });
+  const docs = await RiderDocument.find({ riderId }).select("+fileKey");
+  const documents = docs.map((doc) => {
+    const object = doc.toObject();
+    object.fileUrl = `/api/2026/rider/documents/${doc._id}/file`;
+    delete object.fileKey;
+    return object;
+  });
+  res.json({ success: true, data: { documents } });
+});
+
+export const getRiderDocumentFile = asyncHandler(async (req, res) => {
+  const doc = await RiderDocument.findOne({
+    _id: req.params.documentId,
+    riderId: req.user._id,
+  }).select("+fileKey");
+  if (!doc) throw new ApiError(404, "Rider document not found");
+
+  const storage = createUploadStorage();
+  if (storage.config.driver === "s3") {
+    if (!doc.fileKey) throw new ApiError(404, "Document file not found");
+    const signedUrl = await storage.signedReadUrl(doc.fileKey);
+    res.set("Cache-Control", "private, no-store");
+    return res.redirect(302, signedUrl);
+  }
+
+  let absolutePath = null;
+  if (doc.fileKey) {
+    absolutePath = path.resolve(storage.config.directory, doc.fileKey);
+  } else if (doc.fileUrl?.startsWith("/uploads/")) {
+    absolutePath = path.resolve(storage.config.directory, doc.fileUrl.replace(/^\/uploads\//, ""));
+  }
+  if (!absolutePath) throw new ApiError(404, "Document file not found");
+  const relativePath = path.relative(storage.config.directory, absolutePath);
+  if (
+    relativePath === ".." ||
+    relativePath.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativePath)
+  ) {
+    throw new ApiError(404, "Document file not found");
+  }
+
+  let contents;
+  try {
+    contents = await fs.readFile(absolutePath);
+  } catch (error) {
+    if (error.code === "ENOENT") throw new ApiError(404, "Document file not found");
+    throw error;
+  }
+  const contentType =
+    {
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".pdf": "application/pdf",
+    }[path.extname(absolutePath).toLowerCase()] || "application/octet-stream";
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `inline; filename="${path.basename(absolutePath)}"`,
+    "Content-Type": contentType,
+  });
+  res.send(contents);
 });
 
 // ─── 14. LEGACY: RIDER REGISTER (keep for backward compatibility) ──

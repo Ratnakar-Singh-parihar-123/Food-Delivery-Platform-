@@ -49,6 +49,7 @@ router.get("/stats", getVendorStats);
 router.get("/pending", getPendingVendors);
 router.get(
   "/:vendorId/registration-documents/:field",
+  requireAdminPermission("vendors:documents:read"),
   getVendorRegistrationDocument,
 );
 router.get(

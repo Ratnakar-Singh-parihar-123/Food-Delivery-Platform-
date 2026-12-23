@@ -16,6 +16,11 @@ const rolePermissions = {
     "orders:manage",
     "orders:exception_cancel",
     "gallery:moderate",
+    "riders:read",
+    "riders:manage",
+    "vendors:read",
+    "vendors:manage",
+    "vendors:documents:read",
   ],
   support_admin: ["orders:read", "refunds:read"],
 };

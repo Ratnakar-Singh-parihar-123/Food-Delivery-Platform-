@@ -7,6 +7,10 @@ import { initializeSocket } from "./socket/socket.js";
 import { processExpiredVendorOrders } from "./services/orderTimeoutService.js";
 import { closeRedis, connectRedis } from "./services/redisCache.js";
 import { logRoutingStartupDiagnostics } from "./services/deliveryRouteService.js";
+import {
+  createUploadStorage,
+  getUploadStorageConfig,
+} from "./services/uploadStorage.js";
 
 logRoutingStartupDiagnostics();
 
@@ -30,6 +34,32 @@ if (missing.length) {
   process.exit(1);
 }
 
+if (process.env.NODE_ENV === "production") {
+  if (
+    process.env.RIDER_DEV_OTP_FALLBACK_ENABLED === "true" ||
+    process.env.SHOW_TEST_OTP === "true"
+  ) {
+    console.error(
+      "Production OTP fallback is forbidden. Remove RIDER_DEV_OTP_FALLBACK_ENABLED and SHOW_TEST_OTP.",
+    );
+    process.exit(1);
+  }
+  try {
+    getUploadStorageConfig();
+  } catch (error) {
+    console.error(`Production upload configuration is invalid: ${error.message}`);
+    process.exit(1);
+  }
+  const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+  if (
+    !Number.isInteger(trustedProxyHops) ||
+    trustedProxyHops < 0
+  ) {
+    console.error("TRUST_PROXY_HOPS must be a non-negative integer.");
+    process.exit(1);
+  }
+}
+
 /* =====================================================
    SERVER SETUP
 ===================================================== */
@@ -46,6 +76,7 @@ const io = initializeSocket(server, app, corsOptions);
 
 const startServer = async () => {
   try {
+    await createUploadStorage().initialize();
     await connectDB();
     console.log("✅ Database connected successfully");
     connectRedis();
