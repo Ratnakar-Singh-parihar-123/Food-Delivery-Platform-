@@ -14,21 +14,14 @@
 6. Confirm startup reports the Google provider and `apiKeyPresent: true`, then
    call the authorized Admin routing diagnostic and create a development
    quote before enabling checkout.
-7. Configure permanent banner storage before starting the API:
-   - Development: `BANNER_STORAGE_DRIVER=local` stores banners in
-     `server/uploads/banners` by default.
-   - Production on Render or any ephemeral-filesystem host: set
-     `BANNER_STORAGE_DRIVER=s3` and configure `BANNER_S3_BUCKET`,
-     `BANNER_S3_REGION` (or `AWS_REGION`), and `BANNER_PUBLIC_URL_BASE` for
-     the public bucket/CDN URL. Configure `BANNER_S3_ENDPOINT` and the optional
-     credential pair only when required by the S3-compatible provider.
-   - Production with a persistent disk: set `BANNER_STORAGE_DRIVER=local`,
-     `BANNER_STORAGE_DIR` to the mounted persistent disk's banner directory,
-     and `BANNER_PUBLIC_URL_BASE` to the public backend origin. A regular
-     container filesystem is not a persistent disk.
-   - Restart the API and confirm startup succeeds. Missing production storage
-     configuration is a startup error; the application does not fall back to
-     ephemeral local storage.
+7. Configure public and private storage before starting the API:
+   - Production: `PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit` and
+     `PRIVATE_UPLOAD_STORAGE_DRIVER=supabase`, with the provider credentials
+     stored in the platform's backend secret store.
+   - Development/tests: both drivers may be `local`; set `UPLOAD_STORAGE_DIR`
+     to the intended local directory.
+   - Confirm the Supabase bucket is private. Production startup rejects
+     incomplete provider configuration and does not fall back to local disk.
 8. Configure the Razorpay webhook URL:
    `/api/2026/payments/webhook/razorpay`
 9. Subscribe to required provider events and set the raw-body-compatible webhook secret.
@@ -87,10 +80,8 @@ After deployment, create a banner in the Admin Panel and record the returned
 4. Restart/redeploy the backend, repeat the image request, and confirm the URL
    and image content are unchanged.
 
-For S3, use the public URL configured by `BANNER_PUBLIC_URL_BASE`; ensure the
-bucket/CDN policy allows image reads while keeping write credentials private.
-For local production storage, verify `BANNER_STORAGE_DIR` is mounted as the
-platform's persistent disk and is mounted at the same path after redeploy.
+For production, verify the returned banner URL is hosted by ImageKit. Keep
+ImageKit's private key and the Supabase service-role key out of client builds.
 
 The following commands exercise the public API and image URL (replace the
 example values locally; keep the admin token out of shell history and logs):

@@ -12,8 +12,8 @@ and full live customer/vendor/rider/admin workflows were not exercised.
 | Area | Status | Evidence / limitation |
 |---|---|---|
 | Backend regression coverage | PASS | `npm --prefix server test` passed after adding upload and Tiffin House document regressions |
-| Local/private/public upload storage code | PASS | Focused local, ImageKit/Supabase mock, R2 compatibility, permissions, path traversal, upload/delete tests pass |
-| Legacy local and R2 source reads for migration | FIXED | Cloud-configured migration reader now handles `/uploads/...` sources and raw private R2 keys; mock regression tests pass |
+| Local/private/public upload storage code | PASS | Focused local, ImageKit/Supabase mock, permissions, path traversal, upload/delete tests pass |
+| Mounted local source reads for migration | FIXED | Migration reader handles `/uploads/...` sources under the configured directory and rejects traversal; mock regression tests pass |
 | Vendor gallery upload cleanup | FIXED | Storage cleanup referenced an unimported `createUploadStorage`; the missing import is fixed and its test passes |
 | Tiffin House admin KYC access | FIXED | Admin list responses now return document availability only; protected preview endpoint requires `vendors:documents:read`; private cache headers and role checks are tested |
 | Tiffin House new KYC uploads | NOT TESTED | Existing `/kyc` accepts document strings in JSON; no Tiffin House client upload form/API call was found. New submissions are not verified to pass through private storage |
@@ -26,7 +26,7 @@ and full live customer/vendor/rider/admin workflows were not exercised.
 | Local `npm run dev` startup | BLOCKED | Firebase, MongoDB, and menu-import worker initialized; API bind failed with `EADDRINUSE` because port 9000 was already occupied |
 | Existing local health endpoint | PASS | Returned `environment: "development"` and MongoDB `connected` |
 | Live Render health | FAIL | Live endpoint returned `environment: "development"`; dashboard settings could not be changed here |
-| Live ImageKit/Supabase/R2 | NOT TESTED | No provider dashboard/credentials available for real upload, restart persistence, or deletion tests |
+| Live ImageKit/Supabase | NOT TESTED | No provider dashboard/credentials available for real upload, restart persistence, or deletion tests |
 | Full live order/KYC/payment/COD/settlement workflows | NOT TESTED | No authenticated staging credentials or connected emulator network |
 
 ## Findings and root causes
@@ -68,8 +68,8 @@ must remain a preview target only.
 
 For static Admin/Vendor hosting, use the build configuration in
 [FOODMITRA_FRONTEND_FREE_HOSTING.md](./FOODMITRA_FRONTEND_FREE_HOSTING.md).
-For legacy objects, follow
-[FOODMITRA_R2_MIGRATION_AND_ROLLBACK.md](./FOODMITRA_R2_MIGRATION_AND_ROLLBACK.md).
+For recoverable local legacy files, follow
+[FOODMITRA_STORAGE_MIGRATION.md](./FOODMITRA_STORAGE_MIGRATION.md).
 
 ## Exact local verification
 

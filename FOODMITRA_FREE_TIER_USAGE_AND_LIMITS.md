@@ -11,7 +11,6 @@ reliably or entirely free of charge.
 | Supabase Free Storage | 1 GB file storage and 5 GB egress; Free projects pause after 1 week inactivity | Private KYC documents can exceed quota; inactivity can pause access |
 | Supabase Free database | 500 MB database size; free project pause after inactivity | Not used as FoodMitra's MongoDB, but storage-project pause still affects private files |
 | Cloudflare Pages Free | 500 builds/month; one concurrent build; 20-minute build timeout; up to 20,000 files/site; 25 MiB per asset | Suitable for static panel delivery within limits; does not host API, database, workers, sockets, or private files |
-| Cloudflare R2 Standard Free | 10 GB-month storage, 1 million Class A requests/month, 10 million Class B requests/month; internet egress free | Useful legacy/optional object storage; paid usage can begin above quotas |
 
 Important costs are outside these static-host/storage quotas: SMS/voice OTP,
 payment gateway charges, maps/geocoding/routing, email delivery, database
@@ -37,4 +36,3 @@ and data-retention characteristics that meet the business requirements.
 - [ImageKit plans](https://imagekit.io/plans)
 - [Supabase pricing](https://supabase.com/pricing)
 - [Cloudflare Pages limits](https://developers.cloudflare.com/pages/platform/limits/)
-- [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/)

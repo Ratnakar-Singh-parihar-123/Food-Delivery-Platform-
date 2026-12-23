@@ -8,7 +8,8 @@
   private Supabase bucket. The service-role key remains server-only.
 - Development defaults to local storage under `UPLOAD_STORAGE_DIR` (default
   `server/uploads`) with restrictive private directory/file permissions.
-- Legacy R2 is retained for existing object reads/deletes and staged migration.
+- Existing unresolved external URLs remain stored as-is and are not read or
+  deleted through an alternate provider adapter.
 - Production startup rejects local drivers and validates the configured
   production storage drivers. Supabase initialization checks the bucket is
   private.
@@ -23,9 +24,9 @@
    runtime storage driver. The reader now safely resolves legacy local paths
    under `UPLOAD_STORAGE_DIR`, including full URLs whose path is `/uploads/`,
    and rejects traversal.
-2. Raw private R2 object keys were not readable during a migration to new
-   drivers; the reader now routes legacy `private/...` keys to the configured
-   private R2 bucket.
+2. Private local files can be read for migration only when their original
+   mounted directory is explicitly configured. Unavailable remote sources are
+   not reconstructed or replaced.
 3. Migration rollback could overwrite a pointer changed after migration.
    Rollback now restores only when the field still equals the recorded
    destination pointer and records conflicts without overwriting newer data.
@@ -41,10 +42,8 @@
    `EXPO_PUBLIC_RIDER_DEV_OTP_FALLBACK_ENABLED`, even though the app and
    environment examples used it. The plugin now inlines it, and a bundle
    transform test covers the flag.
-8. Legacy banner environment variables used by existing tests/configurations
-   were not mapped into shared storage. Compatibility aliases are restored;
-   banner tests now reflect the shared `uploads/banners` layout and real file
-   extensions.
+8. Banner uploads now use the same local/ImageKit storage abstraction as other
+   public media; dedicated provider configuration is not used.
 
 ## Files changed in the resumed implementation
 
@@ -88,12 +87,11 @@ suites/4 tests), web tests (4 tests), Vite production build, and both Android
 `assembleRelease` builds.
 
 **PASS — local storage tests:** local directory creation, restrictive
-permissions, file writes/deletes, cloud-configured reads of legacy local files,
-R2 private-key reads, signed URL expiry checks, invalid drivers, and content
-validation.
+permissions, file writes/deletes, reads of mounted legacy local files, signed
+URL expiry checks, invalid drivers, and content validation.
 
-**BLOCKED — live storage:** no ImageKit/Supabase/R2 live credentials or
-dashboard access were available. Bucket creation, real upload/delete,
+**BLOCKED — live storage:** no live ImageKit/Supabase verification was
+performed. Bucket configuration, real upload/delete,
 cross-restart persistence, and full migration remain unverified.
 
 **BLOCKED — local API command:** `npm run dev` reached Firebase Admin,
@@ -115,5 +113,5 @@ complete.
 Use the ImageKit/Supabase variables and access controls in
 [FOODMITRA_ENV_VARIABLE_REFERENCE.md](./FOODMITRA_ENV_VARIABLE_REFERENCE.md).
 Set `NODE_ENV=production` in Render, use `npm start`, configure a paid
-production-capable backend plan, and retain legacy R2 access until the
-checksum-verified migration and rollback rehearsal have completed.
+production-capable backend plan, and migrate only recoverable local files
+after a checksum-verified migration and rollback rehearsal.

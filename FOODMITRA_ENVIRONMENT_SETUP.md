@@ -7,7 +7,8 @@
 - `NODE_ENV=development` is forced by `npm run dev`.
 - `NODE_ENV=production` is forced by `npm start`.
 - Production never loads `server/.env`.
-- Production storage must use R2 or an explicitly mounted persistent disk. R2 is the recommended Render configuration.
+- Production stores public media in ImageKit and private documents in the
+  private Supabase bucket. Local filesystem storage is development/test only.
 
 ## Local
 
@@ -22,15 +23,16 @@ Required local settings:
 
 ```env
 NODE_ENV=development
-UPLOAD_STORAGE_DRIVER=local
+PUBLIC_UPLOAD_STORAGE_DRIVER=local
+PRIVATE_UPLOAD_STORAGE_DRIVER=local
 UPLOAD_STORAGE_DIR=./uploads
-BANNER_STORAGE_DRIVER=local
-BANNER_STORAGE_DIR=./uploads/banners
 ```
 
 ## Render
 
-Set `NODE_ENV=production`, `UPLOAD_STORAGE_DRIVER=s3`, MongoDB/JWT secrets and R2 variables in Render. Do not copy `server/.env`.
+Set `NODE_ENV=production`, the MongoDB/JWT secrets, and the ImageKit/Supabase
+variables documented in `FOODMITRA_ENV_VARIABLE_REFERENCE.md` in Render. Do not
+copy `server/.env`.
 
 Start command:
 

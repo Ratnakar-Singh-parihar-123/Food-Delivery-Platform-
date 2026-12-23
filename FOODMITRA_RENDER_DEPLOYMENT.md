@@ -41,9 +41,8 @@ Supabase provide persistent object storage.
 
 If migrating old local files from a paid Render service, attach a disk at
 `/var/data`, confirm that the old files are actually present there, and set
-`UPLOAD_STORAGE_DIR=/var/data/uploads` only for the migration run. The new
-production storage drivers must still be ImageKit/Supabase or explicitly
-configured legacy R2. Never treat a free instance filesystem as persistent.
+`UPLOAD_STORAGE_DIR=/var/data/uploads` only for the migration run. The production storage drivers must be ImageKit/Supabase. Never treat a free
+instance filesystem as persistent.
 
 ## Live deployment status
 

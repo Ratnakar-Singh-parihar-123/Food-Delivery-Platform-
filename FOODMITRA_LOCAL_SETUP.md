@@ -12,10 +12,9 @@ The API listens on port `9000`.
 Local storage:
 
 ```env
-UPLOAD_STORAGE_DRIVER=local
+PUBLIC_UPLOAD_STORAGE_DRIVER=local
+PRIVATE_UPLOAD_STORAGE_DRIVER=local
 UPLOAD_STORAGE_DIR=./uploads
-BANNER_STORAGE_DRIVER=local
-BANNER_STORAGE_DIR=./uploads/banners
 ```
 
-No R2 credentials are required locally.
+Local storage does not require production ImageKit or Supabase credentials.

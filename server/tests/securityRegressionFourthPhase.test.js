@@ -46,6 +46,7 @@ try {
 
   for (const url of [
     "/uploads/documents/test.pdf",
+    "/uploads/riders/document-123.jpg",
     "/uploads/riders/documents/test.pdf",
     "/uploads/private/rider-documents/test.pdf",
     "/uploads/private/riders/test.pdf",

@@ -97,10 +97,11 @@ Additional security risks:
 ### Render and Environment
 
 - Render environment variables take precedence over the repository `.env`.
-- Production storage configuration rejects missing disk/S3 settings.
+- Production storage configuration rejects missing ImageKit/Supabase settings.
 - Production HTTP upload URL bases are rejected.
-- S3 private uploads use `private, no-store` cache control.
-- Local and S3 drivers are selected through `UPLOAD_STORAGE_DRIVER`.
+- Supabase private uploads use `private, no-store` cache control.
+- Public and private drivers are selected independently through
+  `PUBLIC_UPLOAD_STORAGE_DRIVER` and `PRIVATE_UPLOAD_STORAGE_DRIVER`.
 - OTP fallback remains disabled unless all development conditions and the allowlist are satisfied.
 
 ### Private Document Storage
@@ -109,7 +110,7 @@ Additional security risks:
 - Rider document reads require rider authentication and ownership.
 - Admin document reads require `riders:read`.
 - Rider and Admin document responses use `Cache-Control: private, no-store`.
-- S3 document reads create short-lived signed URLs.
+- Supabase document reads create short-lived signed URLs.
 - Rider document re-upload clears previous database status and retains verification history.
 - Old files are deleted only after the replacement database record has been saved.
 
@@ -133,49 +134,22 @@ Additional security risks:
 
 ## Storage Configuration
 
-### Render Persistent Disk
+### ImageKit and Supabase
 
 ```env
 NODE_ENV=production
-UPLOAD_STORAGE_DRIVER=local
-UPLOAD_STORAGE_DIR=/var/data/foodmitra/uploads
-PUBLIC_UPLOAD_URL_BASE=https://food-delivery-platform-ypx6.onrender.com
+PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit
+PRIVATE_UPLOAD_STORAGE_DRIVER=supabase
+IMAGEKIT_PUBLIC_KEY=
+IMAGEKIT_PRIVATE_KEY=
+IMAGEKIT_URL_ENDPOINT=
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_PRIVATE_BUCKET=foodmitra-private
 RIDER_DEV_OTP_FALLBACK_ENABLED=false
 RIDER_DEV_OTP_PHONES=
 TRUST_PROXY_HOPS=1
 ```
-
-Render disk mount:
-
-```text
-Mount path: /var/data/foodmitra
-Size: at least 10 GB
-```
-
-The upload directory is:
-
-```text
-/var/data/foodmitra/uploads
-```
-
-### S3-Compatible Storage
-
-```env
-NODE_ENV=production
-UPLOAD_STORAGE_DRIVER=s3
-UPLOAD_S3_BUCKET=
-UPLOAD_S3_REGION=
-UPLOAD_S3_ENDPOINT=
-UPLOAD_S3_FORCE_PATH_STYLE=false
-UPLOAD_S3_ACCESS_KEY_ID=
-UPLOAD_S3_SECRET_ACCESS_KEY=
-PUBLIC_UPLOAD_URL_BASE=https://cdn.foodmitra.example
-RIDER_DEV_OTP_FALLBACK_ENABLED=false
-RIDER_DEV_OTP_PHONES=
-TRUST_PROXY_HOPS=1
-```
-
-If instance credentials or the AWS credential provider chain are used, omit the access key and secret key variables.
 
 ## Required Render Configuration
 
@@ -196,12 +170,17 @@ TWILIO_PHONE_NUMBER=
 RIDER_DEV_OTP_FALLBACK_ENABLED=false
 RIDER_DEV_OTP_PHONES=
 TRUST_PROXY_HOPS=1
-UPLOAD_STORAGE_DRIVER=
-UPLOAD_STORAGE_DIR=
-PUBLIC_UPLOAD_URL_BASE=
+PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit
+PRIVATE_UPLOAD_STORAGE_DRIVER=supabase
+IMAGEKIT_PUBLIC_KEY=
+IMAGEKIT_PRIVATE_KEY=
+IMAGEKIT_URL_ENDPOINT=
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_PRIVATE_BUCKET=foodmitra-private
 ```
 
-`UPLOAD_STORAGE_DRIVER` must be `local` or `s3`. Without it, production startup rejects upload configuration.
+Production startup requires both storage drivers and their backend credentials.
 
 Twilio API keys in the repository environment must be rotated if they were ever used outside this environment.
 

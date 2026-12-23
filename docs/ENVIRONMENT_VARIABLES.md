@@ -46,27 +46,17 @@ source.
 
 `BANK_DETAILS_ENCRYPTION_KEY` must be exactly 64 hexadecimal characters when encryption migration is applied.
 
-## Banner image storage
+## Upload storage
 
-| Variable | Required when | Purpose |
-|---|---|---|
-| `BANNER_STORAGE_DRIVER` | Always in production | `local` for a mounted persistent disk or `s3` for S3-compatible object storage. Development defaults to local. |
-| `BANNER_STORAGE_DIR` | Production local storage | Absolute path to the persistent disk mount's banner directory. |
-| `BANNER_PUBLIC_URL_BASE` | Production; optional in development | Public backend origin for local files or public CDN/object URL prefix for S3. Do not include `/api/2026`. |
-| `BANNER_S3_BUCKET` | S3 storage | Bucket name. |
-| `BANNER_S3_REGION` or `AWS_REGION` | S3 storage | Bucket region. |
-| `BANNER_S3_ENDPOINT` | S3-compatible services other than AWS | Provider endpoint. |
-| `BANNER_S3_FORCE_PATH_STYLE` | Optional | Set to `true` for providers requiring path-style addressing. |
-| `BANNER_S3_ACCESS_KEY_ID`, `BANNER_S3_SECRET_ACCESS_KEY` | Optional pair | Explicit object-store credentials; omit both to use the AWS SDK credential provider chain. |
+Public images, including banners, use ImageKit; private documents use the
+private Supabase bucket. Set `PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit` and
+`PRIVATE_UPLOAD_STORAGE_DRIVER=supabase` in production and configure the
+backend-only provider credentials from the environment variable reference.
+Local filesystem storage is limited to development/tests and uses
+`UPLOAD_STORAGE_DIR`.
 
-Development uses the existing `server/uploads/banners` directory by default.
-Production refuses to start without an explicit storage driver and its required
-durable-storage configuration; it never falls back to container-local disk.
-For local production storage, mount the persistent disk at `BANNER_STORAGE_DIR`
-and set `BANNER_PUBLIC_URL_BASE` to the public backend origin. For S3, configure
-a public-read/CDN URL in `BANNER_PUBLIC_URL_BASE`; keep the bucket credentials
-in the deployment's secret store. Existing relative `/uploads/banners/...`
-records remain supported for legacy images.
+The Supabase bucket must remain private. Backend authorization is required
+before generating short-lived signed URLs for documents.
 
 ## Optional behavior
 

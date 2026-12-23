@@ -53,28 +53,13 @@ PUBLIC_UPLOAD_URL_BASE=
 The production API rejects local storage; setting `UPLOAD_STORAGE_DIR` alone
 does not make ephemeral storage persistent or production-safe.
 
-Optional legacy R2 compatibility (used when both new driver variables are
-unset and `UPLOAD_STORAGE_DRIVER=s3`):
-
-```env
-UPLOAD_STORAGE_DRIVER=s3
-R2_ACCOUNT_ID=
-R2_ACCESS_KEY_ID=
-R2_SECRET_ACCESS_KEY=
-R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
-R2_REGION=auto
-R2_PUBLIC_BUCKET=foodmitra-public
-R2_PRIVATE_BUCKET=foodmitra-private
-R2_PUBLIC_BASE_URL=https://<public-assets-domain>
-```
-
-R2 credentials are backend-only. Keep the private bucket private. R2 remains
-available for compatibility and rollback; it is not the recommended new
-production configuration.
-
 For a one-time migration from a mounted legacy local directory, set
 `UPLOAD_STORAGE_DIR` to the directory containing the old `uploads` tree while
 running the migration. Do not select `local` drivers in production.
+
+Existing unresolved media URLs are preserved as stored. Private document
+references that cannot be resolved from local files or the private provider
+remain inaccessible; do not replace them with guessed URLs or public files.
 
 ### OTP, messaging, payments, maps, and optional services
 

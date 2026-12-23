@@ -368,19 +368,17 @@ TRUST_PROXY_HOPS=1
 RIDER_DEV_OTP_FALLBACK_ENABLED=false
 SHOW_TEST_OTP=false
 RIDER_DEV_OTP_PHONES=
-UPLOAD_STORAGE_DRIVER=
-UPLOAD_STORAGE_DIR=
-PUBLIC_UPLOAD_URL_BASE=
+PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit
+PRIVATE_UPLOAD_STORAGE_DRIVER=supabase
+IMAGEKIT_PUBLIC_KEY=
+IMAGEKIT_PRIVATE_KEY=
+IMAGEKIT_URL_ENDPOINT=
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+SUPABASE_PRIVATE_BUCKET=foodmitra-private
 ```
 
-Set `UPLOAD_STORAGE_DRIVER=local` with a Render disk:
-
-```env
-UPLOAD_STORAGE_DIR=/var/data/foodmitra/uploads
-PUBLIC_UPLOAD_URL_BASE=https://food-delivery-platform-ypx6.onrender.com
-```
-
-Or set `UPLOAD_STORAGE_DRIVER=s3` and provide the S3 variables.
+Local filesystem storage is for development and tests only.
 
 ## Required Deployment Configuration
 

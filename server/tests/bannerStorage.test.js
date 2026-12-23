@@ -2,10 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  DeleteObjectCommand,
-  PutObjectCommand,
-} from "@aws-sdk/client-s3";
 import { validateBannerImage } from "../middleware/bannerUpload.js";
 import {
   createBannerStorage,
@@ -64,54 +60,6 @@ try {
     false,
   );
 
-  const commands = [];
-  const s3Storage = createBannerStorage(
-    {
-      driver: "s3",
-      bucket: "foodmitra-banners",
-      region: "ap-south-1",
-      publicUrlBase: "https://cdn.example.com",
-    },
-    {
-      s3Client: {
-        async send(command) {
-          commands.push(command);
-        },
-      },
-    },
-  );
-  const objectUrl = await s3Storage.save(image);
-  assert.match(
-    objectUrl,
-    /^https:\/\/cdn\.example\.com\/banners\/banner-[a-f0-9-]+\.webp$/,
-  );
-  assert.ok(commands[0] instanceof PutObjectCommand);
-  assert.equal(commands[0].input.Bucket, "foodmitra-banners");
-  assert.deepEqual(commands[0].input.Body, image.buffer);
-  assert.equal(await s3Storage.delete(objectUrl), true);
-  assert.ok(commands[1] instanceof DeleteObjectCommand);
-  assert.equal(commands[1].input.Key, `banners/${path.basename(objectUrl)}`);
-
-  const failedS3Storage = createBannerStorage(
-    {
-      driver: "s3",
-      bucket: "foodmitra-banners",
-      region: "ap-south-1",
-      publicUrlBase: "https://cdn.example.com",
-    },
-    {
-      s3Client: {
-        async send() {
-          throw new Error("simulated object storage failure");
-        },
-      },
-    },
-  );
-  await assert.rejects(
-    failedS3Storage.save(image),
-    /simulated object storage failure/,
-  );
-
   assert.throws(
     () => getBannerStorageConfig({ NODE_ENV: "production" }),
     /PUBLIC_UPLOAD_STORAGE_DRIVER/,
@@ -120,19 +68,11 @@ try {
     () =>
       getBannerStorageConfig({
         NODE_ENV: "production",
-        UPLOAD_STORAGE_DRIVER: "local",
+        PUBLIC_UPLOAD_STORAGE_DRIVER: "local",
+        PRIVATE_UPLOAD_STORAGE_DRIVER: "local",
         UPLOAD_STORAGE_DIR: "/var/data/uploads",
       }),
     /must use ImageKit\/Supabase/,
-  );
-  assert.throws(
-    () =>
-      getBannerStorageConfig({
-        NODE_ENV: "production",
-        UPLOAD_STORAGE_DRIVER: "s3",
-        R2_ACCOUNT_ID: "account",
-      }),
-    /Legacy R2 storage requires/,
   );
 
   const imageKitEnv = {

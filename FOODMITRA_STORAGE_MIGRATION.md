@@ -2,20 +2,20 @@
 
 The shared storage service writes public assets to ImageKit and private
 documents to Supabase Storage. Local storage remains the development default.
-R2 remains supported for legacy reads and a migration/rollback path.
+Existing unresolved URLs are preserved and are not rewritten by inventory-only
+or dry-run operations.
 
 ## Pre-migration
 
-1. Back up MongoDB and both object stores.
+1. Back up MongoDB and verify that the source files are available.
 2. Configure production with `NODE_ENV=production`,
    `PUBLIC_UPLOAD_STORAGE_DRIVER=imagekit`,
    `PRIVATE_UPLOAD_STORAGE_DRIVER=supabase`, and verified ImageKit/Supabase
    credentials.
 3. Ensure the private Supabase bucket is configured as private.
-4. Keep R2 credentials if source objects still reside in R2.
-5. If old files are on disk, mount the source volume at a path visible to the
+4. If old files are on disk, mount the source volume at a path visible to the
    migration process and set `UPLOAD_STORAGE_DIR` to that old upload root.
-6. Confirm the application database and source files are the intended
+5. Confirm the application database and source files are the intended
    production resources.
 
 ## Dry run and apply
@@ -66,7 +66,7 @@ record references them.
   requests.
 - Restart the API and worker, then verify migrated URLs and private document
   previews still load.
-- Keep original R2/local objects until the post-migration verification window
+- Keep original local source files until the post-migration verification window
   is complete and a rollback has been rehearsed.
 
 No live provider migration was run in this audit because provider credentials

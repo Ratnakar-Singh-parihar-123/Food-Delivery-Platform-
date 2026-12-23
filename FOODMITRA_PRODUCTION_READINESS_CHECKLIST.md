@@ -33,7 +33,7 @@ and external-integration gates remain open.
   restricted-admin access to each private document route.
 - [ ] **NOT COMPLETE:** Implement and test Tiffin House KYC multipart upload
   and re-upload. Current KYC submission accepts document URL strings.
-- [ ] Keep old local/R2 objects until rollback and persistence checks pass.
+- [ ] Keep old local source files until rollback and persistence checks pass.
 - [ ] Do not use a Render ephemeral filesystem for uploads. A mounted disk at
   `/var/data` is only relevant for migrating old local files; current
   production storage rejects local drivers.

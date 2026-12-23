@@ -63,33 +63,9 @@ export const validateEnvironment = (env = process.env) => {
         "SUPABASE_SERVICE_ROLE_KEY",
         "SUPABASE_PRIVATE_BUCKET",
       ]);
-    } else if (
-      env.UPLOAD_STORAGE_DRIVER === "s3" &&
-      publicStorageDriver === "" &&
-      privateStorageDriver === ""
-    ) {
-      requireNames([
-        "R2_ACCOUNT_ID",
-        "R2_ACCESS_KEY_ID",
-        "R2_SECRET_ACCESS_KEY",
-        "R2_ENDPOINT",
-        "R2_PUBLIC_BASE_URL",
-        "R2_PUBLIC_BUCKET",
-        "R2_PRIVATE_BUCKET",
-      ]);
-      if (missing.length) {
-        throw new Error(
-          `Missing required environment variables: ${missing.join(", ")}`,
-        );
-      }
-      if (!String(env.R2_PUBLIC_BASE_URL || "").startsWith("https://")) {
-        throw new Error(
-          "Production R2_PUBLIC_BASE_URL must use HTTPS.",
-        );
-      }
     } else {
       throw new Error(
-        "Production uploads require ImageKit public storage and Supabase private storage. Legacy R2 is supported only with UPLOAD_STORAGE_DRIVER=s3.",
+        "Production uploads require ImageKit public storage and Supabase private storage.",
       );
     }
 

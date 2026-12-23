@@ -22,8 +22,7 @@ import VendorMenuImport from "../models/VendorMenuImport.js";
 import Order from "../models/order.js";
 import { createUploadStorage } from "../services/uploadStorage.js";
 import { validateEnvironment } from "../config/environment.js";
-
-await import("../config/loadEnvironment.js");
+import { fileURLToPath } from "node:url";
 
 const apply = process.argv.includes("--apply");
 const rollback = process.argv.includes("--rollback");
@@ -84,14 +83,11 @@ const targets = [
   },
   {
     model: RiderDocument,
-    fields: [["fileKey", true, "private/riders/documents"]],
+    fields: [
+      ["fileKey", true, "private/riders/documents"],
+      ["fileUrl", true, "private/riders/documents"],
+    ],
     select: "+fileKey",
-    metadata: {
-      valuePath: "fileKey",
-      providerPath: "storageProvider",
-      bucketPath: "storageBucket",
-      keyPath: "storageKey",
-    },
   },
   {
     model: VendorMenuImport,
@@ -113,13 +109,13 @@ const migrationCollectionName = "foodmitra_upload_migrations";
 const isPrivatePrefix = (value) =>
   value.startsWith("private/") || value.startsWith("/uploads/private/");
 
-const isLegacyUploadValue = (value, publicBase) => {
+const isLegacyUploadValue = (value) => {
+  if (value.startsWith("/uploads/")) {
+    return true;
+  }
   if (
-    value.startsWith("r2://") ||
-    (Boolean(publicBase) && value.startsWith(`${publicBase}/`)) ||
-    value.startsWith("/uploads/") ||
-    (isPrivatePrefix(value) &&
-      Boolean(process.env.R2_ACCOUNT_ID || process.env.UPLOAD_STORAGE_DIR))
+    isPrivatePrefix(value) &&
+    Boolean(process.env.UPLOAD_STORAGE_DIR)
   ) {
     return true;
   }
@@ -133,8 +129,25 @@ const isLegacyUploadValue = (value, publicBase) => {
   }
 };
 
-function getCandidates(spec, record) {
+export function getCandidates(spec, record) {
   const found = [];
+  if (spec.model === RiderDocument) {
+    const fieldPath =
+      typeof record.fileKey === "string" && record.fileKey.trim()
+        ? "fileKey"
+        : "fileUrl";
+    const value = record[fieldPath];
+    if (typeof value === "string" && value.trim()) {
+      found.push({
+        fieldPath,
+        value,
+        isPrivate: true,
+        prefix: "private/riders/documents",
+      });
+    }
+    return found;
+  }
+
   for (const [fieldPath, isPrivate, prefix] of spec.fields || []) {
     const value = fieldPath
       .split(".")
@@ -162,8 +175,11 @@ function getCandidates(spec, record) {
   return found;
 }
 
-function getMetadataPaths(model, fieldPath) {
-  if (model === RiderDocument && fieldPath === "fileKey") {
+export function getMetadataPaths(model, fieldPath) {
+  if (
+    model === RiderDocument &&
+    (fieldPath === "fileKey" || fieldPath === "fileUrl")
+  ) {
     return {
       provider: "storageProvider",
       bucket: "storageBucket",
@@ -216,6 +232,7 @@ function getPathValue(record, fieldPath) {
 }
 
 async function main() {
+  await import("../config/loadEnvironment.js");
   if (apply && process.env.NODE_ENV !== "production") {
     throw new Error("Run --apply with NODE_ENV=production and production storage credentials.");
   }
@@ -223,7 +240,6 @@ async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
   const ledger = mongoose.connection.db.collection(migrationCollectionName);
   const storage = apply ? createUploadStorage() : null;
-  const publicBase = process.env.R2_PUBLIC_BASE_URL || "";
   const summary = { scanned: 0, legacy: 0, migrated: 0, skipped: 0, errors: 0 };
 
   if (rollback) {
@@ -284,7 +300,7 @@ async function main() {
       summary.scanned += 1;
       for (const candidate of getCandidates(spec, record)) {
         if (
-          !isLegacyUploadValue(candidate.value, publicBase) ||
+          !isLegacyUploadValue(candidate.value) ||
           /^(?:supabase|imagekit):\/\//.test(candidate.value)
         ) {
           summary.skipped += 1;
@@ -437,8 +453,13 @@ async function main() {
   );
 }
 
-try {
-  await main();
-} finally {
-  await mongoose.disconnect();
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  try {
+    await main();
+  } finally {
+    await mongoose.disconnect();
+  }
 }

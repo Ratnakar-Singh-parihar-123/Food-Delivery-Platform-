@@ -7,9 +7,10 @@ import path from "node:path";
 const storageDirectory = await fs.mkdtemp(
   path.join(os.tmpdir(), "foodmitra-banner-static-"),
 );
-process.env.BANNER_STORAGE_DRIVER = "local";
-process.env.BANNER_STORAGE_DIR = storageDirectory;
-process.env.BANNER_PUBLIC_URL_BASE = "https://api.example.com";
+process.env.PUBLIC_UPLOAD_STORAGE_DRIVER = "local";
+process.env.PRIVATE_UPLOAD_STORAGE_DRIVER = "local";
+process.env.UPLOAD_STORAGE_DIR = storageDirectory;
+process.env.PUBLIC_UPLOAD_URL_BASE = "https://api.example.com";
 
 const [{ default: app }, { bannerStorage }] = await Promise.all([
   import("../app.js"),

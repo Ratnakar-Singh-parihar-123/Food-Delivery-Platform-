@@ -3,13 +3,6 @@ import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  PutObjectCommand,
-  S3Client,
-} from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const serverDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -18,7 +11,7 @@ const serverDirectory = path.resolve(
 export const PRIVATE_UPLOAD_CACHE_CONTROL = "private, no-store";
 export const PRIVATE_UPLOAD_SIGNED_URL_EXPIRY_SECONDS = 300;
 const MAX_SIGNED_URL_EXPIRY_SECONDS = 900;
-const STORAGE_URI = /^(supabase|r2):\/\/([^/]+)\/(.+)$/;
+const STORAGE_URI = /^supabase:\/\/([^/]+)\/(.+)$/;
 
 const normalizePrefix = (prefix) => {
   const segments = String(prefix || "uploads")
@@ -34,105 +27,24 @@ const normalizePrefix = (prefix) => {
   return segments.join("/");
 };
 
-const legacyR2Config = (env) => {
-  const accountId = env.R2_ACCOUNT_ID;
-  const publicBucket = env.R2_PUBLIC_BUCKET;
-  const privateBucket = env.R2_PRIVATE_BUCKET;
-  const region = env.R2_REGION || "auto";
-  const endpoint =
-    env.R2_ENDPOINT ||
-    (accountId ? `https://${accountId}.r2.cloudflarestorage.com` : "");
-  const publicUrlBase = (
-    env.R2_PUBLIC_BASE_URL ||
-    env.PUBLIC_UPLOAD_URL_BASE ||
-    ""
-  ).replace(/\/+$/, "");
-  const accessKeyId = env.R2_ACCESS_KEY_ID || env.UPLOAD_S3_ACCESS_KEY_ID;
-  const secretAccessKey =
-    env.R2_SECRET_ACCESS_KEY || env.UPLOAD_S3_SECRET_ACCESS_KEY;
-
-  if (
-    !accountId ||
-    !publicBucket ||
-    !privateBucket ||
-    !publicUrlBase ||
-    !endpoint ||
-    !accessKeyId ||
-    !secretAccessKey
-  ) {
-    throw new Error(
-      "Legacy R2 storage requires R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ENDPOINT, R2_PUBLIC_BASE_URL, R2_PUBLIC_BUCKET, and R2_PRIVATE_BUCKET.",
-    );
-  }
-  if (!/^https:\/\/[^/]+$/.test(endpoint)) {
-    throw new Error("R2_ENDPOINT must be an HTTPS endpoint without a path.");
-  }
-  return {
-    driver: "s3",
-    endpoint,
-    region,
-    publicBucket,
-    privateBucket,
-    publicUrlBase,
-    forcePathStyle: true,
-    credentials: { accessKeyId, secretAccessKey },
-  };
-};
-
 export const getUploadStorageConfig = (env = process.env) => {
   const environment = String(env.NODE_ENV || "").trim().toLowerCase();
   const production = environment === "production";
-  const legacyDriver = env.UPLOAD_STORAGE_DRIVER;
-  const hasLegacyR2Settings = [
-    "R2_ACCOUNT_ID",
-    "R2_ACCESS_KEY_ID",
-    "R2_SECRET_ACCESS_KEY",
-    "R2_ENDPOINT",
-    "R2_PUBLIC_BASE_URL",
-    "R2_PUBLIC_BUCKET",
-    "R2_PRIVATE_BUCKET",
-  ].some((name) => env[name]);
-  const legacyR2 =
-    legacyDriver === "s3" || hasLegacyR2Settings
-      ? legacyR2Config(env)
-      : null;
   const publicDriver =
-    env.PUBLIC_UPLOAD_STORAGE_DRIVER ||
-    (legacyDriver === "local"
-      ? "local"
-      : legacyDriver === "s3"
-        ? "s3"
-        : production
-          ? ""
-          : "local");
+    env.PUBLIC_UPLOAD_STORAGE_DRIVER || (production ? "" : "local");
   const privateDriver =
-    env.PRIVATE_UPLOAD_STORAGE_DRIVER ||
-    (legacyDriver === "local"
-      ? "local"
-      : legacyDriver === "s3"
-        ? "s3"
-        : production
-          ? ""
-          : "local");
-  const supportedPublicDrivers = ["local", "imagekit", "s3"];
-  const supportedPrivateDrivers = ["local", "supabase", "s3"];
+    env.PRIVATE_UPLOAD_STORAGE_DRIVER || (production ? "" : "local");
+  const supportedPublicDrivers = ["local", "imagekit"];
+  const supportedPrivateDrivers = ["local", "supabase"];
 
   if (!supportedPublicDrivers.includes(publicDriver)) {
     throw new Error(
-      "PUBLIC_UPLOAD_STORAGE_DRIVER must be local, imagekit, or the legacy s3 driver.",
+      "PUBLIC_UPLOAD_STORAGE_DRIVER must be local or imagekit.",
     );
   }
   if (!supportedPrivateDrivers.includes(privateDriver)) {
     throw new Error(
-      "PRIVATE_UPLOAD_STORAGE_DRIVER must be local, supabase, or the legacy s3 driver.",
-    );
-  }
-  if (
-    (publicDriver === "s3" || privateDriver === "s3") &&
-    (!legacyR2 || publicDriver !== "s3" || privateDriver !== "s3")
-  ) {
-    throw new Error(
-      "Legacy R2 compatibility requires both public and private storage drivers to be s3.",
+      "PRIVATE_UPLOAD_STORAGE_DRIVER must be local or supabase.",
     );
   }
   if (
@@ -168,7 +80,7 @@ export const getUploadStorageConfig = (env = process.env) => {
     (publicDriver === "local" || privateDriver === "local")
   ) {
     throw new Error(
-      "Production uploads must use ImageKit/Supabase or explicitly configured legacy R2, not local storage.",
+      "Production uploads must use ImageKit for public files and Supabase for private files.",
     );
   }
 
@@ -213,15 +125,6 @@ export const getUploadStorageConfig = (env = process.env) => {
     };
   }
 
-  if (
-    production &&
-    publicDriver === "s3" &&
-    privateDriver === "s3" &&
-    !legacyR2
-  ) {
-    throw new Error("Legacy R2 storage configuration is incomplete.");
-  }
-
   return {
     driver:
       publicDriver === privateDriver ? publicDriver : "separate",
@@ -233,7 +136,6 @@ export const getUploadStorageConfig = (env = process.env) => {
       : null,
     imagekit,
     supabase,
-    legacyR2,
   };
 };
 
@@ -243,7 +145,7 @@ const storageUri = (provider, bucket, key) =>
 const readStorageUri = (value) => {
   const match = STORAGE_URI.exec(value);
   return match
-    ? { provider: match[1], bucket: match[2], key: match[3] }
+    ? { provider: "supabase", bucket: match[1], key: match[2] }
     : null;
 };
 
@@ -304,25 +206,11 @@ const validateUploadContent = (file) => {
 
 export const createUploadStorage = (
   env = process.env,
-  { s3Client, fetchImpl = globalThis.fetch } = {},
+  { fetchImpl = globalThis.fetch } = {},
 ) => {
   const config = getUploadStorageConfig(env);
-  const client =
-    config.legacyR2
-      ? s3Client ||
-        new S3Client({
-          region: config.legacyR2.region,
-          endpoint: config.legacyR2.endpoint,
-          forcePathStyle: config.legacyR2.forcePathStyle,
-          credentials: config.legacyR2.credentials,
-        })
-      : null;
 
   const isPrivateKey = (key) => key.startsWith("private/");
-  const getLegacyBucket = (key) =>
-    isPrivateKey(key)
-      ? config.legacyR2.privateBucket
-      : config.legacyR2.publicBucket;
 
   async function imagekitRequest(url, options = {}) {
     const response = await fetchImpl(url, {
@@ -420,59 +308,18 @@ export const createUploadStorage = (
           expiresInSeconds,
         );
       }
-      if (location?.provider === "r2") {
-        if (!client || !config.legacyR2) {
-          throw new Error("Legacy R2 credentials are not configured.");
-        }
-        return getSignedUrl(
-          client,
-          new GetObjectCommand({
-            Bucket: location.bucket,
-            Key: location.key,
-            ResponseCacheControl: PRIVATE_UPLOAD_CACHE_CONTROL,
-          }),
-          { expiresIn: expiresInSeconds },
-        );
-      }
-
       if (/^https?:\/\//i.test(urlOrKey)) {
         throw new Error(
           "Private signed read URLs require a storage key, not a public URL.",
         );
       }
-      const key = urlOrKey.startsWith(config.legacyR2?.publicUrlBase || "\0")
-        ? urlOrKey.slice(config.legacyR2.publicUrlBase.length + 1)
-        : urlOrKey;
-      if (
-        config.privateDriver === "s3" &&
-        config.legacyR2 &&
-        isPrivateKey(key)
-      ) {
-        return getSignedUrl(
-          client,
-          new GetObjectCommand({
-            Bucket: config.legacyR2.privateBucket,
-            Key: key,
-            ResponseCacheControl: PRIVATE_UPLOAD_CACHE_CONTROL,
-          }),
-          { expiresIn: Math.min(expiresInSeconds, MAX_SIGNED_URL_EXPIRY_SECONDS) },
-        );
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(urlOrKey)) {
+        throw new Error("Unsupported private storage provider.");
       }
       if (config.privateDriver === "supabase") {
-        if (config.legacyR2 && isPrivateKey(key)) {
-          return getSignedUrl(
-            client,
-            new GetObjectCommand({
-              Bucket: config.legacyR2.privateBucket,
-              Key: key,
-              ResponseCacheControl: PRIVATE_UPLOAD_CACHE_CONTROL,
-            }),
-            { expiresIn: Math.min(expiresInSeconds, MAX_SIGNED_URL_EXPIRY_SECONDS) },
-          );
-        }
         return signedSupabaseRead(
           config.supabase.bucket,
-          key,
+          urlOrKey,
           expiresInSeconds,
         );
       }
@@ -483,24 +330,6 @@ export const createUploadStorage = (
         throw new Error("Upload key is required.");
       }
       const location = readStorageUri(urlOrKey);
-      if (
-        config.legacyR2 &&
-        urlOrKey.startsWith(config.legacyR2.publicUrlBase)
-      ) {
-        const key = decodeURIComponent(
-          new URL(urlOrKey).pathname.replace(/^\/+/, ""),
-        );
-        if (!key || key.split("/").includes("..")) {
-          throw new Error("Invalid legacy public upload URL.");
-        }
-        const response = await client.send(
-          new GetObjectCommand({
-            Bucket: config.legacyR2.publicBucket,
-            Key: key,
-          }),
-        );
-        return Buffer.from(await response.Body.transformToByteArray());
-      }
       if (
         config.publicDriver === "imagekit" &&
         /^https:\/\/[^/]+/.test(urlOrKey) &&
@@ -521,23 +350,8 @@ export const createUploadStorage = (
         );
         return Buffer.from(await response.arrayBuffer());
       }
-      if (location?.provider === "r2") {
-        if (!client) {
-          throw new Error("Legacy R2 credentials are not configured.");
-        }
-        const response = await client.send(
-          new GetObjectCommand({ Bucket: location.bucket, Key: location.key }),
-        );
-        return Buffer.from(await response.Body.transformToByteArray());
-      }
-      if (config.legacyR2 && isPrivateKey(urlOrKey)) {
-        const response = await client.send(
-          new GetObjectCommand({
-            Bucket: config.legacyR2.privateBucket,
-            Key: urlOrKey,
-          }),
-        );
-        return Buffer.from(await response.Body.transformToByteArray());
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(urlOrKey) && !location) {
+        throw new Error("Storage read is not available for this upload key.");
       }
 
       let localKey = null;
@@ -685,30 +499,6 @@ export const createUploadStorage = (
         };
       }
 
-      if (driver === "s3" && config.legacyR2) {
-        await client.send(
-          new PutObjectCommand({
-            Bucket: getLegacyBucket(key),
-            Key: key,
-            Body: file.buffer,
-            ContentType: file.mimetype,
-            CacheControl: isPrivate
-              ? PRIVATE_UPLOAD_CACHE_CONTROL
-              : "public, max-age=31536000, immutable",
-          }),
-        );
-        return {
-          key: storageUri("r2", getLegacyBucket(key), key),
-          url: isPrivate
-            ? storageUri("r2", getLegacyBucket(key), key)
-            : `${config.legacyR2.publicUrlBase}/${key}`,
-          path: null,
-          storageProvider: "r2",
-          storageBucket: getLegacyBucket(key),
-          storageKey: key,
-        };
-      }
-
       throw new Error(`Unsupported upload storage driver: ${driver}`);
     },
     async delete(urlOrKey) {
@@ -722,46 +512,12 @@ export const createUploadStorage = (
         });
         return true;
       }
-      if (location?.provider === "r2") {
-        if (!client) return false;
-        await client.send(
-          new DeleteObjectCommand({
-            Bucket: location.bucket,
-            Key: location.key,
-          }),
-        );
-        return true;
-      }
       if (urlOrKey.startsWith("imagekit://")) {
         const fileId = urlOrKey.slice("imagekit://".length);
         if (!/^[A-Za-z0-9_-]+$/.test(fileId)) return false;
         await imagekitRequest(
           `https://api.imagekit.io/v1/files/${encodeURIComponent(fileId)}`,
           { method: "DELETE" },
-        );
-        return true;
-      }
-
-      if (config.legacyR2 && urlOrKey.startsWith(config.legacyR2.publicUrlBase)) {
-        const key = urlOrKey.slice(config.legacyR2.publicUrlBase.length + 1);
-        if (!key || key.startsWith("/") || key.split("/").includes("..")) {
-          return false;
-        }
-        await client.send(
-          new DeleteObjectCommand({
-            Bucket: getLegacyBucket(key),
-            Key: key,
-          }),
-        );
-        return true;
-      }
-
-      if (config.privateDriver === "s3" && config.legacyR2 && isPrivateKey(urlOrKey)) {
-        await client.send(
-          new DeleteObjectCommand({
-            Bucket: config.legacyR2.privateBucket,
-            Key: urlOrKey,
-          }),
         );
         return true;
       }
@@ -806,6 +562,13 @@ export const createUploadStorage = (
           { method: "DELETE" },
         );
         return true;
+      }
+
+      if (
+        /^https?:\/\//i.test(urlOrKey) ||
+        /^[a-z][a-z0-9+.-]*:\/\//i.test(urlOrKey)
+      ) {
+        return false;
       }
 
       let relativePath = urlOrKey;

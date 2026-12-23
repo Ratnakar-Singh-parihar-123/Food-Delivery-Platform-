@@ -52,31 +52,6 @@ assert.doesNotThrow(() =>
   }),
 );
 
-assert.doesNotThrow(() =>
-  validateEnvironment({
-    ...base,
-    NODE_ENV: "production",
-    UPLOAD_STORAGE_DRIVER: "s3",
-    R2_ACCOUNT_ID: "account",
-    R2_ACCESS_KEY_ID: "access",
-    R2_SECRET_ACCESS_KEY: "secret",
-    R2_ENDPOINT: "https://account.r2.cloudflarestorage.com",
-    R2_PUBLIC_BUCKET: "foodmitra-public",
-    R2_PRIVATE_BUCKET: "foodmitra-private",
-    R2_PUBLIC_BASE_URL: "https://assets.example.com",
-  }),
-);
-
-assert.throws(
-  () =>
-    validateEnvironment({
-      ...base,
-      NODE_ENV: "production",
-      UPLOAD_STORAGE_DRIVER: "s3",
-    }),
-  /R2_ACCOUNT_ID/,
-);
-
 assert.throws(
   () =>
     validateEnvironment({

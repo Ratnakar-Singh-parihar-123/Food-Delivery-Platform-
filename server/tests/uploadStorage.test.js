@@ -3,11 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
-  DeleteObjectCommand,
-  GetObjectCommand,
-  PutObjectCommand,
-} from "@aws-sdk/client-s3";
-import {
   createUploadStorage,
   getUploadStorageConfig,
   PRIVATE_UPLOAD_SIGNED_URL_EXPIRY_SECONDS,
@@ -19,7 +14,6 @@ const pngBuffer = Buffer.concat([
   Buffer.from("public"),
 ]);
 const pdfBuffer = Buffer.from("%PDF-1.7\nprivate");
-const jpegBuffer = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x01]);
 const developmentEnv = {
   NODE_ENV: "development",
   PUBLIC_UPLOAD_STORAGE_DRIVER: "local",
@@ -279,66 +273,14 @@ try {
     /Invalid upload storage path/,
   );
 
-  const publicBucket = "foodmitra-public";
-  const privateBucket = "foodmitra-private";
-  const r2Env = {
-    NODE_ENV: "production",
-    UPLOAD_STORAGE_DRIVER: "s3",
-    R2_ACCOUNT_ID: "account",
-    R2_ACCESS_KEY_ID: "access",
-    R2_SECRET_ACCESS_KEY: "secret",
-    R2_ENDPOINT: "https://custom-r2.example.test",
-    R2_REGION: "auto",
-    R2_PUBLIC_BUCKET: publicBucket,
-    R2_PRIVATE_BUCKET: privateBucket,
-    R2_PUBLIC_BASE_URL: "https://assets.example.com",
-  };
-  assert.equal(getUploadStorageConfig(r2Env).legacyR2.endpoint, r2Env.R2_ENDPOINT);
-  const s3Commands = [];
-  const r2Storage = createUploadStorage(r2Env, {
-    s3Client: {
-      async send(command) {
-        s3Commands.push(command);
-        if (command instanceof GetObjectCommand) {
-          return {
-            Body: {
-              async transformToByteArray() {
-                return pdfBuffer;
-              },
-            },
-          };
-        }
-      },
-    },
-  });
-  const r2Public = await r2Storage.save(
-    {
-      originalname: "menu.jpg",
-      mimetype: "image/jpeg",
-      buffer: jpegBuffer,
-    },
-    "vendors/menu",
+  await assert.rejects(
+    localStorage.read("legacy://private/riders/unresolved.pdf"),
+    /Storage read is not available/,
   );
-  assert.ok(s3Commands[0] instanceof PutObjectCommand);
-  assert.equal(s3Commands[0].input.Bucket, publicBucket);
-  assert.equal(r2Public.storageProvider, "r2");
-  const r2Private = await r2Storage.save(
-    {
-      originalname: "aadhaar.pdf",
-      mimetype: "application/pdf",
-      buffer: pdfBuffer,
-    },
-    "private/riders/documents",
+  assert.equal(
+    await localStorage.delete("https://legacy.example.test/uploads/photo.jpg"),
+    false,
   );
-  assert.ok(s3Commands[1] instanceof PutObjectCommand);
-  assert.equal(s3Commands[1].input.Bucket, privateBucket);
-  assert.equal(r2Private.storageProvider, "r2");
-  assert.deepEqual(await r2Storage.read("private/riders/legacy.pdf"), pdfBuffer);
-  assert.ok(s3Commands[2] instanceof GetObjectCommand);
-  assert.equal(s3Commands[2].input.Bucket, privateBucket);
-  await r2Storage.delete(r2Private.key);
-  assert.ok(s3Commands[3] instanceof DeleteObjectCommand);
-  assert.equal(s3Commands[3].input.Bucket, privateBucket);
 
   const publicEndpointRejected = createUploadStorage(productionEnv, {
     fetchImpl: async () => Response.json({}),

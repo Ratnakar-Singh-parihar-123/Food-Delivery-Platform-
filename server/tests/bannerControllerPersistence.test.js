@@ -7,9 +7,10 @@ const storageDirectory = await fs.mkdtemp(
   path.join(os.tmpdir(), "foodmitra-banner-controller-"),
 );
 const bannerFilesDirectory = path.join(storageDirectory, "banners");
-process.env.BANNER_STORAGE_DRIVER = "local";
-process.env.BANNER_STORAGE_DIR = storageDirectory;
-process.env.BANNER_PUBLIC_URL_BASE = "https://api.example.com";
+process.env.PUBLIC_UPLOAD_STORAGE_DRIVER = "local";
+process.env.PRIVATE_UPLOAD_STORAGE_DRIVER = "local";
+process.env.UPLOAD_STORAGE_DIR = storageDirectory;
+process.env.PUBLIC_UPLOAD_URL_BASE = "https://api.example.com";
 
 const [{ default: Banner }, controller, { bannerStorage }] = await Promise.all([
   import("../models/banner.js"),
