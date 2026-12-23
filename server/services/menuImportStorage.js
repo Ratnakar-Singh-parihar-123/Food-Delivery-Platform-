@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createUploadStorage } from "./uploadStorage.js";
 
 const serverDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -27,6 +28,8 @@ if (
 }
 
 export async function ensureMenuImportStorage() {
+  await createUploadStorage().initialize();
+  if (createUploadStorage().config.privateDriver !== "local") return;
   await fs.mkdir(menuImportStorageDirectory, {
     recursive: true,
     mode: 0o700,
@@ -35,6 +38,13 @@ export async function ensureMenuImportStorage() {
 }
 
 export function resolveMenuImportPath(filePath) {
+  if (
+    typeof filePath === "string" &&
+    (filePath.startsWith("private/vendor-menu-imports/") ||
+      /^(?:supabase|r2):\/\//.test(filePath))
+  ) {
+    return filePath;
+  }
   const resolvedPath = path.resolve(filePath);
   const relativePath = path.relative(menuImportStorageDirectory, resolvedPath);
   if (
@@ -49,6 +59,14 @@ export function resolveMenuImportPath(filePath) {
 }
 
 export async function removeMenuImportFile(filePath) {
+  if (
+    typeof filePath === "string" &&
+    (filePath.startsWith("private/vendor-menu-imports/") ||
+      /^(?:supabase|r2):\/\//.test(filePath))
+  ) {
+    await createUploadStorage().delete(filePath);
+    return;
+  }
   const resolvedPath = resolveMenuImportPath(filePath);
   try {
     await fs.unlink(resolvedPath);
@@ -59,4 +77,28 @@ export async function removeMenuImportFile(filePath) {
 
 export async function removeMenuImportFiles(filePaths) {
   await Promise.all(filePaths.map((filePath) => removeMenuImportFile(filePath)));
+}
+
+export async function readMenuImportFile(filePath) {
+  if (
+    typeof filePath === "string" &&
+    (filePath.startsWith("private/vendor-menu-imports/") ||
+      /^(?:supabase|r2):\/\//.test(filePath))
+  ) {
+    const storage = createUploadStorage();
+    if (storage.config.privateDriver === "local") {
+      return storage.read(filePath);
+    }
+    if (/^(?:supabase|r2):\/\//.test(filePath)) {
+      return storage.read(filePath);
+    }
+    const signedUrl = await storage.signedReadUrl(filePath);
+    const response = await fetch(signedUrl);
+    if (!response.ok) {
+      throw new Error(`Failed to retrieve menu import source: HTTP ${response.status}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+  const resolvedPath = resolveMenuImportPath(filePath);
+  return fs.readFile(resolvedPath);
 }

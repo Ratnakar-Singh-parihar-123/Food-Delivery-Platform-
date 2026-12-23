@@ -114,26 +114,56 @@ try {
 
   assert.throws(
     () => getBannerStorageConfig({ NODE_ENV: "production" }),
-    /BANNER_STORAGE_DRIVER/,
+    /PUBLIC_UPLOAD_STORAGE_DRIVER/,
   );
   assert.throws(
     () =>
       getBannerStorageConfig({
         NODE_ENV: "production",
-        BANNER_STORAGE_DRIVER: "local",
+        UPLOAD_STORAGE_DRIVER: "local",
+        UPLOAD_STORAGE_DIR: "/var/data/uploads",
       }),
-    /BANNER_STORAGE_DIR.*persistent disk.*BANNER_PUBLIC_URL_BASE/,
+    /must use ImageKit\/Supabase/,
   );
   assert.throws(
     () =>
       getBannerStorageConfig({
         NODE_ENV: "production",
-        BANNER_STORAGE_DRIVER: "s3",
-        BANNER_S3_BUCKET: "foodmitra-banners",
-        BANNER_S3_REGION: "ap-south-1",
+        UPLOAD_STORAGE_DRIVER: "s3",
+        R2_ACCOUNT_ID: "account",
       }),
-    /BANNER_PUBLIC_URL_BASE/,
+    /Legacy R2 storage requires/,
   );
+
+  const imageKitEnv = {
+    NODE_ENV: "production",
+    PUBLIC_UPLOAD_STORAGE_DRIVER: "imagekit",
+    PRIVATE_UPLOAD_STORAGE_DRIVER: "supabase",
+    IMAGEKIT_PUBLIC_KEY: "public-test",
+    IMAGEKIT_PRIVATE_KEY: "private-test",
+    IMAGEKIT_URL_ENDPOINT: "https://ik.imagekit.io/test-id",
+    SUPABASE_URL: "https://project.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-test",
+    SUPABASE_PRIVATE_BUCKET: "foodmitra-private",
+  };
+  const imageKitCalls = [];
+  const imageKitBannerStorage = createBannerStorage(
+    getBannerStorageConfig(imageKitEnv),
+    {
+      fetchImpl: async (url, options = {}) => {
+        imageKitCalls.push({ url: String(url), options });
+        return Response.json({
+          fileId: "banner-id",
+          url: "https://ik.imagekit.io/test-id/banners/banner.webp",
+        });
+      },
+    },
+  );
+  assert.equal(
+    await imageKitBannerStorage.save(image),
+    "https://ik.imagekit.io/test-id/banners/banner.webp",
+  );
+  assert.equal(imageKitCalls[0].options.method, "POST");
 } finally {
   await fs.rm(temporaryDirectory, { recursive: true, force: true });
 }

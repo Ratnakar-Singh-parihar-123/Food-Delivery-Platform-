@@ -22,6 +22,9 @@ const riderDocumentSchema = new mongoose.Schema(
     },
     fileUrl: { type: String, required: true },
     fileKey: { type: String, default: "", select: false },
+    storageProvider: { type: String, default: "" },
+    storageBucket: { type: String, default: "" },
+    storageKey: { type: String, default: "" },
     status: {
       type: String,
       enum: ["pending", "verified", "rejected", "approved"],

@@ -1,7 +1,7 @@
 // middleware/vendorUpload.js
 import multer from "multer";
 import path from "path";
-import fs from "fs";
+import { createHash } from "node:crypto";
 import { createUploadStorage } from "../services/uploadStorage.js";
 
 import { ApiError } from "../utils/ApiError.js";
@@ -9,20 +9,6 @@ import { ApiError } from "../utils/ApiError.js";
 /* =====================================================
    DIRECTORIES
 ===================================================== */
-
-const profileDirectory = path.resolve("uploads/vendors/profiles");
-const galleryDirectory = path.resolve("uploads/vendors/gallery");
-const documentDirectory = path.resolve("private/vendors/registration-documents");
-const menuDirectory = path.resolve("uploads/vendors/menu");
-const categoryDirectory = path.resolve("uploads/categories"); // ✅ new
-
-[profileDirectory, galleryDirectory, documentDirectory, menuDirectory, categoryDirectory].forEach(
-  (directory) => {
-    if (!fs.existsSync(directory)) {
-      fs.mkdirSync(directory, { recursive: true });
-    }
-  },
-);
 
 /* =====================================================
    REGISTRATION STORAGE
@@ -37,12 +23,9 @@ const createSharedStorage = prefixResolver => ({
     file.stream.on("end", async () => {
       try {
         const prefix = prefixResolver(file);
+        const buffer = Buffer.concat(chunks);
         const saved = await sharedStorage.save(
-          {
-            originalname: file.originalname,
-            mimetype: file.mimetype,
-            buffer: Buffer.concat(chunks),
-          },
+          { originalname: file.originalname, mimetype: file.mimetype, buffer },
           prefix,
         );
         cb(null, {
@@ -50,7 +33,12 @@ const createSharedStorage = prefixResolver => ({
           path: saved.path,
           url: saved.url,
           key: saved.key,
-          size: Buffer.concat(chunks).length,
+          storageProvider: saved.storageProvider,
+          storageBucket: saved.storageBucket,
+          storageKey: saved.storageKey,
+          size: buffer.length,
+          header: buffer.subarray(0, 12),
+          contentHash: createHash("sha256").update(buffer).digest("hex"),
         });
       } catch (error) {
         cb(error);

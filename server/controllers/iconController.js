@@ -21,7 +21,7 @@ export const createIcon = async (req, res) => {
         .json({ success: false, message: "Name and label are required" });
     }
     // ✅ Save image path if file exists
-    const imagePath = req.file ? `/uploads/icons/${req.file.filename}` : "";
+    const imagePath = req.file ? req.file.url : "";
     const icon = new CategoryIcon({ name, label, image: imagePath });
     await icon.save();
     res.status(201).json({ success: true, data: { icon } });
@@ -48,7 +48,7 @@ export const updateIcon = async (req, res) => {
     if (name) icon.name = name;
     if (label) icon.label = label;
     if (isActive !== undefined) icon.isActive = isActive;
-    if (req.file) icon.image = `/uploads/icons/${req.file.filename}`;
+    if (req.file) icon.image = req.file.url;
     await icon.save();
     res.status(200).json({ success: true, data: { icon } });
   } catch (error) {

@@ -1000,7 +1000,15 @@ const testCustomerNotificationsArePaginated = async () => {
 const testAdminListsBothTiffinAndVendorApprovals = async () => {
   const originalHouseFind = TiffinHouse.find;
   const originalVendorFind = Vendor.find;
-  const pendingHouse = { _id: "pending-house", approvalStatus: "pending" };
+  const pendingHouse = {
+    _id: "pending-house",
+    approvalStatus: "pending",
+    kyc: {
+      panImage: "supabase://private/private/tiffin-house/pan.pdf",
+      aadhaarImage: "/uploads/private/tiffin-house/aadhaar.pdf",
+      businessLicense: "",
+    },
+  };
   const legacyHouse = { _id: "legacy-house" };
   let houseFilter;
   let vendorFilter;
@@ -1035,6 +1043,13 @@ const testAdminListsBothTiffinAndVendorApprovals = async () => {
       pendingHouse,
       legacyHouse,
     ]);
+    assert.deepEqual(pendingHouse.kyc.documentAvailability, {
+      panImage: true,
+      aadhaarImage: true,
+      businessLicense: false,
+    });
+    assert.equal(pendingHouse.kyc.panImage, undefined);
+    assert.equal(pendingHouse.kyc.aadhaarImage, undefined);
     assert.deepEqual(houseFilter, {
       $or: [
         { approvalStatus: "pending" },

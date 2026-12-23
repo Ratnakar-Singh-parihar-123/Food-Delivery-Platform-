@@ -31,6 +31,7 @@ import {
   rejectVendorApi,
 } from "../../../src/api/adminApi";
 import { socket } from "../../../src/socket/socket";
+import PrivateTiffinDocumentButton from "../../components/PrivateTiffinDocumentButton";
 
 const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
 
@@ -500,9 +501,21 @@ function StatsCard({
 function DetailsDrawer({ data, loading, onClose, onApprove, onReject }) {
   const title = data.businessName || "Tiffin House";
   const documents = [
-    { label: "Business License", path: data.kyc?.businessLicense },
-    { label: "PAN Card", path: data.kyc?.panImage },
-    { label: "Aadhaar Card", path: data.kyc?.aadhaarImage },
+    {
+      label: "Business License",
+      field: "businessLicense",
+      available: data.kyc?.documentAvailability?.businessLicense,
+    },
+    {
+      label: "PAN Card",
+      field: "panImage",
+      available: data.kyc?.documentAvailability?.panImage,
+    },
+    {
+      label: "Aadhaar Card",
+      field: "aadhaarImage",
+      available: data.kyc?.documentAvailability?.aadhaarImage,
+    },
   ];
 
   return (
@@ -601,7 +614,9 @@ function DetailsDrawer({ data, loading, onClose, onApprove, onReject }) {
                 <DocumentCard
                   key={doc.label}
                   label={doc.label}
-                  path={doc.path}
+                  tiffinHouseId={data._id}
+                  field={doc.field}
+                  available={doc.available}
                 />
               ))}
             </div>
@@ -756,34 +771,26 @@ function Detail({ label, value }) {
   );
 }
 
-function DocumentCard({ label, path }) {
-  const url = path
-    ? path.startsWith("http")
-      ? path
-      : `${API_ORIGIN}${path}`
-    : null;
+function DocumentCard({ label, tiffinHouseId, field, available }) {
   return (
     <div className="flex items-center gap-3 p-4 border rounded-2xl border-gray-200/60 bg-white/50 backdrop-blur-sm">
       <span
-        className={`flex h-10 w-10 items-center justify-center rounded-xl ${url ? "bg-green-50 text-green-600" : "bg-gray-100 text-gray-400"}`}
+        className={`flex h-10 w-10 items-center justify-center rounded-xl ${available ? "bg-green-50 text-green-600" : "bg-gray-100 text-gray-400"}`}
       >
         <FileCheck2 className="w-5 h-5" />
       </span>
       <div className="flex-1 min-w-0">
         <p className="text-xs font-bold text-gray-800 truncate">{label}</p>
         <p className="mt-0.5 text-[10px] text-gray-400">
-          {url ? "Document uploaded" : "Not uploaded"}
+          {available ? "Document uploaded" : "Not uploaded"}
         </p>
       </div>
-      {url && (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center justify-center w-8 h-8 text-orange-600 transition rounded-lg bg-orange-50 hover:bg-orange-100"
-        >
-          <Eye className="w-4 h-4" />
-        </a>
+      {available && (
+        <PrivateTiffinDocumentButton
+          tiffinHouseId={tiffinHouseId}
+          field={field}
+          label={label}
+        />
       )}
     </div>
   );

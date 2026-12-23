@@ -30,8 +30,7 @@ import {
   updateTiffinHouseStatusApi,
 } from "../../../src/api/adminApi";
 import { socket } from "../../../src/socket/socket";
-
-const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || "http://localhost:9000";
+import PrivateTiffinDocumentButton from "../../components/PrivateTiffinDocumentButton";
 
 /* ─── Springs (shared with rest of app) ───────────────── */
 const springSmooth = { type: "spring", stiffness: 320, damping: 32, mass: 0.9 };
@@ -429,10 +428,12 @@ export default function AllTiffinHouses() {
   };
 
   const submittedDocuments = [
-    ["PAN image", selectedHouse?.kyc?.panImage],
-    ["Aadhaar image", selectedHouse?.kyc?.aadhaarImage],
-    ["Business license", selectedHouse?.kyc?.businessLicense],
-  ].filter(([, path]) => Boolean(path));
+    { label: "PAN image", field: "panImage" },
+    { label: "Aadhaar image", field: "aadhaarImage" },
+    { label: "Business license", field: "businessLicense" },
+  ].filter(({ field }) =>
+    Boolean(selectedHouse?.kyc?.documentAvailability?.[field]),
+  );
 
   return (
     <section className="mx-auto space-y-5 max-w-7xl">
@@ -1119,22 +1120,18 @@ export default function AllTiffinHouses() {
                             Submitted documents
                           </p>
                           {submittedDocuments.length ? (
-                            submittedDocuments.map(([label, path]) => (
-                              <motion.a
+                            submittedDocuments.map(({ label, field }) => (
+                              <motion.div
                                 key={label}
-                                href={
-                                  path.startsWith("http")
-                                    ? path
-                                    : `${API_ORIGIN}${path.startsWith("/") ? path : `/${path}`}`
-                                }
-                                target="_blank"
-                                rel="noreferrer"
                                 whileHover={{ x: 2 }}
                                 transition={springSnappy}
-                                className="block text-orange-700 underline-offset-2 hover:underline"
                               >
-                                {label}
-                              </motion.a>
+                                <PrivateTiffinDocumentButton
+                                  tiffinHouseId={selectedHouse._id}
+                                  field={field}
+                                  label={label}
+                                />
+                              </motion.div>
                             ))
                           ) : (
                             <p className="text-xs text-slate-500">

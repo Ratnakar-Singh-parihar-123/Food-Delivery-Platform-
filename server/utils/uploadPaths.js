@@ -1,12 +1,7 @@
 import path from "path";
-import { fileURLToPath } from "url";
+import { getUploadStorageConfig } from "../services/uploadStorage.js";
 
-const serverDirectory = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "..",
-);
-
-export const uploadsDirectory = path.join(serverDirectory, "uploads");
+export const uploadsDirectory = getUploadStorageConfig().directory;
 export const bannerUploadsDirectory = path.join(uploadsDirectory, "banners");
 
 export const resolveUploadPath = imagePath => {

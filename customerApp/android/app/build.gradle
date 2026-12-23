@@ -168,6 +168,30 @@ react {
 def enableProguardInReleaseBuilds = false
 
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
+def releaseKeystoreFile = System.getenv("FOODMITRA_ANDROID_KEYSTORE_FILE")
+def releaseKeystorePassword = System.getenv("FOODMITRA_ANDROID_KEYSTORE_PASSWORD")
+def releaseKeyAlias = System.getenv("FOODMITRA_ANDROID_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("FOODMITRA_ANDROID_KEY_PASSWORD")
+def releaseSigningConfigured = [
+    releaseKeystoreFile,
+    releaseKeystorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+].every { value -> value?.trim() }
+def releaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.toLowerCase().contains("release")
+}
+if (releaseBuildRequested && !releaseSigningConfigured) {
+    throw new GradleException(
+        "Release builds require FOODMITRA_ANDROID_KEYSTORE_FILE, FOODMITRA_ANDROID_KEYSTORE_PASSWORD, FOODMITRA_ANDROID_KEY_ALIAS, and FOODMITRA_ANDROID_KEY_PASSWORD."
+    )
+}
+if (
+    releaseBuildRequested &&
+    !project.file(releaseKeystoreFile).isFile()
+) {
+    throw new GradleException("FOODMITRA_ANDROID_KEYSTORE_FILE was not found.")
+}
 
 android {
     ndkVersion rootProject.ext.ndkVersion
@@ -200,6 +224,13 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+
+        release {
+            storeFile releaseKeystoreFile ? file(releaseKeystoreFile) : null
+            storePassword releaseKeystorePassword
+            keyAlias releaseKeyAlias
+            keyPassword releaseKeyPassword
+        }
     }
 
     buildTypes {
@@ -208,7 +239,7 @@ android {
         }
 
         release {
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
 
             proguardFiles getDefaultProguardFile(

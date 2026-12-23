@@ -236,7 +236,7 @@ export const getGlobalCategoryById = async (req, res) => {
 //     };
 
 //     if (req.file) {
-//       categoryData.image = `/uploads/categories/${req.file.filename}`;
+//       categoryData.image = req.file.url;
 //     }
 
 //     const category = new FoodCategory(categoryData);
@@ -315,7 +315,7 @@ export const createGlobalCategory = async (req, res) => {
     };
 
     if (req.file) {
-      categoryData.image = `/uploads/categories/${req.file.filename}`;
+      categoryData.image = req.file.url;
     }
 
     // Set creator only if admin authentication provides it
@@ -424,7 +424,7 @@ export const updateGlobalCategory = async (req, res) => {
       if (category.image) {
         deleteImageFile(category.image);
       }
-      category.image = `/uploads/categories/${req.file.filename}`;
+      category.image = req.file.url;
     }
 
     await category.save();

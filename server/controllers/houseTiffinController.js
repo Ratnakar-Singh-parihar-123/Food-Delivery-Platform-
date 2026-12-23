@@ -16,6 +16,7 @@ import NotificationRead from "../models/notificationRead.js";
 import VendorSettlement from "../models/VendorSettlement.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 import { findServiceAreaForLocation } from "../utils/geoUtils.js";
 import Vendor from "../models/vendor.js";
 import { getFinancialSettingsAt } from "../services/financialConfigurationService.js";
@@ -745,16 +746,21 @@ export const updateProfile = async (req, res) => {
 // uploadProfileImage (assumes multer has uploaded file to req.file)
 export const uploadProfileImage = async (req, res) => {
   try {
-    const imageUrl = req.file?.path || req.body.imageUrl;
-    if (!imageUrl) {
+    if (!req.file?.url) {
       return res
         .status(400)
-        .json({ success: false, message: "No image provided" });
+        .json({ success: false, message: "Upload a profile image file" });
     }
 
+    const previous = await TiffinHouse.findById(req.user._id).select(
+      "profileImage",
+    );
+    if (previous?.profileImage) {
+      await createUploadStorage().delete(previous.profileImage);
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
-      { profileImage: imageUrl, updatedAt: Date.now() },
+      { profileImage: req.file.url, updatedAt: Date.now() },
       { returnDocument: "after" },
     );
 
@@ -771,6 +777,12 @@ export const uploadProfileImage = async (req, res) => {
 // deleteProfileImage
 export const deleteProfileImage = async (req, res) => {
   try {
+    const previous = await TiffinHouse.findById(req.user._id).select(
+      "profileImage",
+    );
+    if (previous?.profileImage) {
+      await createUploadStorage().delete(previous.profileImage);
+    }
     const tiffinHouse = await TiffinHouse.findByIdAndUpdate(
       req.user._id,
       { $unset: { profileImage: "" }, updatedAt: Date.now() },

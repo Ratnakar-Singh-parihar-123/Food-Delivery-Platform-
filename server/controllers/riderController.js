@@ -17,7 +17,6 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { generateToken } from "../utils/generateToken.js";
 import { calculateDistance } from "../utils/geoUtils.js";
 import crypto from "crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
   isBankAccountEncryptionConfigured,
@@ -545,6 +544,9 @@ export const riderUploadDocument = asyncHandler(async (req, res) => {
   if (doc) {
     doc.fileUrl = fileUrl;
     doc.fileKey = req.file.key || "";
+    doc.storageProvider = req.file.storageProvider || "";
+    doc.storageBucket = req.file.storageBucket || "";
+    doc.storageKey = req.file.storageKey || req.file.key || "";
     doc.status = "pending";
     doc.rejectionReason = "";
     doc.verifiedBy = null;
@@ -559,6 +561,9 @@ export const riderUploadDocument = asyncHandler(async (req, res) => {
       type,
       fileUrl,
       fileKey: req.file.key || "",
+      storageProvider: req.file.storageProvider || "",
+      storageBucket: req.file.storageBucket || "",
+      storageKey: req.file.storageKey || req.file.key || "",
       status: "pending",
     });
   }
@@ -901,6 +906,9 @@ export const getRiderDocuments = asyncHandler(async (req, res) => {
     const object = doc.toObject();
     object.fileUrl = `/api/2026/rider/documents/${doc._id}/file`;
     delete object.fileKey;
+    delete object.storageProvider;
+    delete object.storageBucket;
+    delete object.storageKey;
     return object;
   });
   res.json({ success: true, data: { documents } });
@@ -914,36 +922,27 @@ export const getRiderDocumentFile = asyncHandler(async (req, res) => {
   if (!doc) throw new ApiError(404, "Rider document not found");
 
   const storage = createUploadStorage();
-  if (storage.config.driver === "s3") {
-    if (!doc.fileKey) throw new ApiError(404, "Document file not found");
-    const signedUrl = await storage.signedReadUrl(doc.fileKey);
+  const storedFile = doc.fileKey || doc.fileUrl;
+  const remoteStorage =
+    /^(?:supabase|r2):\/\//.test(storedFile) ||
+    storage.config.privateDriver !== "local";
+  if (remoteStorage) {
+    if (!storedFile) throw new ApiError(404, "Document file not found");
+    const signedUrl = await storage.signedReadUrl(storedFile);
     res.set("Cache-Control", "private, no-store");
     return res.redirect(302, signedUrl);
   }
 
-  let absolutePath = null;
-  if (doc.fileKey) {
-    absolutePath = path.resolve(storage.config.directory, doc.fileKey);
-  } else if (doc.fileUrl?.startsWith("/uploads/")) {
-    absolutePath = path.resolve(storage.config.directory, doc.fileUrl.replace(/^\/uploads\//, ""));
-  }
-  if (!absolutePath) throw new ApiError(404, "Document file not found");
-  const relativePath = path.relative(storage.config.directory, absolutePath);
-  if (
-    relativePath === ".." ||
-    relativePath.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relativePath)
-  ) {
-    throw new ApiError(404, "Document file not found");
-  }
-
   let contents;
   try {
-    contents = await fs.readFile(absolutePath);
+    contents = await storage.read(storedFile);
   } catch (error) {
     if (error.code === "ENOENT") throw new ApiError(404, "Document file not found");
     throw error;
   }
+  const filename = path.basename(
+    storedFile.replace(/^\/uploads\//, "").replace(/^.*\/(private\/)/, "$1"),
+  );
   const contentType =
     {
       ".jpg": "image/jpeg",
@@ -951,10 +950,10 @@ export const getRiderDocumentFile = asyncHandler(async (req, res) => {
       ".png": "image/png",
       ".webp": "image/webp",
       ".pdf": "application/pdf",
-    }[path.extname(absolutePath).toLowerCase()] || "application/octet-stream";
+    }[path.extname(filename).toLowerCase()] || "application/octet-stream";
   res.set({
     "Cache-Control": "private, no-store",
-    "Content-Disposition": `inline; filename="${path.basename(absolutePath)}"`,
+    "Content-Disposition": `inline; filename="${filename}"`,
     "Content-Type": contentType,
   });
   res.send(contents);

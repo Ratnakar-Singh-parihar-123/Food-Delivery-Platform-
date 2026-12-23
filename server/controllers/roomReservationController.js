@@ -447,7 +447,7 @@ export const validateRoomInput = (body, existing = {}) => {
 export const createVendorHotelRoom = asyncHandler(async (req, res) => {
   if (req.vendor.businessType !== "hotel") throw new ApiError(403, "Room management is available to hotels");
   const input = validateRoomInput(req.body);
-  input.images = (req.files || []).map((file) => `/uploads/vendors/gallery/${file.filename}`);
+  input.images = (req.files || []).map((file) => file.url);
   const room = await HotelRoom.create({ ...input, vendorId: req.vendor._id });
   res.status(201).json({ success: true, data: { room } });
 });
@@ -461,7 +461,7 @@ export const updateVendorHotelRoom = asyncHandler(async (req, res) => {
   if (typeof input.allowPayAtVenue !== "boolean" || typeof input.isAvailable !== "boolean") {
     throw new ApiError(400, "Availability and venue payment settings must be boolean");
   }
-  if (req.files?.length) input.images = req.files.map((file) => `/uploads/vendors/gallery/${file.filename}`);
+  if (req.files?.length) input.images = req.files.map((file) => file.url);
   await HotelRoom.updateOne({ _id: room._id, vendorId: req.vendor._id }, { $set: input }, { runValidators: true });
   const updated = await HotelRoom.findById(room._id).lean();
   res.json({ success: true, data: { room: updated } });

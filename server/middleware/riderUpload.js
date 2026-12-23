@@ -1,21 +1,8 @@
 import multer from "multer";
 import path from "path";
-import fs from "fs";
 import { createUploadStorage } from "../services/uploadStorage.js";
 
 import { ApiError } from "../utils/ApiError.js";
-
-const profileDirectory = path.resolve("uploads/riders/profiles");
-
-const documentDirectory = path.resolve("uploads/riders/documents");
-
-[profileDirectory, documentDirectory].forEach((directory) => {
-  if (!fs.existsSync(directory)) {
-    fs.mkdirSync(directory, {
-      recursive: true,
-    });
-  }
-});
 
 const sharedStorage = createUploadStorage();
 const storage = {
@@ -25,6 +12,7 @@ const storage = {
     file.stream.on("error", cb);
     file.stream.on("end", async () => {
       try {
+        const buffer = Buffer.concat(chunks);
         const prefix =
           file.fieldname === "profileImage"
             ? "riders/profiles"
@@ -33,7 +21,7 @@ const storage = {
           {
             originalname: file.originalname,
             mimetype: file.mimetype,
-            buffer: Buffer.concat(chunks),
+            buffer,
           },
           prefix,
         );
@@ -42,7 +30,10 @@ const storage = {
           path: saved.path,
           url: saved.url,
           key: saved.key,
-          size: Buffer.concat(chunks).length,
+          storageProvider: saved.storageProvider,
+          storageBucket: saved.storageBucket,
+          storageKey: saved.storageKey,
+          size: buffer.length,
         });
       } catch (error) {
         cb(error);

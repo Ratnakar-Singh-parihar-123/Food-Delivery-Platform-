@@ -75,19 +75,27 @@ export const clearToken = async () => {
 api.interceptors.request.use(
   async config => {
     const requestPath = config.url?.split('?')[0];
-    if (PUBLIC_AUTH_ENDPOINTS.has(requestPath)) {
+    const isPublicAuthRequest = PUBLIC_AUTH_ENDPOINTS.has(requestPath);
+    if (isPublicAuthRequest) {
+      config.headers.delete?.('Authorization');
       delete config.headers.Authorization;
+      delete config.headers.authorization;
     } else if (!config.headers.Authorization) {
       const token = await getToken();
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
     }
-    // Debug log (remove in production)
-    console.log(
-      `🚀 ${config.method.toUpperCase()} ${config.url}`,
-      config.headers.Authorization ? '✅ token attached' : '❌ no token',
-    );
+    if (__DEV__) {
+      const authState = isPublicAuthRequest
+        ? 'public endpoint; no token expected'
+        : config.headers.Authorization
+          ? 'token attached'
+          : 'no token';
+      console.log(
+        `🚀 ${config.method.toUpperCase()} ${config.url} — ${authState}`,
+      );
+    }
     return config;
   },
   error => Promise.reject(error),

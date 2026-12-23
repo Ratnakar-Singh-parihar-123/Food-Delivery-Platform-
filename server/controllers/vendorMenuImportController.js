@@ -18,6 +18,7 @@ import {
   ensureMenuImportStorage,
   removeMenuImportFiles,
   resolveMenuImportPath,
+  readMenuImportFile,
 } from "../services/menuImportStorage.js";
 import { removeStoredMenuImage } from "../services/menuImageStorage.js";
 
@@ -135,7 +136,7 @@ export const createVendorMenuImport = asyncHandler(async (req, res) => {
   if (!files.length) throw new ApiError(400, "Select at least one menu file.");
   if (files.length > 8) throw new ApiError(400, "Upload at most 8 menu files at a time.");
 
-  const uploadedPaths = files.map((file) => file.path);
+  const uploadedPaths = files.map((file) => file.key || file.path);
   try {
     await ensureMenuImportStorage();
     const documents = [];
@@ -143,12 +144,12 @@ export const createVendorMenuImport = asyncHandler(async (req, res) => {
       if (file.size < 1 || file.size > 15 * 1024 * 1024) {
         throw new ApiError(400, "Each menu file must be smaller than 15 MB.");
       }
-      await fs.chmod(file.path, 0o600);
-      const buffer = await fs.readFile(file.path);
+      if (file.path) await fs.chmod(file.path, 0o600);
+      const buffer = await readMenuImportFile(file.key || file.path);
       const mimeType = validateMenuImportFile(file, buffer);
       documents.push({
         originalName: safeMenuImportName(file.originalname),
-        storagePath: resolveMenuImportPath(file.path),
+        storagePath: resolveMenuImportPath(file.key || file.path),
         mimeType,
         size: file.size,
         sha256: sha256(buffer),
@@ -594,7 +595,9 @@ export const uploadVendorMenuImportItemImage = asyncHandler(async (req, res) => 
   let saved = false;
   const uploadedPath = req.file.path;
   try {
-    const buffer = await fs.readFile(uploadedPath);
+    const buffer = req.file.key
+      ? await readMenuImportFile(req.file.key)
+      : await fs.readFile(uploadedPath);
     validateMenuImportFile(req.file, buffer);
 
     const job = await VendorMenuImport.findOne({
@@ -611,7 +614,7 @@ export const uploadVendorMenuImportItemImage = asyncHandler(async (req, res) => 
     }
 
     const previousImage = item.image;
-    item.image = `/uploads/vendors/menu/${req.file.filename}`;
+    item.image = req.file.url || `/uploads/vendors/menu/${req.file.filename}`;
     item.approved = false;
     item.importError = "";
     await job.save();
@@ -633,7 +636,7 @@ export const uploadVendorMenuImportItemImage = asyncHandler(async (req, res) => 
     });
   } catch (error) {
     if (!saved) {
-      await fs.unlink(uploadedPath).catch((cleanupError) => {
+      if (uploadedPath) await fs.unlink(uploadedPath).catch((cleanupError) => {
         if (cleanupError.code !== "ENOENT") {
           console.error("Could not clean up rejected menu item image:", {
             errorName: cleanupError.name,

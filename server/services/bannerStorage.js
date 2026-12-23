@@ -8,6 +8,10 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { bannerUploadsDirectory, uploadsDirectory } from "../utils/uploadPaths.js";
+import {
+  createUploadStorage,
+  getUploadStorageConfig,
+} from "./uploadStorage.js";
 
 const serverDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -35,83 +39,28 @@ const normalizeBaseUrl = value => {
 };
 
 export function getBannerStorageConfig(env = process.env) {
-  const production = env.NODE_ENV === "production";
-  const driver = env.BANNER_STORAGE_DRIVER || (production ? "" : "local");
-  if (!["local", "s3"].includes(driver)) {
-    throw new Error(
-      "Set BANNER_STORAGE_DRIVER to local or s3. Production has no temporary-storage fallback.",
-    );
-  }
-
-  const publicUrlBase = normalizeBaseUrl(env.BANNER_PUBLIC_URL_BASE);
-  if (
-    production &&
-    publicUrlBase &&
-    new URL(publicUrlBase).protocol !== "https:"
-  ) {
-    throw new Error("Production BANNER_PUBLIC_URL_BASE must use HTTPS.");
-  }
-  if (driver === "local") {
-    const directory = env.BANNER_STORAGE_DIR
-      ? path.resolve(env.BANNER_STORAGE_DIR)
-      : production
-        ? ""
-        : bannerUploadsDirectory;
-    if (production && (!directory || !publicUrlBase)) {
-      throw new Error(
-        "Production local banner storage requires BANNER_STORAGE_DIR on a persistent disk and BANNER_PUBLIC_URL_BASE.",
-      );
-    }
-    if (publicUrlBase && new URL(publicUrlBase).pathname !== "/") {
-      throw new Error(
-        "Local BANNER_PUBLIC_URL_BASE must be the public backend origin without a path.",
-      );
-    }
-    return { driver, directory, publicUrlBase };
-  }
-
-  const bucket = env.BANNER_S3_BUCKET;
-  const region = env.BANNER_S3_REGION || env.AWS_REGION;
-  const endpoint = env.BANNER_S3_ENDPOINT
-    ? new URL(env.BANNER_S3_ENDPOINT).toString()
-    : undefined;
-  if (endpoint) {
-    const parsedEndpoint = new URL(endpoint);
-    if (
-      !["http:", "https:"].includes(parsedEndpoint.protocol) ||
-      parsedEndpoint.username ||
-      parsedEndpoint.password
-    ) {
-      throw new Error(
-        "BANNER_S3_ENDPOINT must use HTTP or HTTPS and must not contain credentials.",
-      );
-    }
-  }
-  const accessKeyId = env.BANNER_S3_ACCESS_KEY_ID || env.AWS_ACCESS_KEY_ID;
-  const secretAccessKey =
-    env.BANNER_S3_SECRET_ACCESS_KEY || env.AWS_SECRET_ACCESS_KEY;
-  if (!bucket || !region || !publicUrlBase) {
-    throw new Error(
-      "S3 banner storage requires BANNER_S3_BUCKET, BANNER_S3_REGION (or AWS_REGION), and BANNER_PUBLIC_URL_BASE.",
-    );
-  }
-  if (Boolean(accessKeyId) !== Boolean(secretAccessKey)) {
-    throw new Error(
-      "Configure both BANNER_S3_ACCESS_KEY_ID and BANNER_S3_SECRET_ACCESS_KEY, or neither to use the AWS credential provider chain.",
-    );
-  }
-
+  const legacyDriver =
+    env.BANNER_STORAGE_DRIVER &&
+    !env.PUBLIC_UPLOAD_STORAGE_DRIVER &&
+    !env.PRIVATE_UPLOAD_STORAGE_DRIVER
+      ? env.BANNER_STORAGE_DRIVER
+      : undefined;
+  const storageEnv = {
+    ...env,
+    UPLOAD_STORAGE_DIR: env.UPLOAD_STORAGE_DIR || env.BANNER_STORAGE_DIR,
+    PUBLIC_UPLOAD_URL_BASE:
+      env.PUBLIC_UPLOAD_URL_BASE || env.BANNER_PUBLIC_URL_BASE,
+    PUBLIC_UPLOAD_STORAGE_DRIVER:
+      env.PUBLIC_UPLOAD_STORAGE_DRIVER || legacyDriver,
+    PRIVATE_UPLOAD_STORAGE_DRIVER:
+      env.PRIVATE_UPLOAD_STORAGE_DRIVER || legacyDriver,
+  };
+  const uploadConfig = getUploadStorageConfig(storageEnv);
   return {
-    driver,
-    bucket,
-    region,
-    endpoint,
-    publicUrlBase,
-    forcePathStyle: env.BANNER_S3_FORCE_PATH_STYLE === "true",
-    credentials:
-      accessKeyId && secretAccessKey
-        ? { accessKeyId, secretAccessKey }
-        : undefined,
+    driver: uploadConfig.publicDriver,
+    directory: path.join(uploadConfig.directory, "banners"),
+    publicUrlBase: uploadConfig.localPublicUrlBase,
+    storageEnv,
   };
 }
 
@@ -143,7 +92,24 @@ function localBannerFilename(imageUrl, publicUrlBase) {
   return filename;
 }
 
-export function createBannerStorage(config, { s3Client } = {}) {
+export function createBannerStorage(config, options = {}) {
+  if (config.storageEnv) {
+    const storage = createUploadStorage(config.storageEnv, options);
+    return {
+      async save(file) {
+        const extension = IMAGE_EXTENSIONS.get(file.mimetype);
+        if (!extension || !Buffer.isBuffer(file.buffer)) {
+          throw new Error("Banner image must be validated before storage.");
+        }
+        return (await storage.save(file, "banners")).url;
+      },
+      async delete(imageUrl) {
+        return storage.delete(imageUrl);
+      },
+    };
+  }
+
+  const { s3Client } = options;
   const client =
     config.driver === "s3"
       ? s3Client ||

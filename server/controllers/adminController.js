@@ -7,6 +7,7 @@ import Admin from "../models/admin.js";
 import FoodCategory from "../models/FoodCategory.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 import { generateAdminToken } from "../utils/generateToken.js";
 import Vendor from "../models/vendor.js";
 import MenuItem from "../models/MenuItem.js";
@@ -539,20 +540,14 @@ export const updateAdminProfileImage = asyncHandler(async (req, res) => {
   =============================== */
 
   if (admin.profileImage) {
-    const relativeOldPath = admin.profileImage.replace(/^\/+/, "");
-
-    const oldImagePath = path.join(__dirname, "../..", relativeOldPath);
-
-    if (fs.existsSync(oldImagePath)) {
-      fs.unlinkSync(oldImagePath);
-    }
+    await createUploadStorage().delete(admin.profileImage);
   }
 
   /* ===============================
      SAVE NEW PUBLIC IMAGE PATH
   =============================== */
 
-  admin.profileImage = `/uploads/admin/${req.file.filename}`;
+  admin.profileImage = req.file.url;
 
   await admin.save();
 
@@ -578,12 +573,7 @@ export const deleteAdminProfileImage = asyncHandler(async (req, res) => {
   }
 
   if (admin.profileImage) {
-    const imagePath = path.join(__dirname, "../..", admin.profileImage);
-
-    if (fs.existsSync(imagePath)) {
-      fs.unlinkSync(imagePath);
-    }
-
+    await createUploadStorage().delete(admin.profileImage);
     admin.profileImage = "";
 
     await admin.save();

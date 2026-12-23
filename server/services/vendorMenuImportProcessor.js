@@ -1,5 +1,4 @@
 import os from "node:os";
-import fs from "node:fs/promises";
 import VendorMenuImport from "../models/VendorMenuImport.js";
 import MenuItem from "../models/MenuItem.js";
 import { getMenuImportCategoryOptions } from "./menuImportCategories.js";
@@ -10,9 +9,9 @@ import {
 } from "./menuDocumentExtractor.js";
 import { normalizeMenuText, parseMenuPages } from "./menuImportParsing.js";
 import {
-  menuImportStorageDirectory,
   removeMenuImportFiles,
   resolveMenuImportPath,
+  readMenuImportFile,
 } from "./menuImportStorage.js";
 
 const LEASE_MILLISECONDS = 5 * 60 * 1000;
@@ -80,7 +79,6 @@ export async function processNextVendorMenuImport() {
   heartbeat.unref();
 
   try {
-    await fs.access(menuImportStorageDirectory);
     const categoryOptions = await getMenuImportCategoryOptions(job.vendorId);
     const pages = [];
     let skippedCount = 0;
@@ -88,7 +86,7 @@ export async function processNextVendorMenuImport() {
 
     for (const [documentIndex, document] of job.documents.entries()) {
       const filePath = resolveMenuImportPath(document.storagePath);
-      const buffer = await fs.readFile(filePath);
+      const buffer = await readMenuImportFile(filePath);
       const progressBase = 10 + Math.floor((documentIndex / job.documents.length) * 70);
       await updateLease(job, {
         progress: progressBase,

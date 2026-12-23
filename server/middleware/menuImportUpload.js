@@ -1,9 +1,7 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import multer from "multer";
 import { ApiError } from "../utils/ApiError.js";
-import { menuImportStorageDirectory } from "../services/menuImportStorage.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 const allowedTypes = new Map([
   [".pdf", "application/pdf"],
@@ -13,27 +11,47 @@ const allowedTypes = new Map([
   [".webp", "image/webp"],
 ]);
 
-const storage = multer.diskStorage({
-  destination(req, file, callback) {
-    fs.mkdir(
-      menuImportStorageDirectory,
-      { recursive: true, mode: 0o700 },
-      (error) => {
-        if (error) {
-          callback(error);
-          return;
-        }
-        fs.chmod(menuImportStorageDirectory, 0o700, (chmodError) =>
-          callback(chmodError, menuImportStorageDirectory),
+const sharedStorage = createUploadStorage();
+const storage = {
+  _handleFile: async (req, file, callback) => {
+    const chunks = [];
+    file.stream.on("data", chunk => chunks.push(chunk));
+    file.stream.on("error", callback);
+    file.stream.on("end", async () => {
+      try {
+        const buffer = Buffer.concat(chunks);
+        const saved = await sharedStorage.save(
+          {
+            originalname: file.originalname,
+            mimetype: file.mimetype,
+            buffer,
+          },
+          "private/vendor-menu-imports",
         );
-      },
-    );
+        callback(null, {
+          filename: path.basename(saved.key),
+          path: saved.path,
+          url: saved.url,
+          key: saved.key,
+          storageProvider: saved.storageProvider,
+          storageBucket: saved.storageBucket,
+          storageKey: saved.storageKey,
+          size: buffer.length,
+        });
+      } catch (error) {
+        callback(error);
+      }
+    });
   },
-  filename(req, file, callback) {
-    const extension = path.extname(file.originalname).toLowerCase();
-    callback(null, `${crypto.randomUUID()}${extension}`);
+  _removeFile: async (req, file, callback) => {
+    try {
+      await sharedStorage.delete(file.url || file.key);
+      callback(null);
+    } catch (error) {
+      callback(error);
+    }
   },
-});
+};
 
 const upload = multer({
   storage,

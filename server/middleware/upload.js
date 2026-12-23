@@ -1,28 +1,8 @@
 // middleware/upload.js
 import multer from "multer";
 import path from "path";
-import fs from "fs";
-import { fileURLToPath } from "url";
 import { ApiError } from "../utils/ApiError.js";
 import { createUploadStorage } from "../services/uploadStorage.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// ─── Ensure base upload directories exist ──────────────
-const baseUploads = path.join(__dirname, "..", "uploads");
-[
-  "admin",
-  "vendors/menu",
-  "icons",
-  "categories",
-  "riders",
-  "users",
-  "documents",
-].forEach((sub) => {
-  const dir = path.join(baseUploads, sub);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-});
 
 const uploadStorage = createUploadStorage();
 const createSharedStorage = prefixResolver => ({
@@ -32,11 +12,12 @@ const createSharedStorage = prefixResolver => ({
     file.stream.on("error", cb);
     file.stream.on("end", async () => {
       try {
+        const buffer = Buffer.concat(chunks);
         const saved = await uploadStorage.save(
           {
             originalname: file.originalname,
             mimetype: file.mimetype,
-            buffer: Buffer.concat(chunks),
+            buffer,
           },
           prefixResolver(file),
         );
@@ -45,7 +26,10 @@ const createSharedStorage = prefixResolver => ({
           path: saved.path,
           url: saved.url,
           key: saved.key,
-          size: Buffer.concat(chunks).length,
+          storageProvider: saved.storageProvider,
+          storageBucket: saved.storageBucket,
+          storageKey: saved.storageKey,
+          size: buffer.length,
         });
       } catch (error) {
         cb(error);
@@ -81,6 +65,7 @@ const genericStorage = {
     file.stream.on("error", cb);
     file.stream.on("end", async () => {
       try {
+        const buffer = Buffer.concat(chunks);
         const typePrefix =
           file.fieldname === "document"
             ? "private/rider-documents"
@@ -95,7 +80,7 @@ const genericStorage = {
           {
             originalname: file.originalname,
             mimetype: file.mimetype,
-            buffer: Buffer.concat(chunks),
+            buffer,
           },
           typePrefix,
         );
@@ -104,7 +89,10 @@ const genericStorage = {
           path: saved.path,
           url: saved.url,
           key: saved.key,
-          size: Buffer.concat(chunks).length,
+          storageProvider: saved.storageProvider,
+          storageBucket: saved.storageBucket,
+          storageKey: saved.storageKey,
+          size: buffer.length,
         });
       } catch (error) {
         cb(error);

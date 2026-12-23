@@ -186,7 +186,7 @@ export const addMenuItem = async (req, res) => {
       isAvailable: isAvailable !== undefined ? isAvailable : true,
       preparationTime: parsedPreparationTime,
       sortOrder: sortOrder || 0,
-      image: req.file ? `/uploads/vendors/menu/${req.file.filename}` : "",
+      image: req.file ? req.file.url : "",
     };
 
     const item = new MenuItem(itemData);
@@ -243,7 +243,7 @@ export const updateMenuItem = async (req, res) => {
       }
     }
     if (req.file) {
-      updates.image = `/uploads/vendors/menu/${req.file.filename}`;
+      updates.image = req.file.url;
     }
     // Remove fields that shouldn't be updated
     delete updates._id;

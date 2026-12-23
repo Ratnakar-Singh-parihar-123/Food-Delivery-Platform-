@@ -1,7 +1,6 @@
 import "./config/loadEnvironment.js";
 import http from "http";
 import mongoose from "mongoose";
-import app, { corsOptions } from "./app.js";
 import connectDB from "./config/db.js";
 import { initializeSocket } from "./socket/socket.js";
 import { processExpiredVendorOrders } from "./services/orderTimeoutService.js";
@@ -9,8 +8,8 @@ import { closeRedis, connectRedis } from "./services/redisCache.js";
 import { logRoutingStartupDiagnostics } from "./services/deliveryRouteService.js";
 import {
   createUploadStorage,
-  getUploadStorageConfig,
 } from "./services/uploadStorage.js";
+import { validateEnvironment } from "./config/environment.js";
 
 logRoutingStartupDiagnostics();
 
@@ -18,46 +17,11 @@ logRoutingStartupDiagnostics();
    ENV VALIDATION
 ===================================================== */
 
-const requiredEnv = [
-  "MONGODB_URI",
-  "JWT_ADMIN_SECRET",
-  "JWT_VENDOR_SECRET",
-  "JWT_CUSTOMER_SECRET",
-  "JWT_RIDER_SECRET",
-  "JWT_HOUSE_TIFFIN_SECRET",
-];
-
-const missing = requiredEnv.filter((key) => !process.env[key]);
-if (missing.length) {
-  console.error("❌ Missing environment variables:");
-  missing.forEach((key) => console.error(`   - ${key}`));
+try {
+  validateEnvironment();
+} catch (error) {
+  console.error(`Environment configuration error: ${error.message}`);
   process.exit(1);
-}
-
-if (process.env.NODE_ENV === "production") {
-  if (
-    process.env.RIDER_DEV_OTP_FALLBACK_ENABLED === "true" ||
-    process.env.SHOW_TEST_OTP === "true"
-  ) {
-    console.error(
-      "Production OTP fallback is forbidden. Remove RIDER_DEV_OTP_FALLBACK_ENABLED and SHOW_TEST_OTP.",
-    );
-    process.exit(1);
-  }
-  try {
-    getUploadStorageConfig();
-  } catch (error) {
-    console.error(`Production upload configuration is invalid: ${error.message}`);
-    process.exit(1);
-  }
-  const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
-  if (
-    !Number.isInteger(trustedProxyHops) ||
-    trustedProxyHops < 0
-  ) {
-    console.error("TRUST_PROXY_HOPS must be a non-negative integer.");
-    process.exit(1);
-  }
 }
 
 /* =====================================================
@@ -65,10 +29,8 @@ if (process.env.NODE_ENV === "production") {
 ===================================================== */
 
 const PORT = Number(process.env.PORT) || 9000;
-const server = http.createServer(app);
-
-// Initialize Socket.IO and attach to app
-const io = initializeSocket(server, app, corsOptions);
+let server;
+let io;
 
 /* =====================================================
    START SERVER
@@ -77,6 +39,9 @@ const io = initializeSocket(server, app, corsOptions);
 const startServer = async () => {
   try {
     await createUploadStorage().initialize();
+    const { default: app, corsOptions } = await import("./app.js");
+    server = http.createServer(app);
+    io = initializeSocket(server, app, corsOptions);
     await connectDB();
     console.log("✅ Database connected successfully");
     connectRedis();

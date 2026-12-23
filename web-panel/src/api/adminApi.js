@@ -170,6 +170,14 @@ export const getTiffinHouseApi = async (tiffinHouseId) => {
   return response.data;
 };
 
+export const getTiffinHouseKycDocumentApi = async (tiffinHouseId, field) => {
+  const response = await api.get(
+    `/admin/vendors/tiffin-houses/${tiffinHouseId}/kyc-documents/${field}`,
+    { responseType: "blob" },
+  );
+  return response.data;
+};
+
 export const updateTiffinHouseStatusApi = async (tiffinHouseId, isActive) => {
   const response = await api.patch(
     `/admin/vendors/tiffin-houses/${tiffinHouseId}/status`,

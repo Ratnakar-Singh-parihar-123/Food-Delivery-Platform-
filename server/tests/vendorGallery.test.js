@@ -164,7 +164,7 @@ try {
         },
       },
       (error) => {
-        assert.equal(error.statusCode, 409);
+        assert.equal(error.statusCode, 409, error.stack);
         resolve();
       },
     );

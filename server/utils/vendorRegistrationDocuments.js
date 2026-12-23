@@ -20,8 +20,25 @@ export const buildVendorRegistrationDocuments = (files = {}) =>
         file
           ? storage === "private"
             ? file.key || file.filename
-            : `/uploads/vendors/profiles/${file.filename}`
+            : file.url || `/uploads/vendors/profiles/${file.filename}`
           : "",
+      ];
+    }),
+  );
+
+export const buildVendorRegistrationDocumentStorage = (files = {}) =>
+  Object.fromEntries(
+    Object.keys(documentFields).map((field) => {
+      const file = files[field]?.[0];
+      return [
+        field,
+        file
+          ? {
+              provider: file.storageProvider || "",
+              bucket: file.storageBucket || "",
+              key: file.storageKey || file.key || "",
+            }
+          : { provider: "", bucket: "", key: "" },
       ];
     }),
   );

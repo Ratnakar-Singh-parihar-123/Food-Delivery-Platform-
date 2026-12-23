@@ -9,6 +9,20 @@ const serverDirectory = path.resolve(
 const isDevelopment = process.argv.includes("--dev");
 if (isDevelopment) {
   process.env.NODE_ENV = "development";
+  process.env.PUBLIC_UPLOAD_STORAGE_DRIVER ??= "local";
+  process.env.PRIVATE_UPLOAD_STORAGE_DRIVER ??= "local";
+} else {
+  process.env.NODE_ENV = "production";
+}
+
+await import("../config/loadEnvironment.js");
+const { validateEnvironment } = await import("../config/environment.js");
+
+try {
+  validateEnvironment();
+} catch (error) {
+  console.error(`Environment configuration error: ${error.message}`);
+  process.exit(1);
 }
 const children = new Set();
 let shuttingDown = false;

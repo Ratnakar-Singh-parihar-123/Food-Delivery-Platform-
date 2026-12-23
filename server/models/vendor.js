@@ -261,6 +261,29 @@ const documentSchema = new mongoose.Schema(
     gstCertificate: { type: String, default: "" },
     cancelledCheque: { type: String, default: "" },
     businessFrontPhoto: { type: String, default: "" },
+    storage: {
+      type: new mongoose.Schema(
+        Object.fromEntries(
+          [
+            "fssaiCertificate",
+            "panCard",
+            "ownerIdProof",
+            "gstCertificate",
+            "cancelledCheque",
+            "businessFrontPhoto",
+          ].map((field) => [
+            field,
+            {
+              provider: { type: String, default: "" },
+              bucket: { type: String, default: "" },
+              key: { type: String, default: "" },
+            },
+          ]),
+        ),
+        { _id: false },
+      ),
+      default: () => ({}),
+    },
   },
   { _id: false },
 );

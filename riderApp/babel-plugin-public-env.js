@@ -2,6 +2,10 @@ module.exports = function publicEnvironmentPlugin({ types }) {
   const publicEnvironmentValues = {
     EXPO_PUBLIC_SHOW_TEST_OTP:
       process.env.EXPO_PUBLIC_SHOW_TEST_OTP === 'true' ? 'true' : 'false',
+    EXPO_PUBLIC_RIDER_DEV_OTP_FALLBACK_ENABLED:
+      process.env.EXPO_PUBLIC_RIDER_DEV_OTP_FALLBACK_ENABLED === 'true'
+        ? 'true'
+        : 'false',
     EXPO_PUBLIC_API_BASE_URL: process.env.EXPO_PUBLIC_API_BASE_URL || '',
   };
 

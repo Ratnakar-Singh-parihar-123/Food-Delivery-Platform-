@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 import {
   isDevelopmentOtpEnabled,
   isSixDigitOtp,
@@ -15,5 +17,22 @@ describe('development OTP display gate', () => {
     expect(isSixDigitOtp('012345')).toBe(true);
     expect(isSixDigitOtp('12345')).toBe(false);
     expect(isSixDigitOtp('12345x')).toBe(false);
+  });
+
+  test('inlines the explicit development fallback flag into bundles', () => {
+    const script = [
+      "const babel = require('@babel/core');",
+      "const plugin = require('./babel-plugin-public-env');",
+      "process.env.EXPO_PUBLIC_RIDER_DEV_OTP_FALLBACK_ENABLED = 'true';",
+      "process.stdout.write(babel.transformSync(",
+      "'process.env.EXPO_PUBLIC_RIDER_DEV_OTP_FALLBACK_ENABLED',",
+      "{ babelrc: false, configFile: false, plugins: [plugin] }",
+      ").code);",
+    ].join('\n');
+    const code = execFileSync(process.execPath, ['-e', script], {
+      cwd: path.resolve(__dirname, '..'),
+      encoding: 'utf8',
+    });
+    expect(code).toContain('"true"');
   });
 });

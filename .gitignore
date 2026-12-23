@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+!.env.development.example
+!.env.production.example
+!**/.env.example
+!**/.env.development.example
+!**/.env.production.example
 
 # Mobile native and provider configuration
 google-services.json
@@ -15,11 +20,3 @@ GoogleService-Info.plist
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-# Environment variables and secrets
-.env
-.env.*
-!.env.example
-
-# Node dependencies
-node_modules/
-**/node_modules/

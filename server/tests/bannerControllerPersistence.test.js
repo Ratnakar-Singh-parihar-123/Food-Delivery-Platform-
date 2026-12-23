@@ -6,6 +6,7 @@ import path from "node:path";
 const storageDirectory = await fs.mkdtemp(
   path.join(os.tmpdir(), "foodmitra-banner-controller-"),
 );
+const bannerFilesDirectory = path.join(storageDirectory, "banners");
 process.env.BANNER_STORAGE_DRIVER = "local";
 process.env.BANNER_STORAGE_DIR = storageDirectory;
 process.env.BANNER_PUBLIC_URL_BASE = "https://api.example.com";
@@ -17,6 +18,7 @@ const [{ default: Banner }, controller, { bannerStorage }] = await Promise.all([
 ]);
 
 const upload = {
+  originalname: "summer-banner.webp",
   buffer: Buffer.from("RIFF0000WEBP", "ascii"),
   mimetype: "image/webp",
 };
@@ -42,7 +44,7 @@ const invoke = handler =>
     };
     handler(makeRequest(), response, reject);
   });
-const storedFiles = async () => fs.readdir(storageDirectory);
+const storedFiles = async () => fs.readdir(bannerFilesDirectory);
 
 try {
   let persisted;
@@ -92,7 +94,7 @@ try {
   assert.notEqual(persisted.image, oldImage);
   assert.equal(
     await fs
-      .stat(path.join(storageDirectory, path.basename(oldImage)))
+    .stat(path.join(bannerFilesDirectory, path.basename(oldImage)))
       .then(
         () => true,
         () => false,

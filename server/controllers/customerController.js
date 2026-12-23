@@ -1,5 +1,3 @@
-import fs from "fs";
-import path from "path";
 import mongoose from "mongoose";
 
 import Customer from "../models/customer.js";
@@ -18,6 +16,7 @@ import { generateCustomerToken } from "../utils/generateToken.js";
 import { sendEmailOtp } from "../services/email.js";
 import { validateCoordinates } from "../utils/geoUtils.js";
 import { normalizeIndianPhone } from "../utils/indianPhone.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 
 const customerCookieOptions = {
   httpOnly: true,
@@ -756,24 +755,15 @@ export const updateCustomerProfileImage = asyncHandler(async (req, res) => {
   const customer = await Customer.findById(req.customer._id);
 
   if (!customer) {
-    // Delete uploaded file if customer not found
-    if (fs.existsSync(req.file.path)) {
-      fs.unlinkSync(req.file.path);
-    }
+    await createUploadStorage().delete(req.file.url || req.file.key);
     throw new ApiError(404, "Customer not found");
   }
 
-  // ── Delete old photo ──
   if (customer.profileImage) {
-    const relative = customer.profileImage.replace(/^\/+/, "");
-    const oldPath = path.resolve(relative);
-    if (fs.existsSync(oldPath)) {
-      fs.unlinkSync(oldPath);
-    }
+    await createUploadStorage().delete(customer.profileImage);
   }
 
-  // ── Set new photo ──
-  customer.profileImage = `/uploads/customers/${req.file.filename}`;
+  customer.profileImage = req.file.url;
   await customer.save();
 
   res.status(200).json({
@@ -792,12 +782,7 @@ export const deleteCustomerProfileImage = asyncHandler(async (req, res) => {
   }
 
   if (customer.profileImage) {
-    const filePath = path.resolve(customer.profileImage.replace(/^\/+/, ""));
-
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-    }
-
+    await createUploadStorage().delete(customer.profileImage);
     customer.profileImage = "";
 
     await customer.save();

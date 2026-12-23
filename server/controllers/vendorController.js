@@ -6,7 +6,10 @@ import mongoose from "mongoose";
 
 import Vendor from "../models/vendor.js";
 import ServiceArea from "../models/serviceArea.js";
-import { buildVendorRegistrationDocuments } from "../utils/vendorRegistrationDocuments.js";
+import {
+  buildVendorRegistrationDocuments,
+  buildVendorRegistrationDocumentStorage,
+} from "../utils/vendorRegistrationDocuments.js";
 import { assertVendorPathOwnership } from "../utils/vendorRouteAuthorization.js";
 import MenuItem from "../models/MenuItem.js";
 import Category from "../models/VendorCategory.js"; // vendor‑specific categories
@@ -14,6 +17,7 @@ import FoodCategory from "../models/FoodCategory.js"; // global categories
 import asyncHandler from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
 import { removeStoredMenuImage } from "../services/menuImageStorage.js";
+import { createUploadStorage } from "../services/uploadStorage.js";
 import {
   createVendorAuthSession,
   revokeAllVendorAuthSessions,
@@ -44,6 +48,9 @@ const cookieOptions = {
 const formatVendor = (vendor) => {
   const address = vendor.address || {};
   const bankDetails = vendor.bankDetails || {};
+  const documents =
+    vendor.documents?.toObject?.() || { ...(vendor.documents || {}) };
+  delete documents.storage;
   const accountNumber = String(bankDetails.accountNumber || "");
   const maskedAccountNumber = accountNumber
     ? `${"*".repeat(Math.max(accountNumber.length - 4, 0))}${accountNumber.slice(-4)}`
@@ -94,7 +101,7 @@ const formatVendor = (vendor) => {
     timings: vendor.timings || [],
     approvalStatus: vendor.approvalStatus || "pending",
     rejectionReason: vendor.rejectionReason || "",
-    documents: vendor.documents || {},
+    documents,
     isEmailVerified: vendor.isEmailVerified || false,
     isActive: vendor.isActive !== undefined ? vendor.isActive : true,
     isBlocked: vendor.isBlocked || false,
@@ -348,7 +355,10 @@ export const registerVendor = asyncHandler(async (req, res) => {
       upiId: upiId?.trim() || "",
       isVerified: false,
     },
-    documents: buildVendorRegistrationDocuments(req.files),
+    documents: {
+      ...buildVendorRegistrationDocuments(req.files),
+      storage: buildVendorRegistrationDocumentStorage(req.files),
+    },
     timings: parsedTimings,
     approvalStatus: "pending",
     isEmailVerified: false,
@@ -887,10 +897,9 @@ export const updateVendorProfileImage = asyncHandler(async (req, res) => {
   if (!req.file) throw new ApiError(400, "Please select an image");
   const vendor = await Vendor.findById(req.vendor._id);
   if (vendor.profileImage) {
-    const oldPath = path.resolve(vendor.profileImage.replace(/^\/+/, ""));
-    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    await createUploadStorage().delete(vendor.profileImage);
   }
-  vendor.profileImage = `/uploads/vendors/profiles/${req.file.filename}`;
+  vendor.profileImage = req.file.url;
   await vendor.save();
   res.status(200).json({
     success: true,
@@ -919,15 +928,8 @@ const isValidGalleryImage = (file) => {
       buffer.toString("ascii", 8, 12) === "WEBP",
   }[file.mimetype];
   if (!descriptor || file.size > 8 * 1024 * 1024) return false;
-
-  const fd = fs.openSync(file.path, "r");
-  try {
-    const header = Buffer.alloc(12);
-    const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
-    return descriptor(header.subarray(0, bytesRead));
-  } finally {
-    fs.closeSync(fd);
-  }
+  const header = file.header || (file.path && fs.readFileSync(file.path).subarray(0, 12));
+  return Boolean(header && descriptor(header));
 };
 
 const galleryFilePath = (url) => {
@@ -941,11 +943,11 @@ const galleryFilePath = (url) => {
 const removeUploadedGalleryFiles = async (files) => {
   await Promise.all(
     files.map((file) =>
-      fs.promises.unlink(file.path).catch((error) => {
-        if (error.code !== "ENOENT") {
+      createUploadStorage()
+        .delete(file.url || file.key || file.path)
+        .catch((error) => {
           console.error("Failed to remove an uncommitted gallery image:", error);
-        }
-      }),
+        }),
     ),
   );
 };
@@ -999,10 +1001,9 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
     }
     const uploadHashes = new Set();
     for (const file of files) {
-      const contentHash = crypto
-        .createHash("sha256")
-        .update(fs.readFileSync(file.path))
-        .digest("hex");
+      const contentHash =
+        file.contentHash ||
+        crypto.createHash("sha256").update(fs.readFileSync(file.path)).digest("hex");
       if (existingHashes.has(contentHash) || uploadHashes.has(contentHash)) {
         throw new ApiError(409, "Duplicate gallery image is not allowed");
       }
@@ -1036,12 +1037,11 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
           throw new ApiError(400, "Uploaded gallery image references are invalid");
         }
         usedFileIndexes.add(uploadIndex);
-        const contentHash = crypto
-          .createHash("sha256")
-          .update(fs.readFileSync(file.path))
-          .digest("hex");
+        const contentHash =
+          file.contentHash ||
+          crypto.createHash("sha256").update(fs.readFileSync(file.path)).digest("hex");
         return {
-          url: `/uploads/vendors/gallery/${file.filename}`,
+          url: file.url,
           category: entry.category,
           altText,
           mimeType: file.mimetype,
@@ -1121,17 +1121,16 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
     saved = true;
 
     const retainedUrls = new Set(gallery.map((image) => image.url));
-    const removedPaths = [...new Set(previousGalleryUrls)]
+    const removedUrls = [...new Set(previousGalleryUrls)]
       .filter((url) => !retainedUrls.has(url))
-      .map(galleryFilePath)
       .filter(Boolean);
     await Promise.all(
-      removedPaths.map((filePath) =>
-        fs.promises.unlink(filePath).catch((error) => {
-          if (error.code !== "ENOENT") {
+      removedUrls.map((imageUrl) =>
+        createUploadStorage()
+          .delete(imageUrl)
+          .catch((error) => {
             console.error("Failed to remove a replaced gallery image:", error);
-          }
-        }),
+          }),
       ),
     );
 
@@ -1150,8 +1149,7 @@ export const updateVendorGallery = asyncHandler(async (req, res) => {
 export const deleteVendorProfileImage = asyncHandler(async (req, res) => {
   const vendor = await Vendor.findById(req.vendor._id);
   if (vendor.profileImage) {
-    const oldPath = path.resolve(vendor.profileImage.replace(/^\/+/, ""));
-    if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    await createUploadStorage().delete(vendor.profileImage);
     vendor.profileImage = "";
     await vendor.save();
   }
@@ -1897,7 +1895,7 @@ export const addVendorCategory = asyncHandler(async (req, res) => {
     globalCategory,
   };
   if (req.file) {
-    categoryData.icon = `/uploads/categories/${req.file.filename}`;
+    categoryData.icon = req.file.url;
   }
   const category = new Category(categoryData);
   await category.save();
@@ -1923,7 +1921,7 @@ export const updateVendorCategory = asyncHandler(async (req, res) => {
     category.globalCategory = globalCategory || null;
   }
   if (req.file) {
-    category.icon = `/uploads/categories/${req.file.filename}`;
+    category.icon = req.file.url;
   }
   await category.save();
   res.json({ success: true, data: category });
@@ -2229,7 +2227,7 @@ export const addVendorMenuItem = asyncHandler(async (req, res) => {
   };
 
   if (req.file) {
-    menuItemData.image = `/uploads/vendors/menu/${req.file.filename}`;
+    menuItemData.image = req.file.url;
   }
 
   const item = new MenuItem(menuItemData);
@@ -2391,7 +2389,7 @@ export const updateVendorMenuItem = asyncHandler(async (req, res) => {
     );
   }
   if (req.file) {
-    item.image = `/uploads/vendors/menu/${req.file.filename}`;
+    item.image = req.file.url;
   } else if (removeImage === true || removeImage === "true") {
     item.image = "";
   }

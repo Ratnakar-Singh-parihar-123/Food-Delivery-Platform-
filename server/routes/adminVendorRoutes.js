@@ -18,6 +18,7 @@ import {
   getVendorLinkedAccount,
   getVendorStats,
   getVendorRegistrationDocument,
+  getTiffinHouseKycDocument,
   toggleVendorTop, // ✅ new import
   verifyVendorBankDetails,
   getAllTiffinHouses,
@@ -51,6 +52,11 @@ router.get(
   "/:vendorId/registration-documents/:field",
   requireAdminPermission("vendors:documents:read"),
   getVendorRegistrationDocument,
+);
+router.get(
+  "/tiffin-houses/:tiffinHouseId/kyc-documents/:field",
+  requireAdminPermission("vendors:documents:read"),
+  getTiffinHouseKycDocument,
 );
 router.get(
   "/gallery/review",

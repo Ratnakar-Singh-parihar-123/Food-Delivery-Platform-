@@ -17,6 +17,7 @@ const [{ default: app }, { bannerStorage }] = await Promise.all([
 ]);
 
 const uploadedImage = {
+  originalname: "summer-banner.webp",
   buffer: Buffer.from("RIFF0000WEBP", "ascii"),
   mimetype: "image/webp",
 };

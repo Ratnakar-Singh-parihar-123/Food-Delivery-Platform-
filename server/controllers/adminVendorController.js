@@ -204,6 +204,25 @@ const privateRegistrationDocumentFields = new Set([
   "ownerIdProof",
   "panCard",
 ]);
+const tiffinHouseKycDocumentFields = new Set([
+  "panImage",
+  "aadhaarImage",
+  "businessLicense",
+]);
+const tiffinHouseKycFileFields = [...tiffinHouseKycDocumentFields];
+
+const withTiffinHouseKycDocumentAvailability = (house) => {
+  if (!house?.kyc) return house;
+  const documentAvailability = Object.fromEntries(
+    tiffinHouseKycFileFields.map((field) => [
+      field,
+      Boolean(house.kyc[field]),
+    ]),
+  );
+  for (const field of tiffinHouseKycFileFields) delete house.kyc[field];
+  house.kyc.documentAvailability = documentAvailability;
+  return house;
+};
 
 export const getVendorRegistrationDocument = asyncHandler(async (req, res) => {
   const { vendorId, field } = req.params;
@@ -211,18 +230,48 @@ export const getVendorRegistrationDocument = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Registration document not found");
   }
 
-  const vendor = await Vendor.findById(vendorId).select(field).lean();
+  const vendor = await Vendor.findById(vendorId)
+    .select(`documents.${field}`)
+    .lean();
   if (!vendor) {
     throw new ApiError(404, "Vendor not found");
   }
 
-  const storedValue = vendor[field];
+  const storedValue = vendor.documents?.[field];
   const storage = createUploadStorage();
-  if (storedValue?.startsWith("private/vendors/registration-documents/")) {
-    if (storage.config.driver === "s3") {
+  if (
+    storedValue?.startsWith("private/vendors/registration-documents/") ||
+    /^(?:supabase|r2):\/\//.test(storedValue || "")
+  ) {
+    if (
+      /^(?:supabase|r2):\/\//.test(storedValue) ||
+      storage.config.privateDriver !== "local"
+    ) {
       const signedUrl = await storage.signedReadUrl(storedValue);
       res.set("Cache-Control", "private, no-store");
       return res.redirect(302, signedUrl);
+    }
+    let contents;
+    try {
+      contents = await storage.read(storedValue);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    if (contents) {
+      const filename = path.basename(storedValue);
+      const contentType = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".pdf": "application/pdf",
+      }[path.extname(filename).toLowerCase()];
+      res.set({
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": `inline; filename="${filename}"`,
+        "Content-Type": contentType || "application/octet-stream",
+      });
+      return res.send(contents);
     }
   }
 
@@ -253,6 +302,54 @@ export const getVendorRegistrationDocument = asyncHandler(async (req, res) => {
     "Cache-Control": "private, no-store",
     "Content-Disposition": `inline; filename="${path.basename(filePath)}"`,
     "Content-Type": contentType || "application/octet-stream",
+  });
+  res.send(contents);
+});
+
+export const getTiffinHouseKycDocument = asyncHandler(async (req, res) => {
+  const { tiffinHouseId, field } = req.params;
+  if (!tiffinHouseKycDocumentFields.has(field)) {
+    throw new ApiError(404, "Tiffin House document not found");
+  }
+  const house = await TiffinHouse.findById(tiffinHouseId)
+    .select(`kyc.${field}`)
+    .lean();
+  if (!house) throw new ApiError(404, "Tiffin House not found");
+  const storedValue = house.kyc?.[field];
+  if (typeof storedValue !== "string" || !storedValue.trim()) {
+    throw new ApiError(404, "Tiffin House document not found");
+  }
+
+  let contents;
+  try {
+    contents = await createUploadStorage().read(storedValue);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new ApiError(404, "Tiffin House document not found");
+    }
+    throw error;
+  }
+  const rawFilename = path.basename(
+    /^(?:supabase|r2):\/\//.test(storedValue)
+      ? storedValue.split("/").at(-1)
+      : storedValue.startsWith("http")
+        ? new URL(storedValue).pathname
+        : storedValue,
+  );
+  const filename =
+    rawFilename.replace(/[^A-Za-z0-9._-]/g, "_") || "document";
+  const contentType = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+  }[path.extname(filename).toLowerCase()];
+  res.set({
+    "Cache-Control": "private, no-store",
+    "Content-Disposition": `inline; filename="${filename}"`,
+    "Content-Type": contentType || "application/octet-stream",
+    "X-Content-Type-Options": "nosniff",
   });
   res.send(contents);
 });
@@ -471,7 +568,7 @@ export const getAllTiffinHouses = asyncHandler(async (req, res) => {
     success: true,
     data: {
       tiffinHouses: houses.map((house) => ({
-        ...house,
+        ...withTiffinHouseKycDocumentAvailability(house),
         availableMeals: mealsByHouse.get(String(house._id)) || 0,
         totalOrders: ordersByHouse.get(String(house._id)) || 0,
       })),
@@ -497,7 +594,11 @@ export const getTiffinHouseById = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      tiffinHouse: { ...house, availableMeals, totalOrders },
+      tiffinHouse: {
+        ...withTiffinHouseKycDocumentAvailability(house),
+        availableMeals,
+        totalOrders,
+      },
     },
   });
 });
@@ -1009,10 +1110,13 @@ export const getPendingVendors = asyncHandler(async (req, res) => {
       query = query.sort({ createdAt: 1 });
     }
     const vendors = await query;
+    const safeVendors = approvalEntity.isTiffinHouse
+      ? vendors.map(withTiffinHouseKycDocumentAvailability)
+      : vendors;
 
     res.status(200).json({
       success: true,
-      data: { vendors, total: vendors.length },
+      data: { vendors: safeVendors, total: safeVendors.length },
     });
   } catch (error) {
     logApprovalFailure("list-pending", entityType, req, error);
