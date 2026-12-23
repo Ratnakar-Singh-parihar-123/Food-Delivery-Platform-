@@ -18,6 +18,12 @@ import {
   getRiderEarnings,
   getRiderPayouts,
   approveRiderPayout,
+  rejectRiderPayout,
+  markRiderPayoutPaid,
+  createAdminRiderAdjustment,
+  getAdminRiderWallet,
+  triggerWeeklyRiderPayoutGeneration,
+  downloadRiderPayoutReport,
   processRiderPayout,
   getRiderCashRemittances,
   getRiderCashReport,
@@ -122,10 +128,32 @@ router.post(
 router.get("/rider-earnings", getRiderEarnings);
 router.get("/rider-payouts", getRiderPayouts);
 router.post(
+  "/rider-payouts/generate",
+  requireAdminPermission("payments:manage"),
+  triggerWeeklyRiderPayoutGeneration,
+);
+router.get("/rider-payouts/:payoutId/report", downloadRiderPayoutReport);
+router.post(
   "/rider-payouts/:payoutId/approve",
   requireAdminPermission("payments:manage"),
   approveRiderPayout,
 );
+router.post(
+  "/rider-payouts/:payoutId/reject",
+  requireAdminPermission("payments:manage"),
+  rejectRiderPayout,
+);
+router.post(
+  "/rider-payouts/:payoutId/mark-paid",
+  requireAdminPermission("payments:manage"),
+  markRiderPayoutPaid,
+);
+router.post(
+  "/rider-adjustments",
+  requireAdminPermission("payments:manage"),
+  createAdminRiderAdjustment,
+);
+router.get("/rider-wallets/:riderId", getAdminRiderWallet);
 router.get("/rider-cash-remittances", getRiderCashRemittances);
 router.get("/rider-cod/report", getRiderCashReport);
 router.post(

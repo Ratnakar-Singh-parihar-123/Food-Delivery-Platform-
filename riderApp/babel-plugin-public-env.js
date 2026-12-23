@@ -1,6 +1,9 @@
 module.exports = function publicEnvironmentPlugin({ types }) {
-  const flagValue =
-    process.env.EXPO_PUBLIC_SHOW_TEST_OTP === 'true' ? 'true' : 'false';
+  const publicEnvironmentValues = {
+    EXPO_PUBLIC_SHOW_TEST_OTP:
+      process.env.EXPO_PUBLIC_SHOW_TEST_OTP === 'true' ? 'true' : 'false',
+    EXPO_PUBLIC_API_BASE_URL: process.env.EXPO_PUBLIC_API_BASE_URL || '',
+  };
 
   return {
     visitor: {
@@ -10,9 +13,7 @@ module.exports = function publicEnvironmentPlugin({ types }) {
 
         if (
           node.computed ||
-          !types.isIdentifier(node.property, {
-            name: 'EXPO_PUBLIC_SHOW_TEST_OTP',
-          }) ||
+          !types.isIdentifier(node.property) ||
           !types.isMemberExpression(environment) ||
           environment.computed ||
           !types.isIdentifier(environment.object, { name: 'process' }) ||
@@ -21,7 +22,12 @@ module.exports = function publicEnvironmentPlugin({ types }) {
           return;
         }
 
-        path.replaceWith(types.stringLiteral(flagValue));
+        const key = node.property.name;
+        if (!Object.prototype.hasOwnProperty.call(publicEnvironmentValues, key)) {
+          return;
+        }
+
+        path.replaceWith(types.stringLiteral(publicEnvironmentValues[key]));
       },
     },
   };

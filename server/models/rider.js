@@ -31,9 +31,8 @@ const riderSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       index: true,
-      sparse: true, // ✅ allows nulls without unique conflict
+      sparse: true,
       unique: true,
-      default: null, // ✅ default null instead of ''
     },
 
     phone: {
@@ -239,6 +238,10 @@ const riderSchema = new mongoose.Schema(
     isPhoneVerified: { type: Boolean, default: false },
     phoneOtp: { type: String, select: false, default: null },
     phoneOtpExpires: { type: Date, select: false, default: null },
+    phoneOtpAttempts: { type: Number, select: false, default: 0 },
+    phoneOtpLastSentAt: { type: Date, select: false, default: null },
+    phoneOtpSendCount: { type: Number, select: false, default: 0 },
+    phoneOtpWindowStartedAt: { type: Date, select: false, default: null },
 
     /* =================================================
        PASSWORD RESET
@@ -285,6 +288,19 @@ const riderSchema = new mongoose.Schema(
       average: { type: Number, default: 0, min: 0, max: 5 },
       count: { type: Number, default: 0, min: 0 },
     },
+
+    /* =================================================
+       PUSH NOTIFICATIONS (FCM)
+    ================================================= */
+
+    pushTokens: [
+      {
+        token: { type: String, required: true, trim: true },
+        platform: { type: String, enum: ["android", "ios", "web"], default: "android" },
+        deviceId: { type: String, default: "", trim: true },
+        updatedAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   {
     timestamps: true,

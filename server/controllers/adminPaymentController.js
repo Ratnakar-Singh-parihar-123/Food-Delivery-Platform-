@@ -825,40 +825,77 @@ export const reconcileVendorSettlementStatus = asyncHandler(async (req, res) => 
   });
 });
 
+import {
+  approveRiderPayoutById,
+  createRiderAdjustment,
+  generateWeeklyRiderPayouts,
+  markRiderPayoutPaidById,
+  rejectRiderPayoutById,
+} from "../services/riderPayoutService.js";
+import RiderWalletTransaction from "../models/RiderWalletTransaction.js";
+
 // Rider Earnings & Payouts
 export const getRiderEarnings = asyncHandler(async (req, res) => {
-  const { riderId } = req.query;
+  const { riderId, status, earningType } = req.query;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 100);
   const filter = {};
-  if (riderId) filter.riderId = riderId;
+  if (riderId && mongoose.isValidObjectId(riderId)) filter.riderId = riderId;
+  if (status) filter.status = status;
+  if (earningType) filter.earningType = earningType;
 
-  const earnings = await RiderEarning.find(filter)
-    .populate("orderId")
-    .sort({ earnedAt: -1 });
-  res.status(200).json({ success: true, data: { earnings } });
+  const [earnings, total] = await Promise.all([
+    RiderEarning.find(filter)
+      .populate("orderId", "orderNumber status payment.method pricing.grandTotal timeline.deliveredAt")
+      .populate("riderId", "firstName lastName phone")
+      .sort({ earnedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    RiderEarning.countDocuments(filter),
+  ]);
+  res.status(200).json({
+    success: true,
+    data: {
+      earnings,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
 });
 
 export const getRiderPayouts = asyncHandler(async (req, res) => {
   const { riderId, status } = req.query;
+  const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 50, 1), 100);
   const filter = {};
-  if (riderId) filter.riderId = riderId;
+  if (riderId && mongoose.isValidObjectId(riderId)) filter.riderId = riderId;
   if (status) filter.status = status;
 
-  const payouts = await RiderPayout.find(filter)
-    .populate("riderId", "firstName lastName phone")
-    .sort({ createdAt: -1 });
+  const [payouts, total] = await Promise.all([
+    RiderPayout.find(filter)
+      .populate("riderId", "firstName lastName phone bankDetails.bankName bankDetails.ifscCode bankDetails.isVerified")
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    RiderPayout.countDocuments(filter),
+  ]);
 
-  res.status(200).json({ success: true, data: { payouts } });
+  res.status(200).json({
+    success: true,
+    data: {
+      payouts,
+      pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+    },
+  });
 });
 
 export const approveRiderPayout = asyncHandler(async (req, res) => {
-  const payout = await RiderPayout.findOneAndUpdate(
-    { _id: req.params.payoutId, status: "pending" },
-    { $set: { status: "approved", processedBy: req.admin._id } },
-    { returnDocument: "after" },
+  const payout = await approveRiderPayoutById(
+    req.params.payoutId,
+    req.admin._id,
+    req.body?.notes || "",
   );
-  if (!payout) {
-    throw new ApiError(409, "Payout is missing or is no longer pending");
-  }
   await createAuditLog({
     actor: {
       id: req.admin._id,
@@ -868,11 +905,149 @@ export const approveRiderPayout = asyncHandler(async (req, res) => {
     },
     action: "approve",
     module: "rider_payout",
-    target: { id: payout._id, type: "payout", name: String(payout._id) },
-    description: "Rider payout approved; provider transfer is still required",
+    target: { id: payout._id, type: "payout", name: payout.referenceId || String(payout._id) },
+    description: `Rider payout approved (${payout.netPayable} INR)`,
     req,
   });
   res.json({ success: true, data: { payout } });
+});
+
+export const rejectRiderPayout = asyncHandler(async (req, res) => {
+  const payout = await rejectRiderPayoutById(
+    req.params.payoutId,
+    req.admin._id,
+    req.body?.reason || "",
+  );
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "reject",
+    module: "rider_payout",
+    target: { id: payout._id, type: "payout", name: payout.referenceId || String(payout._id) },
+    description: `Rider payout rejected and earnings released: ${payout.rejectionReason}`,
+    req,
+  });
+  res.json({ success: true, data: { payout } });
+});
+
+export const markRiderPayoutPaid = asyncHandler(async (req, res) => {
+  const payout = await markRiderPayoutPaidById(req.params.payoutId, req.admin._id, {
+    paymentReference: req.body?.paymentReference,
+    notes: req.body?.notes || "",
+  });
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: "mark_paid",
+    module: "rider_payout",
+    target: { id: payout._id, type: "payout", name: payout.referenceId || String(payout._id) },
+    description: `Rider payout marked paid with ref ${payout.paymentReference}`,
+    req,
+  });
+  res.json({ success: true, data: { payout } });
+});
+
+export const createAdminRiderAdjustment = asyncHandler(async (req, res) => {
+  const { riderId, type, amount, description, orderId } = req.body || {};
+  if (!mongoose.isValidObjectId(riderId)) {
+    throw new ApiError(400, "Valid riderId is required");
+  }
+  const earning = await createRiderAdjustment({
+    riderId,
+    type,
+    amountRupees: amount,
+    description,
+    orderId: orderId && mongoose.isValidObjectId(orderId) ? orderId : null,
+    adminId: req.admin._id,
+  });
+  await createAuditLog({
+    actor: {
+      id: req.admin._id,
+      type: "admin",
+      name: `${req.admin.firstName} ${req.admin.lastName || ""}`.trim(),
+      email: req.admin.email,
+    },
+    action: `rider_${type}`,
+    module: "rider_finance",
+    target: { id: earning._id, type: "rider_earning", name: earning.referenceId },
+    description: `Admin issued rider ${type} of ${earning.amount} INR: ${earning.description}`,
+    req,
+  });
+  res.status(201).json({ success: true, data: { earning } });
+});
+
+export const getAdminRiderWallet = asyncHandler(async (req, res) => {
+  const { riderId } = req.params;
+  if (!mongoose.isValidObjectId(riderId)) {
+    throw new ApiError(400, "Valid riderId is required");
+  }
+  const [summary, transactions] = await Promise.all([
+    RiderEarning.aggregate([
+      { $match: { riderId: new mongoose.Types.ObjectId(riderId), status: { $ne: "reversed" } } },
+      {
+        $group: {
+          _id: "$status",
+          total: { $sum: "$amount" },
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    RiderWalletTransaction.find({ riderId })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean(),
+  ]);
+  res.json({ success: true, data: { summary, transactions } });
+});
+
+export const triggerWeeklyRiderPayoutGeneration = asyncHandler(async (req, res) => {
+  const count = await generateWeeklyRiderPayouts(new Date(), { force: true });
+  res.json({
+    success: true,
+    message: `Generated or updated ${count} rider payout(s).`,
+    data: { count },
+  });
+});
+
+export const downloadRiderPayoutReport = asyncHandler(async (req, res) => {
+  const payout = await RiderPayout.findById(req.params.payoutId)
+    .populate("riderId", "firstName lastName phone")
+    .lean();
+  if (!payout) throw new ApiError(404, "Rider payout not found");
+  const earnings = await RiderEarning.find({ payoutId: payout._id })
+    .populate("orderId", "orderNumber")
+    .sort({ earnedAt: 1 })
+    .lean();
+
+  if (req.query.format === "csv") {
+    const header = "Reference,Order,Type,Amount (INR),Status,Date";
+    const rows = earnings.map((e) =>
+      [
+        e.referenceId || String(e._id),
+        e.orderId?.orderNumber || "",
+        e.earningType,
+        e.amount,
+        e.status,
+        e.earnedAt ? new Date(e.earnedAt).toISOString() : "",
+      ].join(","),
+    );
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="rider-payout-${payout.referenceId || payout._id}.csv"`,
+    );
+    return res.send([header, ...rows].join("\n"));
+  }
+
+  res.json({ success: true, data: { payout, earnings } });
 });
 
 export const processRiderPayout = asyncHandler(async (req, res) => {
@@ -884,9 +1059,17 @@ export const processRiderPayout = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Payout not approved");
   }
 
+  if (req.body?.paymentReference) {
+    const paid = await markRiderPayoutPaidById(payoutId, req.admin._id, {
+      paymentReference: req.body.paymentReference,
+      notes: req.body?.notes || "",
+    });
+    return res.json({ success: true, data: { payout: paid } });
+  }
+
   throw new ApiError(
     503,
-    "Rider bank payout integration is not configured. The payout remains approved and unpaid.",
+    "Automated bank payout (RazorpayX) is not configured. Provide a paymentReference via mark-paid after completing the manual transfer.",
   );
 });
 

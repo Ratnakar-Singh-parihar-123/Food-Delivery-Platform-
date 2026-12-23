@@ -2,6 +2,17 @@ import twilio from "twilio";
 
 let twilioClient = null;
 
+const getMessagingClient = () => {
+  const accountSid = process.env.TWILIO_ACCOUNT_SID;
+  const authToken = process.env.TWILIO_AUTH_TOKEN;
+  if (!accountSid || !authToken) {
+    throw new Error(
+      "Twilio SMS requires TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN.",
+    );
+  }
+  return twilio(accountSid, authToken);
+};
+
 const getTwilioClient = () => {
   if (twilioClient) return twilioClient;
 
@@ -26,20 +37,55 @@ const getTwilioClient = () => {
 };
 
 export const sendSmsOtp = async (phone, otp) => {
-  try {
-    const { client, verifyServiceSid } = getTwilioClient();
-    const verification = await client.verify
-      .services(verifyServiceSid)
-      .verifications.create({
-        to: phone,
-        channel: "sms",
-      });
+  const from = process.env.TWILIO_PHONE_NUMBER;
+  if (!from) {
+    throw new Error("TWILIO_PHONE_NUMBER is required to send OTP messages.");
+  }
 
-    console.log("✅ Verification sent:", verification.sid);
-    return verification;
+  try {
+    const message = await getMessagingClient().messages.create({
+      from,
+      to: phone,
+      body: `Your FoodMitra Rider login code is ${otp}. It expires in 10 minutes.`,
+    });
+    return message;
   } catch (error) {
-    console.error("❌ Twilio Verify error:", error);
-    throw new Error("Failed to send OTP via SMS");
+    console.error(
+      JSON.stringify({
+        event: "rider_login_otp_sms_failed",
+        provider: "twilio",
+        errorCode: error.code || null,
+        status: error.status || null,
+      }),
+    );
+    throw new Error("Failed to send OTP via SMS", { cause: error });
+  }
+};
+
+export const sendDeliveryOtpSms = async (phone, otp, orderNumber = "") => {
+  const from = process.env.TWILIO_PHONE_NUMBER;
+  if (!from) {
+    throw new Error("TWILIO_PHONE_NUMBER is required to send delivery OTP SMS.");
+  }
+
+  const label = orderNumber ? ` for order ${orderNumber}` : "";
+  try {
+    const message = await getMessagingClient().messages.create({
+      from,
+      to: phone,
+      body: `Your FoodMitra delivery verification code${label} is ${otp}. Share it only with your delivery partner. It expires in 15 minutes.`,
+    });
+    return message;
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "customer_delivery_otp_sms_failed",
+        provider: "twilio",
+        errorCode: error.code || null,
+        status: error.status || null,
+      }),
+    );
+    throw new Error("Failed to send delivery OTP via SMS", { cause: error });
   }
 };
 

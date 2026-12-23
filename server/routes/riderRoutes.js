@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { protectUser, protectAdmin } from "../middleware/auth.js";
 import { upload } from "../middleware/upload.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -23,10 +24,15 @@ import {
   getBankDetails,
   addBankDetails,
   riderRejectOrder,
+  riderCancelOrder,
   requestWithdrawal,
+  registerRiderPushToken,
+  removeRiderPushToken,
 } from "../controllers/riderController.js";
 import {
   getRiderEarnings,
+  getRiderWalletTransactions,
+  getRiderPayoutHistory,
   createRiderCashSettlementPaymentOrder,
   submitRiderCashRemittance,
   verifyRiderCashSettlementPayment,
@@ -36,16 +42,38 @@ import {
   riderAcceptOrder,
   riderUpdateOrder,
   riderCompleteOrderWithOTP,
+  resendDeliveryOtp,
+  riderReportDeliveryFailure,
 } from "../controllers/orderController.js";
 
 const router = express.Router();
+const riderOtpSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many OTP requests from this network. Please try again later.",
+  },
+});
+const riderOtpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many OTP verification attempts. Please try again later.",
+  },
+});
 
 // ─── ADMIN ONLY (Specific route) ──────────────────────────
 router.put("/admin/status", protectAdmin, adminUpdateRiderStatus);
 
 // ─── PUBLIC ROUTES (No Token Required) ────────────────────
-router.post("/send/otp", riderSendOtp);
-router.post("/verify/otp", riderVerifyOtp);
+router.post("/send/otp", riderOtpSendLimiter, riderSendOtp);
+router.post("/verify/otp", riderOtpVerifyLimiter, riderVerifyOtp);
 router.post("/register", riderRegister);
 router.post("/login", riderLogin);
 
@@ -66,6 +94,10 @@ router.patch("/profile", updateRiderProfile);
 router.patch("/change-password", changeRiderPassword);
 
 router.get("/earnings", getRiderEarnings);
+router.get("/wallet/transactions", getRiderWalletTransactions);
+router.get("/payouts", getRiderPayoutHistory);
+router.post("/fcm-token", registerRiderPushToken);
+router.delete("/fcm-token", removeRiderPushToken);
 router.post("/cash/remittances", submitRiderCashRemittance);
 router.post(
   "/cash/settlements/payment-order",
@@ -97,7 +129,10 @@ router.get("/orders/nearby", getRiderNearbyOrders);
 router.get("/nearby/orders", getNearbyOrders);
 router.post("/orders/accept", riderAcceptOrder);
 router.post("/orders/reject", riderRejectOrder);
+router.post("/orders/:orderId/cancel", riderCancelOrder);
 router.patch("/orders/:orderId/status", riderUpdateOrder);
 router.post("/orders/complete", riderCompleteOrderWithOTP);
+router.post("/orders/:orderId/delivery-otp/resend", resendDeliveryOtp);
+router.post("/orders/:orderId/delivery-failed", riderReportDeliveryFailure);
 
 export default router;

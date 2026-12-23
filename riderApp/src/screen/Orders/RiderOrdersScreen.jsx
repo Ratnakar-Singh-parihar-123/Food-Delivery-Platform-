@@ -14,24 +14,25 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import { getRiderOrders } from '../../api/riderApi';
+import { getRiderOrders, SERVER_ORIGIN } from '../../api/riderApi';
+import { riderTheme } from '../../theme/riderTheme';
 
 const { width } = Dimensions.get('window');
 
 const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  primaryLight: '#FFF0EA',
-  background: '#F8FAFC',
-  white: '#FFFFFF',
-  title: '#0F172A',
-  text: '#334155',
-  muted: '#64748B',
-  lightMuted: '#94A3B8',
-  border: '#E2E8F0',
-  success: '#16A34A',
-  warning: '#F59E0B',
-  danger: '#EF4444',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primarySoft,
+  background: riderTheme.background,
+  white: riderTheme.surface,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  lightMuted: riderTheme.lightMuted,
+  border: riderTheme.border,
+  success: riderTheme.success,
+  warning: riderTheme.warning,
+  danger: riderTheme.danger,
 };
 
 const STATUS_CONFIG = {
@@ -108,7 +109,7 @@ const STATUS_CONFIG = {
 };
 
 // ─── Helper: Image URL with base URL ─────────────────────
-const BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
+const BASE_URL = SERVER_ORIGIN;
 const getImageUrl = url => {
   if (!url) return null;
   if (url.startsWith('http')) return url;

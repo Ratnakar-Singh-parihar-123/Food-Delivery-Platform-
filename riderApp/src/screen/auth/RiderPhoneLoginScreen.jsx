@@ -21,19 +21,20 @@ import {
   isDevelopmentOtpEnabled,
   isSixDigitOtp,
 } from '../../utils/developmentOtp';
+import { riderTheme } from '../../theme/riderTheme';
 
 const COLORS = {
-  primary: '#FF5722',
-  primaryDark: '#E64A19',
-  primaryLight: '#FF6E40',
-  title: '#1E293B',
-  text: '#475569',
-  muted: '#94A3B8',
-  border: '#E2E8F0',
-  inputBg: '#FFFFFF',
-  danger: '#EF4444',
-  success: '#16A34A',
-  white: '#FFFFFF',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primaryLight,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  border: riderTheme.border,
+  inputBg: riderTheme.surface,
+  danger: riderTheme.danger,
+  success: riderTheme.success,
+  white: riderTheme.surface,
 };
 
 export default function RiderPhoneLoginScreen({ navigation }) {
@@ -122,18 +123,16 @@ export default function RiderPhoneLoginScreen({ navigation }) {
       setLoading(true);
       setError('');
       const response = await riderSendOtp({ phone: trimmedPhone });
-      const riderId =
-        response.data?.riderId ||
-        response.riderId ||
-        response.data?.data?.riderId;
+      const responseData = response?.data || {};
+      const riderId = responseData.riderId || response.riderId;
       if (!riderId) {
         throw new Error('Invalid server response – riderId missing.');
       }
       const developmentOtp = isDevelopmentOtpEnabled()
-        ? response.data?.otp
+        ? responseData.otp
         : null;
       const developmentOtpExpiresAt = isDevelopmentOtpEnabled()
-        ? response.data?.otpExpiresAt
+        ? responseData.otpExpiresAt
         : null;
 
       navigation.navigate('RiderOtpVerification', {
@@ -145,15 +144,11 @@ export default function RiderPhoneLoginScreen({ navigation }) {
       });
     } catch (err) {
       const status = err.response?.status;
-      let message =
+      const message =
         err.response?.data?.message ||
-        err.message ||
-        'Failed to send OTP. Please try again.';
-      if (status === 400) {
-        message = 'Invalid phone number or user already registered.';
-      } else if (status === 429) {
-        message = 'Too many attempts. Please wait a moment.';
-      }
+        (status === 429
+          ? 'Too many OTP requests. Please wait before trying again.'
+          : err.message || 'Failed to send OTP. Please try again.');
       setError(message);
     } finally {
       setLoading(false);

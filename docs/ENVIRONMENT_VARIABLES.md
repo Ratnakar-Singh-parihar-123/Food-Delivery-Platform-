@@ -12,6 +12,7 @@ Copy `server/.env.example` to `server/.env`. Values below are names and purpose 
 | `CLIENT_URL` | Comma-separated CORS origins |
 | `REDIS_URL` | Optional Redis cache URL |
 | `CACHE_KEY_SECRET` | Optional cache key HMAC secret |
+| `TRUST_PROXY_HOPS` | Optional non-negative proxy-hop count used for client IPs and rate limiting; configure to the exact trusted reverse-proxy topology (for a single Render proxy, use `1`) |
 
 ## Authentication
 
@@ -70,6 +71,33 @@ records remain supported for legacy images.
 ## Optional behavior
 
 `MAX_FILE_SIZE` overrides the Multer upload size default. `SHOW_TEST_OTP` enables development OTP display only outside production and only in development. `TIFFIN_DISCOVERY_MAX_RADIUS_KM` caps discovery radius. `TIFFIN_DISCOVERY_DIAGNOSTICS` enables optional production-safe diagnostics.
+
+## Rider login OTP
+
+Rider login OTPs are HMAC-hashed with `JWT_RIDER_SECRET` and expire after 10
+minutes. In development, requests from explicitly allowlisted test phones
+print the generated code and expiry in the backend console and skip SMS, so
+local login does not depend on Twilio delivery. Other requests use Twilio SMS.
+Configure `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` in the server's secret store for
+SMS delivery. Set `SHOW_TEST_OTP=true` and
+`RIDER_DEV_OTP_PHONES=<comma-separated test numbers>` only for local
+development; OTPs are returned to the app only for allowlisted numbers when
+both settings are active and `NODE_ENV=development`. The Rider app also requires
+`EXPO_PUBLIC_SHOW_TEST_OTP=true` in its development build to display the code.
+Never enable test OTP visibility in a production server or app build.
+
+For Rider App development builds, `EXPO_PUBLIC_API_BASE_URL` optionally
+overrides the API base URL (include `/api/2026`). When unset, Android emulator
+builds use `http://10.0.2.2:9000/api/2026`, iOS simulator builds use
+`http://localhost:9000/api/2026`, and non-development builds use the deployed
+API. A physical phone needs the development computer's LAN IP in this
+variable. Restart Metro with `--reset-cache` after changing public build
+variables.
+
+The API also applies per-IP send and verify rate limits. Per-rider resend
+cooldowns, rolling send limits, and failed verification attempts are persisted
+in MongoDB, so they continue to apply across backend restarts.
 
 ## Client configuration
 

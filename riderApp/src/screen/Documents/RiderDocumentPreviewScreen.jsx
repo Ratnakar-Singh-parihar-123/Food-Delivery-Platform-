@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Image, View, Text, StyleSheet } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { RiderPage, RiderScroll, RiderPill } from '../../components/RiderUI';
+import { SERVER_ORIGIN } from '../../api/riderApi';
 import { riderTheme as C } from '../../theme/riderTheme';
 
 export default function RiderDocumentPreviewScreen({ navigation, route }) {
@@ -11,7 +12,7 @@ export default function RiderDocumentPreviewScreen({ navigation, route }) {
   const fileUrl = document?.fileUrl
     ? document.fileUrl.startsWith('http')
       ? document.fileUrl
-      : `https://food-delivery-platform-ypx6.onrender.com/${document.fileUrl.replace(/^\/+/, '')}`
+      : `${SERVER_ORIGIN}/${document.fileUrl.replace(/^\/+/, '')}`
     : null;
   const tone = document?.status === 'approved' ? 'success' : document?.status === 'rejected' ? 'danger' : 'warning';
   return (
@@ -26,11 +27,6 @@ export default function RiderDocumentPreviewScreen({ navigation, route }) {
               onLoad={() => setImageLoaded(true)}
               onError={() => setImageUnavailable(true)}
             />
-          ) : fileUrl ? (
-            <View style={styles.placeholder}>
-              <Ionicons name="document-text-outline" size={36} color={C.muted} />
-              <Text style={styles.placeholderText}>Document preview unavailable</Text>
-            </View>
           ) : (
             <View style={styles.placeholder}>
               <Ionicons name="document-text-outline" size={36} color={C.muted} />

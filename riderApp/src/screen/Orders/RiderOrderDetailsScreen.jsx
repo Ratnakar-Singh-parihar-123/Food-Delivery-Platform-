@@ -17,8 +17,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
-import { getRiderOrder, riderCompleteOrderWithOTP } from '../../api/riderApi';
+import {
+  getRiderOrder,
+  riderCompleteOrderWithOTP,
+  resendDeliveryOtp,
+  riderCancelOrder,
+  SERVER_ORIGIN,
+} from '../../api/riderApi';
+import { riderTheme } from '../../theme/riderTheme';
+
+const CANCEL_REASONS = [
+  'Vehicle breakdown',
+  'Accident or emergency',
+  'Incorrect location',
+  'Unable to reach vendor',
+  'Vendor issue',
+  'Customer unreachable',
+  'Other',
+];
 import DevelopmentOtpCard from '../../components/DevelopmentOtpCard';
+import { DeliveryStatusTimeline } from '../../components/RiderUI';
 import {
   isDevelopmentOtpEnabled,
   isSixDigitOtp,
@@ -27,20 +45,20 @@ import {
 const { width, height } = Dimensions.get('window');
 
 const COLORS = {
-  primary: '#f25a22',
-  primaryDark: '#cc3f0a',
-  primaryLight: '#fef0ea',
-  background: '#f8fafc',
-  white: '#ffffff',
-  title: '#0f172a',
-  text: '#334155',
-  muted: '#64748b',
-  lightMuted: '#94a3b8',
-  border: '#e2e8f0',
-  success: '#16a34a',
-  danger: '#ef4444',
-  warning: '#f59e0b',
-  info: '#3b82f6',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primarySoft,
+  background: riderTheme.background,
+  white: riderTheme.surface,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  lightMuted: riderTheme.lightMuted,
+  border: riderTheme.border,
+  success: riderTheme.success,
+  danger: riderTheme.danger,
+  warning: riderTheme.warning,
+  info: riderTheme.info,
   purple: '#7c3aed',
 };
 
@@ -64,8 +82,7 @@ const formatRoadDistance = meters => {
 };
 
 // ─── Helper: Image URL with base URL ─────────────────────
-// ─── Helper: Image URL with base URL ─────────────────────
-const BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
+const BASE_URL = SERVER_ORIGIN;
 
 const getImageUrl = url => {
   if (!url) return null;
@@ -85,6 +102,10 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [showOTPModal, setShowOTPModal] = useState(false);
   const [otp, setOtp] = useState('');
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelNote, setCancelNote] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [developmentDeliveryOtp, setDevelopmentDeliveryOtp] = useState(null);
   const [developmentDeliveryOtpExpiresAt, setDevelopmentDeliveryOtpExpiresAt] =
     useState(null);
@@ -467,6 +488,13 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
         </View>
 
         {/* ─── Complete Delivery Button ──────────────────────── */}
+        {['rider_assigned', 'picked_up', 'on_the_way', 'delivered'].includes(order.status) && (
+          <View style={styles.card}>
+            <Text style={[styles.sectionTitle, { marginBottom: 8 }]}>Delivery Progress</Text>
+            <DeliveryStatusTimeline status={order.status} />
+          </View>
+        )}
+
         {['picked_up', 'on_the_way'].includes(order.status) && (
           <LinearGradient
             colors={[COLORS.success, '#059669']}
@@ -505,6 +533,43 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
             <Text style={styles.trackBtnText}>Customer</Text>
           </Pressable>
         </View>
+
+        {['rider_assigned', 'picked_up', 'on_the_way'].includes(order.status) && (
+          <Pressable
+            onPress={() => {
+              setCancelReason('');
+              setCancelNote('');
+              setShowCancelModal(true);
+            }}
+            style={{
+              marginTop: 14,
+              height: 48,
+              borderRadius: 14,
+              borderWidth: 1.5,
+              borderColor: COLORS.danger || '#DC2626',
+              backgroundColor: '#FEF2F2',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+            }}
+          >
+            <Ionicons
+              name="close-circle-outline"
+              size={20}
+              color={COLORS.danger || '#DC2626'}
+            />
+            <Text
+              style={{
+                color: COLORS.danger || '#DC2626',
+                fontSize: 14,
+                fontWeight: '800',
+              }}
+            >
+              Cancel Order
+            </Text>
+          </Pressable>
+        )}
         <View style={{ height: 30 }} />
       </ScrollView>
 
@@ -528,6 +593,22 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
             <Text style={styles.modalSubtitle}>
               Ask customer for the 6-digit OTP sent to their phone
             </Text>
+            {!!order.deliveryOTPDeliveryStatus && (
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '700',
+                  textAlign: 'center',
+                  marginBottom: 8,
+                  color:
+                    order.deliveryOTPDeliveryStatus === 'sent'
+                      ? COLORS.success
+                      : COLORS.warning,
+                }}
+              >
+                OTP Status: {order.deliveryOTPDeliveryStatus.replace(/_/g, ' ').toUpperCase()}
+              </Text>
+            )}
             {isDevelopmentOtpEnabled() && developmentDeliveryOtp ? (
               <DevelopmentOtpCard otp={developmentDeliveryOtp} />
             ) : null}
@@ -541,6 +622,25 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
               autoFocus
               placeholderTextColor={COLORS.lightMuted}
             />
+            <Pressable
+              style={{ alignSelf: 'center', marginBottom: 14, paddingVertical: 4 }}
+              onPress={async () => {
+                try {
+                  const res = await resendDeliveryOtp(order._id);
+                  Alert.alert('Delivery OTP', res?.message || 'A new OTP has been sent.');
+                  loadOrder();
+                } catch (err) {
+                  Alert.alert(
+                    'Could not resend OTP',
+                    err?.response?.data?.message || err.message || 'Please wait before trying again.',
+                  );
+                }
+              }}
+            >
+              <Text style={{ color: COLORS.primary, fontSize: 13, fontWeight: '800' }}>
+                Resend OTP to Customer
+              </Text>
+            </Pressable>
             <View style={styles.modalButtons}>
               <Pressable
                 style={[styles.modalBtn, styles.cancelBtn]}
@@ -556,6 +656,133 @@ export default function RiderOrderDetailsScreen({ navigation, route }) {
                 onPress={submitOTP}
               >
                 <Text style={styles.submitText}>Verify & Deliver</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ─── Cancel Order Modal ───────────────────────────────── */}
+      <Modal
+        visible={showCancelModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowCancelModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={[styles.modalTitle, { color: '#172033', marginBottom: 4 }]}>
+              Cancel Assigned Order
+            </Text>
+            <Text style={styles.modalSubtitle}>
+              {order.status === 'rider_assigned'
+                ? 'Select a reason. Eligible orders are returned to other nearby riders.'
+                : 'This order is already picked up. Cancellation will escalate to Admin Support.'}
+            </Text>
+            <View style={{ width: '100%', gap: 8, marginBottom: 12 }}>
+              {CANCEL_REASONS.map(reason => {
+                const selected = cancelReason === reason;
+                return (
+                  <Pressable
+                    key={reason}
+                    onPress={() => setCancelReason(reason)}
+                    style={{
+                      paddingVertical: 10,
+                      paddingHorizontal: 14,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: selected ? COLORS.primary : '#E2E8F0',
+                      backgroundColor: selected ? '#FFF7ED' : '#F8FAFC',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: selected ? COLORS.primaryDark || '#EA580C' : '#334155',
+                        fontSize: 13,
+                        fontWeight: selected ? '800' : '600',
+                      }}
+                    >
+                      {reason}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              style={{
+                width: '100%',
+                minHeight: 56,
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                fontSize: 13,
+                color: '#172033',
+                marginBottom: 14,
+                textAlignVertical: 'top',
+              }}
+              multiline
+              placeholder={
+                cancelReason === 'Other'
+                  ? 'Please describe the reason (required)...'
+                  : 'Optional note...'
+              }
+              placeholderTextColor="#94A3B8"
+              value={cancelNote}
+              onChangeText={setCancelNote}
+            />
+            <View style={styles.modalButtons}>
+              <Pressable
+                style={[styles.modalBtn, styles.cancelBtn]}
+                disabled={cancelBusy}
+                onPress={() => setShowCancelModal(false)}
+              >
+                <Text style={styles.cancelText}>Keep Order</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.modalBtn,
+                  { backgroundColor: '#DC2626', opacity: cancelBusy ? 0.6 : 1 },
+                ]}
+                disabled={cancelBusy}
+                onPress={async () => {
+                  if (!cancelReason) {
+                    Alert.alert('Select Reason', 'Please choose a cancellation reason.');
+                    return;
+                  }
+                  if (cancelReason === 'Other' && cancelNote.trim().length < 3) {
+                    Alert.alert('Note Required', 'Please add a short note for "Other".');
+                    return;
+                  }
+                  try {
+                    setCancelBusy(true);
+                    const res = await riderCancelOrder(order._id, {
+                      reason: cancelReason,
+                      note: cancelNote.trim(),
+                    });
+                    setShowCancelModal(false);
+                    Alert.alert(
+                      'Order Cancelled',
+                      res?.message || 'The order has been released for reassignment.',
+                    );
+                    navigation.goBack();
+                  } catch (err) {
+                    const msg =
+                      err?.response?.data?.message ||
+                      err.message ||
+                      'Could not cancel order.';
+                    setShowCancelModal(false);
+                    Alert.alert('Cancellation Status', msg);
+                    loadOrder();
+                  } finally {
+                    setCancelBusy(false);
+                  }
+                }}
+              >
+                <Text style={styles.submitText}>
+                  {cancelBusy ? 'Cancelling…' : 'Confirm Cancel'}
+                </Text>
               </Pressable>
             </View>
           </View>

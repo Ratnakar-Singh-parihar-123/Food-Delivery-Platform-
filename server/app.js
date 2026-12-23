@@ -93,6 +93,12 @@ import {
 } from "./services/bannerStorage.js";
 
 const app = express();
+const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+if (!Number.isInteger(trustedProxyHops) || trustedProxyHops < 0) {
+  throw new Error("TRUST_PROXY_HOPS must be a non-negative integer.");
+}
+if (trustedProxyHops > 0) app.set("trust proxy", trustedProxyHops);
+
 const invalidateVendorDataOnSuccess = invalidateAfterSuccessfulResponse((req) =>
   invalidateVendorMenuCache(req.vendor?._id || req.params.vendorId),
 );

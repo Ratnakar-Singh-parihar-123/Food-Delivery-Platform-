@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import {
@@ -15,76 +15,213 @@ import RiderHomeScreen from '../screen/home/RiderHomeScreen';
 import RiderOrdersScreen from '../screen/Orders/RiderOrdersScreen';
 import RiderEarningsScreen from '../screen/Earnings/RiderEarningsScreen';
 import RiderProfileScreen from '../screen/Profile/RiderProfileScreen';
+import { riderTheme } from '../theme/riderTheme';
 
 const Tab = createBottomTabNavigator();
+
 const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  primaryLight: '#FFF0EA',
-  title: '#0F172A',
-  muted: '#94A3B8',
-  white: '#FFFFFF',
-  badgeBg: '#EF4444',
-  shadow: 'rgba(255, 107, 53, 0.25)',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primarySoft,
+  title: riderTheme.title,
+  muted: riderTheme.muted,
+  white: riderTheme.surface || '#FFFFFF',
+  badgeBg: riderTheme.danger || '#EF4444',
 };
 
-function AnimatedTabButton({ route, isFocused, navigation, descriptor }) {
-  const scaleAnim = useRef(new Animated.Value(isFocused ? 1 : 0.85)).current;
-  const translateYAnim = useRef(new Animated.Value(isFocused ? -4 : 0)).current;
+const TAB_CONFIG = {
+  Home: {
+    activeIcon: 'home',
+    inactiveIcon: 'home-outline',
+    label: 'Home',
+  },
+  Orders: {
+    activeIcon: 'bicycle',
+    inactiveIcon: 'bicycle-outline',
+    label: 'Orders',
+  },
+  Earnings: {
+    activeIcon: 'wallet',
+    inactiveIcon: 'wallet-outline',
+    label: 'Earnings',
+  },
+  Profile: {
+    activeIcon: 'person',
+    inactiveIcon: 'person-outline',
+    label: 'Profile',
+  },
+};
+
+const HORIZONTAL_PADDING = 8;
+
+function AnimatedTabButton({ route, isFocused, navigation, badge }) {
+  const pressScale = useRef(new Animated.Value(1)).current;
+  const activeAnim = useRef(new Animated.Value(isFocused ? 1 : 0)).current;
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.spring(scaleAnim, { toValue: isFocused ? 1 : 0.85, friction: 5, tension: 50, useNativeDriver: true }),
-      Animated.spring(translateYAnim, { toValue: isFocused ? -4 : 0, friction: 6, tension: 60, useNativeDriver: true }),
-    ]).start();
-  }, [isFocused, scaleAnim, translateYAnim]);
+    Animated.spring(activeAnim, {
+      toValue: isFocused ? 1 : 0,
+      friction: 7,
+      tension: 90,
+      useNativeDriver: true,
+    }).start();
+  }, [isFocused, activeAnim]);
 
-  const onPress = () => {
-    const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (!isFocused && !event.defaultPrevented) navigation.navigate(route.name);
+  const handlePressIn = () => {
+    Animated.spring(pressScale, {
+      toValue: 0.9,
+      friction: 6,
+      tension: 180,
+      useNativeDriver: true,
+    }).start();
   };
 
-  let iconName = 'home-outline';
-  let label = 'Home';
-  if (route.name === 'Orders') {
-    iconName = isFocused ? 'bicycle' : 'bicycle-outline';
-    label = 'Orders';
-  }
-  if (route.name === 'Earnings') {
-    iconName = isFocused ? 'wallet' : 'wallet-outline';
-    label = 'Earnings';
-  }
-  if (route.name === 'Profile') {
-    iconName = isFocused ? 'person' : 'person-outline';
-    label = 'Profile';
-  }
+  const handlePressOut = () => {
+    Animated.spring(pressScale, {
+      toValue: 1,
+      friction: 5,
+      tension: 140,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const onPress = () => {
+    const event = navigation.emit({
+      type: 'tabPress',
+      target: route.key,
+      canPreventDefault: true,
+    });
+    if (!isFocused && !event.defaultPrevented) {
+      navigation.navigate(route.name);
+    }
+  };
+
+  const config = TAB_CONFIG[route.name] || {
+    activeIcon: 'ellipse',
+    inactiveIcon: 'ellipse-outline',
+    label: route.name,
+  };
+
+  const iconTranslateY = activeAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -1],
+  });
+
+  const iconScale = activeAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.95, 1.08],
+  });
 
   return (
-    <Pressable onPress={onPress} style={styles.tabButton} android_ripple={{ color: 'transparent' }}>
-      <Animated.View style={[styles.iconWrapper, { transform: [{ scale: scaleAnim }, { translateY: translateYAnim }] }]}>
-        {isFocused ? (
-          <LinearGradient colors={[COLORS.primary, COLORS.primaryDark]} style={styles.activeGradientPill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}>
-            <Ionicons name={iconName} size={20} color="#FFF" />
-            <Text style={styles.activeLabelText}>{label}</Text>
-          </LinearGradient>
-        ) : (
-          <View style={styles.inactiveIconBox}>
-            <Ionicons name={iconName} size={22} color={COLORS.muted} />
-            <Text style={styles.inactiveLabelText}>{label}</Text>
-          </View>
-        )}
+    <Pressable
+      onPress={onPress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      style={styles.tabButton}
+      android_ripple={{ color: 'transparent' }}
+    >
+      <Animated.View
+        style={[styles.tabInner, { transform: [{ scale: pressScale }] }]}
+      >
+        <Animated.View
+          style={[
+            styles.iconBox,
+            {
+              transform: [{ translateY: iconTranslateY }, { scale: iconScale }],
+            },
+          ]}
+        >
+          <Ionicons
+            name={isFocused ? config.activeIcon : config.inactiveIcon}
+            size={isFocused ? 20 : 22}
+            color={isFocused ? '#FFFFFF' : COLORS.muted}
+          />
+
+          {/* Notification Badge */}
+          {badge !== undefined && badge !== null && badge > 0 && (
+            <View
+              style={[styles.badgeContainer, isFocused && styles.badgeOnActive]}
+            >
+              <Text style={styles.badgeText}>{badge > 99 ? '99+' : badge}</Text>
+            </View>
+          )}
+        </Animated.View>
+
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.labelText,
+            isFocused ? styles.activeLabelText : styles.inactiveLabelText,
+          ]}
+        >
+          {config.label}
+        </Text>
       </Animated.View>
     </Pressable>
   );
 }
 
-// Animated Tab Bar
-const CustomTabItem = ({ state, descriptors, navigation }) => {
+const CustomTabBar = ({ state, descriptors, navigation }) => {
+  const [barWidth, setBarWidth] = useState(0);
+  const slideX = useRef(new Animated.Value(0)).current;
+
+  const tabCount = state.routes.length;
+  const innerWidth = Math.max(barWidth - HORIZONTAL_PADDING * 2, 0);
+  const tabWidth = tabCount > 0 ? innerWidth / tabCount : 0;
+
+  useEffect(() => {
+    if (tabWidth === 0) return;
+
+    Animated.spring(slideX, {
+      toValue: state.index * tabWidth,
+      damping: 18,
+      stiffness: 180,
+      mass: 0.9,
+      useNativeDriver: true,
+    }).start();
+  }, [state.index, tabWidth, slideX]);
+
   return (
-    <View style={styles.tabContainer}>
+    <View
+      style={styles.tabContainer}
+      onLayout={e => setBarWidth(e.nativeEvent.layout.width)}
+    >
+      {/* ── SMOOTH SLIDING GRADIENT PILL ── */}
+      {tabWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.slidingPillWrapper,
+            {
+              width: tabWidth - 8,
+              left: HORIZONTAL_PADDING + 4,
+              transform: [{ translateX: slideX }],
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={[COLORS.primary, COLORS.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.slidingPillGradient}
+          />
+        </Animated.View>
+      )}
+
+      {/* ── TAB BUTTONS ── */}
       {state.routes.map((route, index) => {
         const isFocused = state.index === index;
-        return <AnimatedTabButton key={route.key} route={route} isFocused={isFocused} navigation={navigation} descriptor={descriptors[route.key]} />;
+        const { options } = descriptors[route.key];
+
+        return (
+          <AnimatedTabButton
+            key={route.key}
+            route={route}
+            isFocused={isFocused}
+            navigation={navigation}
+            badge={options.tabBarBadge}
+          />
+        );
       })}
     </View>
   );
@@ -93,14 +230,19 @@ const CustomTabItem = ({ state, descriptors, navigation }) => {
 export default function RiderTabs() {
   return (
     <Tab.Navigator
-      tabBar={props => <CustomTabItem {...props} />}
+      tabBar={props => <CustomTabBar {...props} />}
       screenOptions={{
         headerShown: false,
         tabBarHideOnKeyboard: true,
       }}
     >
       <Tab.Screen name="Home" component={RiderHomeScreen} />
-      <Tab.Screen name="Orders" component={RiderOrdersScreen} />
+      <Tab.Screen
+        name="Orders"
+        component={RiderOrdersScreen}
+        // Live order count dikhane ke liye uncomment karein:
+        // options={{ tabBarBadge: 3 }}
+      />
       <Tab.Screen name="Earnings" component={RiderEarningsScreen} />
       <Tab.Screen name="Profile" component={RiderProfileScreen} />
     </Tab.Navigator>
@@ -114,77 +256,80 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     height: 68,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.white,
     borderRadius: 34,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 8,
+    paddingHorizontal: HORIZONTAL_PADDING,
     borderWidth: 1,
-    borderColor: 'rgba(226, 232, 240, 0.8)',
+    borderColor: 'rgba(226, 232, 240, 0.9)',
     ...Platform.select({
       ios: {
         shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 12 },
-        shadowOpacity: 0.1,
-        shadowRadius: 20,
+        shadowOffset: { width: 0, height: 14 },
+        shadowOpacity: 0.12,
+        shadowRadius: 24,
       },
       android: {
-        elevation: 10,
+        elevation: 12,
       },
     }),
   },
+
+  /* Sliding Gradient Background Pill */
+  slidingPillWrapper: {
+    position: 'absolute',
+    top: 8,
+    bottom: 8,
+    borderRadius: 26,
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  slidingPillGradient: {
+    flex: 1,
+    borderRadius: 26,
+  },
+
+  /* Tab Button */
   tabButton: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     height: '100%',
-  },
-  iconWrapper: {
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
-
-  /* Active State Pill */
-  activeGradientPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 22,
-    shadowColor: COLORS.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  activeLabelText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.2,
-  },
-
-  /* Inactive State */
-  inactiveIconBox: {
+  tabInner: {
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
+  iconBox: {
+    position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  /* Labels */
+  labelText: {
+    fontSize: 10.5,
+    letterSpacing: 0.2,
+  },
+  activeLabelText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
   inactiveLabelText: {
     color: COLORS.muted,
-    fontSize: 10,
     fontWeight: '600',
-    marginTop: 2,
   },
 
   /* Notification Badge */
   badgeContainer: {
     position: 'absolute',
-    top: -4,
-    right: -4,
+    top: -5,
+    right: -10,
     backgroundColor: COLORS.badgeBg,
     borderRadius: 10,
     minWidth: 18,
@@ -192,13 +337,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: '#FFFFFF',
-    shadowColor: COLORS.badgeBg,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
     elevation: 4,
+  },
+  badgeOnActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: COLORS.primary,
   },
   badgeText: {
     color: '#FFFFFF',

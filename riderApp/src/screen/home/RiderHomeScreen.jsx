@@ -35,15 +35,19 @@ import {
   riderRejectOrder,
   getToken,
   getRiderEarnings,
+  getRiderBanners,
+  SERVER_ORIGIN,
+  SOCKET_URL,
 } from '../../api/riderApi';
+import { RiderBannerCarousel } from '../../components/RiderUI';
+import { riderTheme } from '../../theme/riderTheme';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = width - 40;
-const SOCKET_URL = 'https://food-delivery-platform-ypx6.onrender.com';
 const MAX_ORDERS = 10;
 
 // ─── Base URL for images ──────────────────────────────────
-const BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
+const BASE_URL = SERVER_ORIGIN;
 
 const getImageUrl = url => {
   if (!url) return null;
@@ -53,20 +57,20 @@ const getImageUrl = url => {
 };
 
 const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  primaryLight: '#FFF0EA',
-  background: '#F8FAFC',
-  white: '#FFFFFF',
-  title: '#0F172A',
-  text: '#334155',
-  muted: '#64748B',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primarySoft,
+  background: riderTheme.background,
+  white: riderTheme.surface,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
   lightMuted: '#94A3B8',
-  border: '#E2E8F0',
-  success: '#16A34A',
-  danger: '#EF4444',
-  warning: '#F59E0B',
-  info: '#3B82F6',
+  border: riderTheme.border,
+  success: riderTheme.success,
+  danger: riderTheme.danger,
+  warning: riderTheme.warning,
+  info: riderTheme.info,
 };
 
 const STATUS_CONFIG = {
@@ -114,6 +118,49 @@ const STATUS_CONFIG = {
   },
 };
 
+const lightHaptic = () => {
+  try {
+    Vibration.vibrate(20);
+  } catch {
+    /* ignore */
+  }
+};
+
+// ⭐ Banner loading skeleton component
+function BannerSkeleton() {
+  const shimmer = useRef(new Animated.Value(0.4)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmer, {
+          toValue: 1,
+          duration: 700,
+          useNativeDriver: true,
+          easing: Easing.inOut(Easing.ease),
+        }),
+        Animated.timing(shimmer, {
+          toValue: 0.4,
+          duration: 700,
+          useNativeDriver: true,
+          easing: Easing.inOut(Easing.ease),
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shimmer]);
+
+  return (
+    <View style={styles.bannerSkeleton}>
+      <Animated.View style={[styles.bannerSkeletonInner, { opacity: shimmer }]}>
+        <View style={styles.bannerSkeletonBadge} />
+        <View style={styles.bannerSkeletonTitle} />
+        <View style={styles.bannerSkeletonSub} />
+      </Animated.View>
+    </View>
+  );
+}
 
 export default function RiderHomeScreen({ navigation, route }) {
   // ─── State ──────────────────────────────────────────────
@@ -131,16 +178,25 @@ export default function RiderHomeScreen({ navigation, route }) {
     earnings: null,
     rating: 0,
   });
+  const [banners, setBanners] = useState([]);
+  const [bannersLoading, setBannersLoading] = useState(true);
 
   const [newOrder, setNewOrder] = useState(null);
   const [showOrderPopup, setShowOrderPopup] = useState(false);
   const [orderCountdown, setOrderCountdown] = useState(30);
   const orderCountdownRef = useRef(30);
 
+  const [togglingOnline, setTogglingOnline] = useState(false);
+  const [acceptingOrderId, setAcceptingOrderId] = useState(null);
+  const [rejectingOrderId, setRejectingOrderId] = useState(null);
+
   // ─── Animations & Refs ────────────────────────────────────
   const topSlide = useRef(new Animated.Value(-500)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideUp = useRef(new Animated.Value(20)).current;
+
+  // ⭐ NEW: Toggle switch thumb animation (0 = offline, 1 = online)
+  const toggleAnim = useRef(new Animated.Value(0)).current;
 
   const previousOrderIds = useRef(new Set());
   const soundRef = useRef(null);
@@ -148,6 +204,31 @@ export default function RiderHomeScreen({ navigation, route }) {
   const socketRef = useRef(null);
   const pollIntervalRef = useRef(null);
   const countdownIntervalRef = useRef(null);
+
+  const isOnlineRef = useRef(false);
+  const profileRef = useRef(null);
+  const newOrderRef = useRef(null);
+  const closePopupRef = useRef(null);
+
+  isOnlineRef.current = isOnline;
+  profileRef.current = profile;
+  newOrderRef.current = newOrder;
+
+  // ⭐ NEW: Animate the toggle thumb whenever isOnline changes
+  useEffect(() => {
+    Animated.spring(toggleAnim, {
+      toValue: isOnline ? 1 : 0,
+      useNativeDriver: true,
+      tension: 80,
+      friction: 8,
+    }).start();
+  }, [isOnline, toggleAnim]);
+
+  // ⭐ NEW: Interpolate thumb position (0 → 24px travel)
+  const thumbTranslate = toggleAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 24],
+  });
 
   // ─── Helper: Sort by latest createdAt and limit ──────
   const sortAndLimitOrders = useCallback(orders => {
@@ -158,48 +239,144 @@ export default function RiderHomeScreen({ navigation, route }) {
     return sorted.slice(0, MAX_ORDERS);
   }, []);
 
+  // ─── Banners ───────────────────────────────────────────
+  const loadBanners = useCallback(async () => {
+    try {
+      setBannersLoading(true);
+      const res = await getRiderBanners();
+      const list =
+        res?.data?.banners ||
+        res?.banners ||
+        (Array.isArray(res?.data) ? res.data : []);
+      setBanners(Array.isArray(list) ? list : []);
+    } catch {
+      setBanners([]);
+    } finally {
+      setBannersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBanners();
+  }, [loadBanners]);
+
   // ─── Ringtone ──────────────────────────────────────────
-  const playRingtone = () => {
+  const stopRingtone = () => {
     try {
       if (soundRef.current) {
-        soundRef.current.release();
-        soundRef.current = null;
+        const s = soundRef.current;
+        s.stop(() => {
+          try {
+            s.release();
+          } catch {
+            /* ignore */
+          }
+          if (soundRef.current === s) soundRef.current = null;
+        });
       }
-      const fileName =
-        Platform.OS === 'android' ? 'new_order' : 'new_order.mp3';
-      const newSound = new Sound(fileName, Sound.MAIN_BUNDLE, error => {
-        if (error) {
-          Vibration.vibrate(1000);
-          return;
-        }
-        newSound.setNumberOfLoops(-1);
-        newSound.play();
-      });
-      soundRef.current = newSound;
-    } catch (e) {
-      Vibration.vibrate(1000);
-    }
-    if (vibrationIntervalRef.current)
-      clearInterval(vibrationIntervalRef.current);
-    Vibration.vibrate(500);
-    vibrationIntervalRef.current = setInterval(() => {
-      Vibration.vibrate(500);
-    }, 2000);
-  };
-
-  const stopRingtone = () => {
-    if (soundRef.current) {
-      soundRef.current.stop(() => {
-        soundRef.current.release();
-        soundRef.current = null;
-      });
+    } catch {
+      /* ignore */
     }
     if (vibrationIntervalRef.current) {
       clearInterval(vibrationIntervalRef.current);
       vibrationIntervalRef.current = null;
     }
-    Vibration.cancel();
+    try {
+      Vibration.cancel();
+    } catch {
+      /* ignore */
+    }
   };
+
+  const playRingtone = () => {
+    try {
+      if (soundRef.current) {
+        const old = soundRef.current;
+        old.stop(() => {
+          try {
+            old.release();
+          } catch {
+            /* ignore */
+          }
+        });
+        soundRef.current = null;
+      }
+      const fileName =
+        Platform.OS === 'android' ? 'new_order' : 'new_order.mp3';
+      const newSound = new Sound(fileName, Sound.MAIN_BUNDLE, error => {
+        if (error) return;
+        try {
+          newSound.setNumberOfLoops(-1);
+          newSound.play();
+        } catch {
+          /* ignore */
+        }
+      });
+      soundRef.current = newSound;
+    } catch {
+      /* fall back to vibration only */
+    }
+    if (vibrationIntervalRef.current)
+      clearInterval(vibrationIntervalRef.current);
+    try {
+      Vibration.vibrate(500);
+    } catch {
+      /* ignore */
+    }
+    vibrationIntervalRef.current = setInterval(() => {
+      try {
+        Vibration.vibrate(500);
+      } catch {
+        /* ignore */
+      }
+    }, 2000);
+  };
+
+  // ─── Popup control ─────────────────────────────────────
+  const closePopup = useCallback(() => {
+    stopRingtone();
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    Animated.timing(topSlide, {
+      toValue: -500,
+      duration: 250,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+    }).start(() => {
+      setShowOrderPopup(false);
+      setNewOrder(null);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topSlide]);
+  closePopupRef.current = closePopup;
+
+  const triggerNewOrderPopup = useCallback(
+    order => {
+      setNewOrder(order);
+      setShowOrderPopup(true);
+      orderCountdownRef.current = 30;
+      setOrderCountdown(orderCountdownRef.current);
+      playRingtone();
+      topSlide.setValue(-500);
+      Animated.timing(topSlide, {
+        toValue: 0,
+        duration: 350,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }).start();
+      if (countdownIntervalRef.current)
+        clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = setInterval(() => {
+        orderCountdownRef.current -= 1;
+        setOrderCountdown(Math.max(orderCountdownRef.current, 0));
+        if (orderCountdownRef.current <= 0) closePopupRef.current?.();
+      }, 1000);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [topSlide],
+  );
 
   // ─── Reverse Geocoding ────────────────────────────────────
   const reverseGeocode = async (lat, lng) => {
@@ -259,7 +436,11 @@ export default function RiderHomeScreen({ navigation, route }) {
       error => {
         const gpsDisabled = error?.code === 2;
         setLocationStatus(gpsDisabled ? 'gps_disabled' : 'error');
-        setAddress(gpsDisabled ? 'Device location is turned off' : 'Unable to fetch live location');
+        setAddress(
+          gpsDisabled
+            ? 'Device location is turned off'
+            : 'Unable to fetch live location',
+        );
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 },
     );
@@ -285,9 +466,10 @@ export default function RiderHomeScreen({ navigation, route }) {
         const todayEarnings = earningsRes.data?.today;
         setTodayStats({
           deliveries: Number(earningsRes.data?.deliveries || 0),
-          earnings: todayEarnings == null || !Number.isFinite(Number(todayEarnings))
-            ? null
-            : Number(todayEarnings),
+          earnings:
+            todayEarnings == null || !Number.isFinite(Number(todayEarnings))
+              ? null
+              : Number(todayEarnings),
           rating: Number(
             earningsRes.data?.rating ||
               profileRes.data?.rider?.rating?.average ||
@@ -296,62 +478,28 @@ export default function RiderHomeScreen({ navigation, route }) {
         });
       } catch {
         setTodayStats({
-          deliveries: Number(profileRes.data?.rider?.stats?.completedDeliveries || 0),
+          deliveries: Number(
+            profileRes.data?.rider?.stats?.completedDeliveries || 0,
+          ),
           earnings: null,
           rating: Number(profileRes.data?.rider?.rating?.average || 0),
         });
       }
     } catch (error) {
       console.error('Fetch Home Error:', error);
-      setNetworkError(error.response?.data?.message || 'We could not load your latest rider data.');
+      setNetworkError(
+        error.response?.data?.message ||
+          'We could not load your latest rider data.',
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   };
 
-  // ─── Popup ─────────────────────────────────────────────
-  const triggerNewOrderPopup = order => {
-    setNewOrder(order);
-    setShowOrderPopup(true);
-    orderCountdownRef.current = 30;
-    setOrderCountdown(orderCountdownRef.current);
-    playRingtone();
-    topSlide.setValue(-500);
-    Animated.timing(topSlide, {
-      toValue: 0,
-      duration: 350,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start();
-    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    countdownIntervalRef.current = setInterval(() => {
-      orderCountdownRef.current -= 1;
-      setOrderCountdown(Math.max(orderCountdownRef.current, 0));
-      if (orderCountdownRef.current <= 0) closePopup();
-    }, 1000);
-  };
-
-  const closePopup = () => {
-    stopRingtone();
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    Animated.timing(topSlide, {
-      toValue: -500,
-      duration: 250,
-      easing: Easing.in(Easing.quad),
-      useNativeDriver: true,
-    }).start(() => {
-      setShowOrderPopup(false);
-      setNewOrder(null);
-    });
-  };
-
   // ─── Polling ────────────────────────────────────────────
-  const checkForNewOrders = async () => {
-    if (!isOnline) return;
+  const checkForNewOrders = useCallback(async () => {
+    if (!isOnlineRef.current) return;
     try {
       const ordersRes = await getNearbyOrders();
       const orders = ordersRes.data.orders || [];
@@ -361,17 +509,16 @@ export default function RiderHomeScreen({ navigation, route }) {
         o => !previousOrderIds.current.has(o._id),
       );
       if (newOrders.length > 0) {
-        const firstNew = newOrders[0];
-        triggerNewOrderPopup(firstNew);
+        triggerNewOrderPopup(newOrders[0]);
         newOrders.forEach(o => previousOrderIds.current.add(o._id));
       }
       setNearbyOrders(sortedLimited);
     } catch (error) {
       console.warn('Polling error:', error);
     }
-  };
+  }, [sortAndLimitOrders, triggerNewOrderPopup]);
 
-  // ─── Effects ─────────────────────────────────────────────
+  // ─── Mount effect ────────────────────────────────────────
   useEffect(() => {
     Animated.parallel([
       Animated.timing(fadeAnim, {
@@ -393,47 +540,89 @@ export default function RiderHomeScreen({ navigation, route }) {
 
     pollIntervalRef.current = setInterval(checkForNewOrders, 5000);
 
+    return () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+      if (countdownIntervalRef.current) {
+        clearInterval(countdownIntervalRef.current);
+        countdownIntervalRef.current = null;
+      }
+      stopRingtone();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ─── Socket effect ───────────────────────────────────────
+  useEffect(() => {
+    if (!isOnline) return undefined;
     let active = true;
-    if (isOnline) {
-      (async () => {
-        const token = await getToken();
-        if (!active || !token) return;
 
-        const socket = io(SOCKET_URL, {
-          auth: { token },
-          transports: ['websocket', 'polling'],
-          tryAllTransports: true,
-          reconnection: true,
-        });
-        socketRef.current = socket;
+    (async () => {
+      const token = await getToken();
+      if (!active || !token) return;
 
-        socket.on('new_ready_order', order => {
-          if (!previousOrderIds.current.has(order._id)) {
-            setNearbyOrders(prev => {
-              const updated = [order, ...prev];
-              const sortedLimited = sortAndLimitOrders(updated);
-              const currentIds = new Set(sortedLimited.map(o => o._id));
-              previousOrderIds.current.forEach(id => {
-                if (!currentIds.has(id)) previousOrderIds.current.delete(id);
-              });
-              previousOrderIds.current.add(order._id);
-              return sortedLimited;
+      const socket = io(SOCKET_URL, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        tryAllTransports: true,
+        reconnection: true,
+      });
+      socketRef.current = socket;
+
+      socket.on('new_ready_order', order => {
+        if (!previousOrderIds.current.has(order._id)) {
+          setNearbyOrders(prev => {
+            const updated = [order, ...prev];
+            const sortedLimited = sortAndLimitOrders(updated);
+            const currentIds = new Set(sortedLimited.map(o => o._id));
+            previousOrderIds.current.forEach(id => {
+              if (!currentIds.has(id)) previousOrderIds.current.delete(id);
             });
-            triggerNewOrderPopup(order);
-          }
-        });
+            previousOrderIds.current.add(order._id);
+            return sortedLimited;
+          });
+          triggerNewOrderPopup(order);
+        }
+      });
 
-        socket.on('connect_error', err => {
-          console.warn('Socket connection error:', err.message);
-        });
-      })();
-    }
+      socket.on('order:taken', payload => {
+        const takenId = String(payload?.orderId || '');
+        if (!takenId) return;
+        setNearbyOrders(prev => prev.filter(o => String(o._id) !== takenId));
+        previousOrderIds.current.delete(takenId);
+
+        const currentNew = newOrderRef.current;
+        if (currentNew && String(currentNew._id) === takenId) {
+          closePopupRef.current?.();
+        }
+      });
+
+      socket.on('order:available', payload => {
+        const excluded = payload?.excludedRiderId;
+        const currentProfile = profileRef.current;
+        if (
+          excluded &&
+          currentProfile &&
+          String(excluded) === String(currentProfile._id)
+        ) {
+          return;
+        }
+        checkForNewOrders();
+      });
+
+      socket.on('connect', () => {
+        checkForNewOrders();
+      });
+
+      socket.on('connect_error', err => {
+        console.warn('Socket connection error:', err.message);
+      });
+    })();
 
     return () => {
       active = false;
-      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-      stopRingtone();
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
@@ -444,7 +633,7 @@ export default function RiderHomeScreen({ navigation, route }) {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchData();
+    await Promise.all([fetchData(), loadBanners()]);
     getCurrentLocation();
   };
 
@@ -455,44 +644,65 @@ export default function RiderHomeScreen({ navigation, route }) {
 
   // ─── Order Actions ───────────────────────────────────────
   const handleToggleOnline = async () => {
+    if (togglingOnline) return;
+    const newStatus = !isOnline;
     try {
-      const newStatus = !isOnline;
+      setTogglingOnline(true);
+      lightHaptic();
       await toggleRiderOnline({ isOnline: newStatus });
       setIsOnline(newStatus);
     } catch (error) {
       Alert.alert('Status Error', 'Could not update online status.');
+    } finally {
+      setTogglingOnline(false);
     }
   };
 
   const handleAcceptOrder = async orderId => {
+    if (acceptingOrderId === orderId || rejectingOrderId === orderId) return;
     try {
+      setAcceptingOrderId(orderId);
+      lightHaptic();
       await riderAcceptOrder({ orderId });
-      setNearbyOrders(prev => {
-        const filtered = prev.filter(o => o._id !== orderId);
-        previousOrderIds.current.delete(orderId);
-        return filtered;
-      });
-      closePopup();
+      setNearbyOrders(prev =>
+        prev.filter(o => String(o._id) !== String(orderId)),
+      );
+      previousOrderIds.current.delete(orderId);
+
+      const currentNew = newOrderRef.current;
+      if (currentNew && String(currentNew._id) === String(orderId)) {
+        closePopup();
+      }
       Alert.alert('Order Accepted!', 'Navigating to pickup details.');
     } catch (error) {
       Alert.alert(
         'Order not accepted',
         error.response?.data?.message || 'Failed to accept order.',
       );
+    } finally {
+      setAcceptingOrderId(null);
     }
   };
 
   const handleRejectOrder = async orderId => {
+    if (rejectingOrderId === orderId || acceptingOrderId === orderId) return;
     try {
+      setRejectingOrderId(orderId);
+      lightHaptic();
       await riderRejectOrder({ orderId, reason: 'Rider unavailable' });
-      setNearbyOrders(prev => {
-        const filtered = prev.filter(o => o._id !== orderId);
-        previousOrderIds.current.delete(orderId);
-        return filtered;
-      });
-      closePopup();
+      setNearbyOrders(prev =>
+        prev.filter(o => String(o._id) !== String(orderId)),
+      );
+      previousOrderIds.current.delete(orderId);
+
+      const currentNew = newOrderRef.current;
+      if (currentNew && String(currentNew._id) === String(orderId)) {
+        closePopup();
+      }
     } catch (error) {
       Alert.alert('Error', 'Failed to reject order.');
+    } finally {
+      setRejectingOrderId(null);
     }
   };
 
@@ -523,6 +733,8 @@ export default function RiderHomeScreen({ navigation, route }) {
     const distance = order.distance
       ? `${order.distance.toFixed(1)} km`
       : 'Distance unavailable';
+    const isAccepting = acceptingOrderId === order._id;
+    const isRejecting = rejectingOrderId === order._id;
 
     return (
       <Pressable
@@ -533,7 +745,6 @@ export default function RiderHomeScreen({ navigation, route }) {
         }
       >
         <View style={styles.orderCardInner}>
-          {/* Left: Image */}
           <View style={styles.orderImageContainer}>
             {imageUri ? (
               <Image source={{ uri: imageUri }} style={styles.orderImage} />
@@ -553,7 +764,6 @@ export default function RiderHomeScreen({ navigation, route }) {
             )}
           </View>
 
-          {/* Right: Details */}
           <View style={styles.orderInfo}>
             <View style={styles.orderHeaderRow}>
               <Text style={styles.orderId}>#{order.orderNumber || '0000'}</Text>
@@ -608,12 +818,18 @@ export default function RiderHomeScreen({ navigation, route }) {
               <Pressable
                 style={[styles.orderActionBtn, styles.orderRejectBtn]}
                 onPress={() => handleRejectOrder(order._id)}
+                disabled={isAccepting || isRejecting}
               >
-                <Text style={styles.orderRejectText}>Decline</Text>
+                {isRejecting ? (
+                  <ActivityIndicator size="small" color={COLORS.text} />
+                ) : (
+                  <Text style={styles.orderRejectText}>Decline</Text>
+                )}
               </Pressable>
               <Pressable
                 style={[styles.orderActionBtn, styles.orderAcceptBtn]}
                 onPress={() => handleAcceptOrder(order._id)}
+                disabled={isAccepting || isRejecting}
               >
                 <LinearGradient
                   colors={[COLORS.primary, COLORS.primaryDark]}
@@ -621,7 +837,11 @@ export default function RiderHomeScreen({ navigation, route }) {
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                 >
-                  <Text style={styles.orderAcceptText}>Accept</Text>
+                  {isAccepting ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : (
+                    <Text style={styles.orderAcceptText}>Accept</Text>
+                  )}
                 </LinearGradient>
               </Pressable>
             </View>
@@ -638,6 +858,13 @@ export default function RiderHomeScreen({ navigation, route }) {
       </SafeAreaView>
     );
   }
+
+  const isPopupOrderAccepting = !!(
+    newOrder && acceptingOrderId === newOrder._id
+  );
+  const isPopupOrderRejecting = !!(
+    newOrder && rejectingOrderId === newOrder._id
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -677,25 +904,64 @@ export default function RiderHomeScreen({ navigation, route }) {
               </View>
             </View>
 
+            {/* ⭐ NEW: Premium animated toggle switch */}
             <Pressable
-              style={[
-                styles.onlineToggle,
-                isOnline && styles.onlineToggleActive,
-              ]}
+              style={styles.onlineToggleContainer}
               onPress={handleToggleOnline}
+              disabled={togglingOnline}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: isOnline }}
+              hitSlop={6}
             >
-              <View style={[styles.dot, isOnline && styles.dotActive]} />
+              <LinearGradient
+                colors={
+                  isOnline ? ['#22C55E', '#16A34A'] : ['#E2E8F0', '#CBD5E1']
+                }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.toggleTrack}
+              >
+                <Animated.View
+                  style={[
+                    styles.toggleThumb,
+                    { transform: [{ translateX: thumbTranslate }] },
+                  ]}
+                >
+                  {togglingOnline && (
+                    <ActivityIndicator
+                      size="small"
+                      color={isOnline ? COLORS.success : COLORS.muted}
+                    />
+                  )}
+                </Animated.View>
+              </LinearGradient>
               <Text
-                style={[styles.toggleText, isOnline && styles.toggleTextActive]}
+                style={[
+                  styles.toggleLabel,
+                  isOnline && styles.toggleLabelActive,
+                ]}
               >
                 {isOnline ? 'ONLINE' : 'OFFLINE'}
               </Text>
             </Pressable>
           </View>
 
+          {/* Dynamic Rider Banners */}
+          {bannersLoading ? (
+            <View style={styles.bannerSection}>
+              <BannerSkeleton />
+            </View>
+          ) : banners.length > 0 ? (
+            <View style={styles.bannerSection}>
+              <RiderBannerCarousel
+                banners={banners}
+                serverOrigin={SERVER_ORIGIN}
+              />
+            </View>
+          ) : null}
+
           {/* Location */}
           <View style={styles.locationCard}>
-            {/* Icon */}
             <View style={styles.locationIconWrap}>
               <LinearGradient
                 colors={[COLORS.primary, COLORS.primaryDark]}
@@ -707,7 +973,6 @@ export default function RiderHomeScreen({ navigation, route }) {
               </LinearGradient>
             </View>
 
-            {/* Info */}
             <View style={styles.locationInfo}>
               <View style={styles.locationLabelRow}>
                 <View style={styles.locationLiveDot} />
@@ -722,16 +987,25 @@ export default function RiderHomeScreen({ navigation, route }) {
               {locationStatus !== 'ready' && locationStatus !== 'loading' && (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => navigation.navigate('RiderLocationAccess', { reason: locationStatus })}
+                  onPress={() =>
+                    navigation.navigate('RiderLocationAccess', {
+                      reason: locationStatus,
+                    })
+                  }
                   style={styles.locationFix}
                 >
-                  <Text style={styles.locationFixText}>Fix location access</Text>
-                  <Ionicons name="chevron-forward" size={14} color={COLORS.primaryDark} />
+                  <Text style={styles.locationFixText}>
+                    Fix location access
+                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={COLORS.primaryDark}
+                  />
                 </Pressable>
               )}
             </View>
 
-            {/* Refresh */}
             <Pressable
               onPress={getCurrentLocation}
               disabled={addressLoading}
@@ -756,7 +1030,11 @@ export default function RiderHomeScreen({ navigation, route }) {
               colors={['#FFF5EF', '#FFFFFF']}
               style={styles.statCard}
             >
-              <Ionicons name="bicycle" size={24} color={COLORS.primary} />
+              <View
+                style={[styles.statIconWrap, { backgroundColor: '#FFE9DD' }]}
+              >
+                <Ionicons name="bicycle" size={18} color={COLORS.primary} />
+              </View>
               <Text style={styles.statValue}>{todayStats.deliveries}</Text>
               <Text style={styles.statLabel}>Deliveries</Text>
             </LinearGradient>
@@ -764,11 +1042,15 @@ export default function RiderHomeScreen({ navigation, route }) {
               colors={['#F0FDF4', '#FFFFFF']}
               style={styles.statCard}
             >
-              <Ionicons
-                name="wallet-outline"
-                size={24}
-                color={COLORS.success}
-              />
+              <View
+                style={[styles.statIconWrap, { backgroundColor: '#DCFCE7' }]}
+              >
+                <Ionicons
+                  name="wallet-outline"
+                  size={18}
+                  color={COLORS.success}
+                />
+              </View>
               <Text style={styles.statValue}>
                 {todayStats.earnings == null ? '—' : `₹${todayStats.earnings}`}
               </Text>
@@ -778,7 +1060,11 @@ export default function RiderHomeScreen({ navigation, route }) {
               colors={['#FEFCE8', '#FFFFFF']}
               style={styles.statCard}
             >
-              <Ionicons name="star" size={24} color="#EAB308" />
+              <View
+                style={[styles.statIconWrap, { backgroundColor: '#FEF9C3' }]}
+              >
+                <Ionicons name="star" size={18} color="#EAB308" />
+              </View>
               <Text style={styles.statValue}>{todayStats.rating}</Text>
               <Text style={styles.statLabel}>Rating</Text>
             </LinearGradient>
@@ -786,7 +1072,16 @@ export default function RiderHomeScreen({ navigation, route }) {
 
           {/* Nearby Orders List */}
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Nearby Orders</Text>
+            <View style={styles.sectionTitleRow}>
+              <Text style={styles.sectionTitle}>Nearby Orders</Text>
+              {nearbyOrders.length > 0 && (
+                <View style={styles.sectionCountBadge}>
+                  <Text style={styles.sectionCountText}>
+                    {nearbyOrders.length}
+                  </Text>
+                </View>
+              )}
+            </View>
             <Pressable onPress={() => navigation.navigate('Orders')}>
               <Text style={styles.sectionAction}>View All</Text>
             </Pressable>
@@ -795,11 +1090,19 @@ export default function RiderHomeScreen({ navigation, route }) {
           {networkError && nearbyOrders.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={styles.emptyIconCircle}>
-                <Ionicons name="cloud-offline-outline" size={38} color={COLORS.danger} />
+                <Ionicons
+                  name="cloud-offline-outline"
+                  size={38}
+                  color={COLORS.danger}
+                />
               </View>
               <Text style={styles.emptyText}>Connection issue</Text>
               <Text style={styles.emptySubtext}>{networkError}</Text>
-              <Pressable onPress={onRefresh} style={styles.retryButton} accessibilityRole="button">
+              <Pressable
+                onPress={onRefresh}
+                style={styles.retryButton}
+                accessibilityRole="button"
+              >
                 <Ionicons name="refresh-outline" size={16} color="#FFF" />
                 <Text style={styles.retryButtonText}>Try again</Text>
               </Pressable>
@@ -852,42 +1155,50 @@ export default function RiderHomeScreen({ navigation, route }) {
                     <Ionicons name="flash" size={14} color="#FFF" />
                     <Text style={styles.modalAlertText}>NEW ORDER</Text>
                   </LinearGradient>
-                    <View style={styles.modalCountdown}>
-                      <Ionicons name="time-outline" size={14} color={COLORS.danger} />
-                      <Text style={styles.modalCountdownText}>{orderCountdown}s</Text>
-                    </View>
+                  <View style={styles.modalCountdown}>
+                    <Ionicons
+                      name="time-outline"
+                      size={14}
+                      color={COLORS.danger}
+                    />
+                    <Text style={styles.modalCountdownText}>
+                      {orderCountdown}s
+                    </Text>
+                  </View>
                   <Pressable onPress={closePopup} style={styles.modalCloseBtn}>
                     <Ionicons name="close" size={22} color={COLORS.title} />
                   </Pressable>
                 </View>
 
-                {/* ─── Image (First Item Image or Vendor Logo) ─── */}
+                {/* Image */}
                 <View style={styles.modalImageContainer}>
-                  {(() => {
-                    const firstItem = newOrder.items?.[0];
-                    const imageUrl =
-                      getImageUrl(firstItem?.image) ||
-                      getImageUrl(firstItem?.foodItem?.image) ||
-                      getImageUrl(newOrder.vendor?.logo);
-                    return imageUrl ? (
-                      <Image
-                        source={{ uri: imageUrl }}
-                        style={styles.modalImage}
-                      />
-                    ) : (
-                      <View style={styles.modalImagePlaceholder}>
-                        <Ionicons
-                          name="fast-food-outline"
-                          size={40}
-                          color={COLORS.lightMuted}
+                  <View style={styles.modalImageWrapper}>
+                    {(() => {
+                      const firstItem = newOrder.items?.[0];
+                      const imageUrl =
+                        getImageUrl(firstItem?.image) ||
+                        getImageUrl(firstItem?.foodItem?.image) ||
+                        getImageUrl(newOrder.vendor?.logo);
+                      return imageUrl ? (
+                        <Image
+                          source={{ uri: imageUrl }}
+                          style={styles.modalImage}
                         />
-                      </View>
-                    );
-                  })()}
-                  <View style={styles.modalItemCount}>
-                    <Text style={styles.modalItemCountText}>
-                      {newOrder.items?.length || 1} Items
-                    </Text>
+                      ) : (
+                        <View style={styles.modalImagePlaceholder}>
+                          <Ionicons
+                            name="fast-food-outline"
+                            size={40}
+                            color={COLORS.lightMuted}
+                          />
+                        </View>
+                      );
+                    })()}
+                    <View style={styles.modalItemCount}>
+                      <Text style={styles.modalItemCountText}>
+                        {newOrder.items?.length || 1} Items
+                      </Text>
+                    </View>
                   </View>
                 </View>
 
@@ -905,7 +1216,6 @@ export default function RiderHomeScreen({ navigation, route }) {
                       .join(', ')}
                   </Text>
 
-                  {/* ─── Pickup Code ────────────────────────────── */}
                   {newOrder.pickupCode && (
                     <View style={styles.modalPickupRow}>
                       <Ionicons
@@ -948,7 +1258,7 @@ export default function RiderHomeScreen({ navigation, route }) {
                   </View>
                 </View>
 
-                {/* ─── Full Address (with Google Maps Link) ─── */}
+                {/* Address */}
                 <Pressable
                   style={styles.modalAddressContainer}
                   onPress={() => {
@@ -999,12 +1309,18 @@ export default function RiderHomeScreen({ navigation, route }) {
                   <Pressable
                     style={[styles.modalActionBtn, styles.modalRejectBtn]}
                     onPress={() => handleRejectOrder(newOrder._id)}
+                    disabled={isPopupOrderAccepting || isPopupOrderRejecting}
                   >
-                    <Text style={styles.modalRejectText}>Decline</Text>
+                    {isPopupOrderRejecting ? (
+                      <ActivityIndicator size="small" color={COLORS.text} />
+                    ) : (
+                      <Text style={styles.modalRejectText}>Decline</Text>
+                    )}
                   </Pressable>
                   <Pressable
                     style={[styles.modalActionBtn, styles.modalAcceptBtn]}
                     onPress={() => handleAcceptOrder(newOrder._id)}
+                    disabled={isPopupOrderAccepting || isPopupOrderRejecting}
                   >
                     <LinearGradient
                       colors={[COLORS.primary, COLORS.primaryDark]}
@@ -1012,12 +1328,20 @@ export default function RiderHomeScreen({ navigation, route }) {
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 0 }}
                     >
-                      <Text style={styles.modalAcceptText}>Accept Order</Text>
-                      <Ionicons
-                        name="arrow-forward-circle"
-                        size={20}
-                        color="#FFF"
-                      />
+                      {isPopupOrderAccepting ? (
+                        <ActivityIndicator size="small" color="#FFF" />
+                      ) : (
+                        <>
+                          <Text style={styles.modalAcceptText}>
+                            Accept Order
+                          </Text>
+                          <Ionicons
+                            name="arrow-forward-circle"
+                            size={20}
+                            color="#FFF"
+                          />
+                        </>
+                      )}
                     </LinearGradient>
                   </Pressable>
                 </View>
@@ -1068,25 +1392,89 @@ const styles = StyleSheet.create({
     color: COLORS.title,
     letterSpacing: -0.3,
   },
-  onlineToggle: {
+
+  /* ─── ⭐ NEW: TOGGLE SWITCH ────────────────────────── */
+  onlineToggleContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    gap: 10,
+    paddingVertical: 4,
+  },
+  toggleTrack: {
+    width: 54,
+    height: 30,
+    borderRadius: 15,
+    padding: 2,
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  toggleThumb: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    elevation: 4,
+  },
+  toggleLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: COLORS.muted,
+    letterSpacing: 0.6,
+  },
+  toggleLabelActive: {
+    color: COLORS.success,
+  },
+
+  /* ─── BANNERS ─────────────────────────────────────── */
+  bannerSection: {
+    marginBottom: 16,
+  },
+  bannerSkeleton: {
+    width: '100%',
+    height: 130,
     borderRadius: 20,
-    borderWidth: 1.5,
+    backgroundColor: '#F1F5F9',
+    overflow: 'hidden',
+    borderWidth: 1,
     borderColor: COLORS.border,
-    backgroundColor: COLORS.white,
   },
-  onlineToggleActive: {
-    borderColor: COLORS.success,
-    backgroundColor: '#F0FDF4',
+  bannerSkeletonInner: {
+    flex: 1,
+    padding: 16,
+    justifyContent: 'flex-end',
   },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.muted },
-  dotActive: { backgroundColor: COLORS.success },
-  toggleText: { fontSize: 11, fontWeight: '800', color: COLORS.muted },
-  toggleTextActive: { color: COLORS.success },
+  bannerSkeletonBadge: {
+    position: 'absolute',
+    top: 16,
+    left: 16,
+    width: 70,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#E2E8F0',
+  },
+  bannerSkeletonTitle: {
+    width: '65%',
+    height: 18,
+    borderRadius: 6,
+    backgroundColor: '#E2E8F0',
+    marginBottom: 8,
+  },
+  bannerSkeletonSub: {
+    width: '45%',
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#E2E8F0',
+  },
 
   /* Location */
   locationCard: {
@@ -1151,8 +1539,18 @@ const styles = StyleSheet.create({
     color: COLORS.title,
     lineHeight: 18,
   },
-  locationFix: { flexDirection: 'row', alignItems: 'center', gap: 3, alignSelf: 'flex-start', marginTop: 6 },
-  locationFixText: { color: COLORS.primaryDark, fontSize: 11, fontWeight: '900' },
+  locationFix: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    alignSelf: 'flex-start',
+    marginTop: 6,
+  },
+  locationFixText: {
+    color: COLORS.primaryDark,
+    fontSize: 11,
+    fontWeight: '900',
+  },
   refreshLocation: {
     width: 38,
     height: 38,
@@ -1167,56 +1565,34 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFE4D6',
     transform: [{ scale: 0.94 }],
   },
-  refreshLocationDisabled: {
-    opacity: 0.6,
-  },
-
-  /* Banners */
-  bannerContainer: { marginBottom: 20 },
-  bannerCard: {
-    borderRadius: 18,
-    width: CARD_WIDTH,
-    height: 120,
-    marginRight: 10,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  bannerImage: { width: '100%', height: '100%' },
-  bannerOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: '100%',
-    justifyContent: 'flex-end',
-  },
-  bannerContent: { padding: 14 },
-  bannerTitle: { fontSize: 18, fontWeight: '800', color: '#FFF' },
-  bannerSubtitle: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: 'rgba(255,255,255,0.85)',
-    marginTop: 2,
-  },
+  refreshLocationDisabled: { opacity: 0.6 },
 
   /* Stats */
   statsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 10,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   statCard: {
     flex: 1,
     borderRadius: 16,
     paddingVertical: 14,
+    paddingHorizontal: 8,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.border,
   },
+  statIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
   statValue: {
-    marginTop: 6,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '800',
     color: COLORS.title,
   },
@@ -1234,7 +1610,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   sectionTitle: { fontSize: 18, fontWeight: '800', color: COLORS.title },
+  sectionCountBadge: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+    backgroundColor: '#FFF0EA',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sectionCountText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.primaryDark,
+  },
   sectionAction: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
 
   /* Empty */
@@ -1264,7 +1659,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 20,
   },
-  retryButton: { height: 40, marginTop: 14, paddingHorizontal: 16, borderRadius: 12, backgroundColor: COLORS.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  retryButton: {
+    height: 40,
+    marginTop: 14,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: COLORS.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
   retryButtonText: { color: '#FFF', fontSize: 12, fontWeight: '900' },
 
   /* ─── Order Card ─────────────────────────────────────── */
@@ -1281,10 +1686,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
-  orderCardInner: {
-    flexDirection: 'row',
-    gap: 14,
-  },
+  orderCardInner: { flexDirection: 'row', gap: 14 },
   orderImageContainer: {
     position: 'relative',
     width: 80,
@@ -1293,10 +1695,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#F8FAFC',
   },
-  orderImage: {
-    width: '100%',
-    height: '100%',
-  },
+  orderImage: { width: '100%', height: '100%' },
   orderImagePlaceholder: {
     width: '100%',
     height: '100%',
@@ -1314,25 +1713,14 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderTopLeftRadius: 8,
   },
-  orderItemCountText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#FFF',
-  },
-  orderInfo: {
-    flex: 1,
-    justifyContent: 'space-between',
-  },
+  orderItemCountText: { fontSize: 10, fontWeight: '800', color: '#FFF' },
+  orderInfo: { flex: 1, justifyContent: 'space-between' },
   orderHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  orderId: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
+  orderId: { fontSize: 14, fontWeight: '800', color: COLORS.title },
   orderStatusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1341,10 +1729,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 10,
   },
-  orderStatusText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
+  orderStatusText: { fontSize: 10, fontWeight: '800' },
   orderVendorName: {
     fontSize: 16,
     fontWeight: '700',
@@ -1357,54 +1742,31 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginTop: 1,
   },
-  orderMetaRow: {
-    flexDirection: 'row',
-    gap: 14,
-    marginTop: 4,
-  },
-  orderMetaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  orderMetaText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.muted,
-  },
-  orderActionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 6,
-  },
+  orderMetaRow: { flexDirection: 'row', gap: 14, marginTop: 4 },
+  orderMetaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  orderMetaText: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
+  orderActionRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
   orderActionBtn: {
     flex: 1,
     height: 36,
     borderRadius: 10,
     overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   orderRejectBtn: {
     backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  orderRejectText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
+  orderRejectText: { fontSize: 13, fontWeight: '700', color: COLORS.text },
   orderAcceptGradient: {
     flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  orderAcceptText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFF',
-  },
+  orderAcceptText: { fontSize: 13, fontWeight: '800', color: '#FFF' },
 
   /* ─── POPUP MODAL ────────────────────────────────────── */
   modalOverlay: {
@@ -1414,9 +1776,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: Platform.OS === 'ios' ? 50 : 30,
   },
-  modalContainer: {
-    width: width - 28,
-  },
+  modalContainer: { width: width - 28 },
   modalContent: {
     borderRadius: 28,
     padding: 20,
@@ -1459,11 +1819,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  modalCountdownText: {
-    color: COLORS.danger,
-    fontSize: 12,
-    fontWeight: '900',
-  },
+  modalCountdownText: { color: COLORS.danger, fontSize: 12, fontWeight: '900' },
   modalCloseBtn: {
     width: 32,
     height: 32,
@@ -1476,7 +1832,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 12,
     marginBottom: 8,
+  },
+  modalImageWrapper: {
     position: 'relative',
+    width: 80,
+    height: 80,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalImage: {
     width: 80,
@@ -1502,27 +1864,21 @@ const styles = StyleSheet.create({
   },
   modalItemCount: {
     position: 'absolute',
-    bottom: 0,
-    right: width / 2 - 50,
+    bottom: -6,
+    right: -12,
     backgroundColor: COLORS.primary,
     paddingHorizontal: 10,
     paddingVertical: 2,
     borderRadius: 12,
+    shadowColor: COLORS.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 4,
   },
-  modalItemCountText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#FFF',
-  },
-  modalMainInfo: {
-    alignItems: 'center',
-    marginVertical: 8,
-  },
-  modalOrderTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: COLORS.title,
-  },
+  modalItemCountText: { fontSize: 10, fontWeight: '800', color: '#FFF' },
+  modalMainInfo: { alignItems: 'center', marginVertical: 8 },
+  modalOrderTitle: { fontSize: 20, fontWeight: '900', color: COLORS.title },
   modalVendorName: {
     fontSize: 16,
     fontWeight: '700',
@@ -1536,21 +1892,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 2,
   },
-  modalMetaRow: {
-    flexDirection: 'row',
-    gap: 16,
-    marginTop: 6,
-  },
-  modalMetaChip: {
+  modalPickupRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+    marginTop: 6,
+    backgroundColor: '#FFF0EA',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 10,
   },
-  modalMetaText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.muted,
-  },
+  modalPickupText: { fontSize: 13, color: COLORS.title, fontWeight: '700' },
+  modalMetaRow: { flexDirection: 'row', gap: 16, marginTop: 6 },
+  modalMetaChip: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  modalMetaText: { fontSize: 13, fontWeight: '600', color: COLORS.muted },
   modalAddressContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1563,24 +1918,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  modalAddressTextContainer: {
-    flex: 1,
-  },
-  modalAddressLine: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.title,
-  },
-  modalAddressSub: {
-    fontSize: 12,
-    color: COLORS.muted,
-    marginTop: 1,
-  },
-  modalActionRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 16,
-  },
+  modalAddressTextContainer: { flex: 1 },
+  modalAddressLine: { fontSize: 14, fontWeight: '700', color: COLORS.title },
+  modalAddressSub: { fontSize: 12, color: COLORS.muted, marginTop: 1 },
+  modalActionRow: { flexDirection: 'row', gap: 12, marginTop: 16 },
   modalActionBtn: {
     flex: 1,
     height: 50,
@@ -1594,11 +1935,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  modalRejectText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
+  modalRejectText: { fontSize: 15, fontWeight: '800', color: COLORS.text },
   modalAcceptGradient: {
     flex: 1,
     flexDirection: 'row',

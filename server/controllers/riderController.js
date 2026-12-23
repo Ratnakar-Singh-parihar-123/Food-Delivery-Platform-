@@ -2,7 +2,14 @@
 
 import Rider from "../models/rider.js";
 import RiderDocument from "../models/RiderDocument.js";
+import RiderEarning from "../models/RiderEarning.js";
 import RiderPayout from "../models/RiderPayout.js";
+import { getFinancialSettingsAt } from "../services/financialConfigurationService.js";
+import {
+  recordRiderWalletTransaction,
+  releaseReservedCashForOrder,
+} from "../services/riderFinancialService.js";
+import { fromPaise, toPaise } from "../utils/money.js";
 import Order from "../models/order.js";
 import Delivery from "../models/Delivery.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -17,42 +24,223 @@ import {
 import {
   getDevelopmentDeliveryOtp,
   isDevelopmentOtpEnabled,
+  isRiderDevelopmentOtpAllowed,
 } from "../utils/developmentOtp.js";
+import { sendSmsOtp } from "../services/twilio.js";
+import {
+  getIndianNationalPhone,
+  normalizeIndianPhone,
+} from "../utils/indianPhone.js";
+import {
+  hashRiderLoginOtp,
+  isValidRiderLoginOtp,
+  RIDER_LOGIN_OTP_EXPIRY_MS,
+  RIDER_LOGIN_OTP_MAX_ATTEMPTS,
+  RIDER_LOGIN_OTP_RESEND_COOLDOWN_MS,
+  RIDER_LOGIN_OTP_SEND_LIMIT,
+  RIDER_LOGIN_OTP_SEND_WINDOW_MS,
+  riderLoginOtpMatches,
+} from "../utils/riderLoginOtp.js";
 
 // ─── Helper: Get Socket.IO instance ─────────────────────
 const getIO = (req) => {
   return typeof req.app?.get === "function" ? req.app.get("io") : null;
 };
 
+const getRiderPhoneVariants = nationalPhone => [
+  nationalPhone,
+  `+91${nationalPhone}`,
+  `91${nationalPhone}`,
+  `0${nationalPhone}`,
+  `0091${nationalPhone}`,
+];
+
+const issueRiderLoginOtp = async (rider, nationalPhone) => {
+  if (rider.isNew) await rider.save();
+
+  const now = new Date();
+  const cooldownCutoff = new Date(
+    now.getTime() - RIDER_LOGIN_OTP_RESEND_COOLDOWN_MS,
+  );
+  const windowCutoff = new Date(
+    now.getTime() - RIDER_LOGIN_OTP_SEND_WINDOW_MS,
+  );
+  const sendWindowExpired = {
+    $or: [
+      { $eq: [{ $ifNull: ["$phoneOtpWindowStartedAt", null] }, null] },
+      { $lte: ["$phoneOtpWindowStartedAt", windowCutoff] },
+    ],
+  };
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const expiresAt = new Date(now.getTime() + RIDER_LOGIN_OTP_EXPIRY_MS);
+  const otpHash = hashRiderLoginOtp(otp);
+  const exposeInDevelopment = isRiderDevelopmentOtpAllowed(nationalPhone);
+
+  const claimedRider = await Rider.findOneAndUpdate(
+    {
+      _id: rider._id,
+      $expr: {
+        $and: [
+          {
+            $or: [
+              {
+                $eq: [
+                  { $ifNull: ["$phoneOtpLastSentAt", null] },
+                  null,
+                ],
+              },
+              { $lte: ["$phoneOtpLastSentAt", cooldownCutoff] },
+            ],
+          },
+          {
+            $or: [
+              sendWindowExpired,
+              {
+                $lt: [
+                  { $ifNull: ["$phoneOtpSendCount", 0] },
+                  RIDER_LOGIN_OTP_SEND_LIMIT,
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    [
+      {
+        $set: {
+          phoneOtp: otpHash,
+          phoneOtpExpires: expiresAt,
+          phoneOtpAttempts: 0,
+          phoneOtpLastSentAt: now,
+          phoneOtpWindowStartedAt: {
+            $cond: [
+              sendWindowExpired,
+              now,
+              "$phoneOtpWindowStartedAt",
+            ],
+          },
+          phoneOtpSendCount: {
+            $cond: [
+              sendWindowExpired,
+              1,
+              { $add: [{ $ifNull: ["$phoneOtpSendCount", 0] }, 1] },
+            ],
+          },
+        },
+      },
+    ],
+    { returnDocument: "after", updatePipeline: true },
+  );
+  if (!claimedRider) {
+    const currentRider = await Rider.findById(rider._id).select(
+      "+phoneOtpLastSentAt",
+    );
+    if (
+      currentRider?.phoneOtpLastSentAt &&
+      now.getTime() -
+        new Date(currentRider.phoneOtpLastSentAt).getTime() <
+        RIDER_LOGIN_OTP_RESEND_COOLDOWN_MS
+    ) {
+      throw new ApiError(
+        429,
+        "Please wait before requesting another OTP.",
+        [],
+        "OTP_RESEND_COOLDOWN",
+      );
+    }
+    throw new ApiError(
+      429,
+      "Too many OTP requests. Please try again later.",
+      [],
+      "OTP_SEND_LIMIT",
+    );
+  }
+  rider = claimedRider;
+
+  if (exposeInDevelopment) {
+    console.info(
+      [
+        "[RIDER LOGIN OTP - DEVELOPMENT]",
+        `Mobile: ${nationalPhone.slice(0, 2)}XXXXXX${nationalPhone.slice(-2)}`,
+        `OTP: ${otp}`,
+        `Expires At: ${expiresAt.toISOString()}`,
+        "Environment: development",
+      ].join("\n"),
+    );
+  }
+
+  if (!exposeInDevelopment) {
+    try {
+      await sendSmsOtp(normalizeIndianPhone(nationalPhone), otp);
+    } catch (error) {
+      try {
+        await Rider.updateOne(
+          { _id: rider._id, phoneOtp: otpHash },
+          {
+            $set: {
+              phoneOtp: null,
+              phoneOtpExpires: null,
+              phoneOtpAttempts: 0,
+            },
+          },
+        );
+      } catch (cleanupError) {
+        console.error(
+          JSON.stringify({
+            event: "rider_login_otp_invalidation_failed",
+            riderId: String(rider._id),
+            errorName: cleanupError.name || "Error",
+          }),
+        );
+      }
+      console.error(
+        JSON.stringify({
+          event: "rider_login_otp_delivery_failed",
+          riderId: String(rider._id),
+          errorName: error.name || "Error",
+        }),
+      );
+      throw new ApiError(
+        502,
+        "Unable to deliver the OTP. Please try again later.",
+        [],
+        "OTP_DELIVERY_FAILED",
+      );
+    }
+    console.info(
+      JSON.stringify({
+        event: "rider_login_otp_issued",
+        riderId: String(rider._id),
+        delivery: "sms",
+      }),
+    );
+  }
+
+  return {
+    riderId: rider._id,
+    ...(exposeInDevelopment
+      ? { otp, otpExpiresAt: expiresAt.toISOString() }
+      : {}),
+  };
+};
+
 // ─── 1. SEND OTP ──────────────────────────────────────────
 export const riderSendOtp = asyncHandler(async (req, res) => {
   const { phone } = req.body;
-  if (!phone) throw new ApiError(400, "Phone number is required");
-
-  const otp = String(crypto.randomInt(100000, 1000000));
-  const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
-  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-  let rider = await Rider.findOne({ phone });
-  if (rider) {
-    rider.phoneOtp = hashedOtp;
-    rider.phoneOtpExpires = otpExpiresAt;
-    await rider.save();
-  } else {
-    rider = new Rider({
-      phone,
-      phoneOtp: hashedOtp,
-      phoneOtpExpires: otpExpiresAt,
-      isPhoneVerified: false,
-    });
-    await rider.save();
+  const nationalPhone = getIndianNationalPhone(phone);
+  if (!nationalPhone) {
+    throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
   }
 
-  const data = { riderId: rider._id };
-  if (isDevelopmentOtpEnabled()) {
-    data.otp = otp;
-    data.otpExpiresAt = otpExpiresAt.toISOString();
+  const phoneVariants = getRiderPhoneVariants(nationalPhone);
+  let rider = await Rider.findOne({ phone: { $in: phoneVariants } }).select(
+    "+phoneOtpLastSentAt +phoneOtpSendCount +phoneOtpWindowStartedAt",
+  );
+  if (!rider) {
+    rider = new Rider({ phone: nationalPhone, isPhoneVerified: false });
   }
+  const data = await issueRiderLoginOtp(rider, nationalPhone);
 
   res.json({
     success: true,
@@ -65,37 +253,127 @@ export const riderSendOtp = asyncHandler(async (req, res) => {
 export const riderVerifyOtp = asyncHandler(async (req, res) => {
   const { riderId, otp } = req.body;
 
-  if (!riderId || !otp) {
-    throw new ApiError(400, "Rider ID and OTP required");
+  if (
+    !/^[a-f\d]{24}$/i.test(String(riderId || "")) ||
+    !isValidRiderLoginOtp(otp)
+  ) {
+    throw new ApiError(400, "Rider ID and a valid 6-digit OTP are required.");
   }
 
-  const rider = await Rider.findById(riderId).select(
-    "+phoneOtp +phoneOtpExpires",
+  let rider = await Rider.findById(riderId).select(
+    "+phoneOtp +phoneOtpExpires +phoneOtpAttempts",
   );
 
   if (!rider) {
     throw new ApiError(404, "Rider not found");
   }
 
-  const hashedOtp = crypto
-    .createHash("sha256")
-    .update(String(otp))
-    .digest("hex");
+  if (Number(rider.phoneOtpAttempts || 0) >= RIDER_LOGIN_OTP_MAX_ATTEMPTS) {
+    throw new ApiError(
+      429,
+      "Too many incorrect OTP attempts. Request a new code.",
+      [],
+      "OTP_ATTEMPTS_EXCEEDED",
+    );
+  }
 
-  if (
-    !rider.phoneOtp ||
-    rider.phoneOtp !== hashedOtp ||
-    rider.phoneOtpExpires < new Date()
-  ) {
+  if (!rider.phoneOtp || !rider.phoneOtpExpires) {
     throw new ApiError(400, "Invalid or expired OTP");
   }
 
-  // Clear OTP fields
-  rider.phoneOtp = null;
-  rider.phoneOtpExpires = null;
-  rider.isPhoneVerified = true;
-  rider.lastLoginAt = new Date();
-  await rider.save();
+  const now = new Date();
+  if (new Date(rider.phoneOtpExpires) <= now) {
+    await Rider.updateOne(
+      { _id: rider._id, phoneOtp: rider.phoneOtp },
+      {
+        $set: {
+          phoneOtp: null,
+          phoneOtpExpires: null,
+          phoneOtpAttempts: 0,
+        },
+      },
+    );
+    throw new ApiError(400, "Invalid or expired OTP");
+  }
+
+  const attemptsFilter = {
+    $or: [
+      { phoneOtpAttempts: { $lt: RIDER_LOGIN_OTP_MAX_ATTEMPTS } },
+      { phoneOtpAttempts: { $exists: false } },
+    ],
+  };
+  if (!riderLoginOtpMatches(otp, rider.phoneOtp)) {
+    const failedAttempt = await Rider.findOneAndUpdate(
+      {
+        _id: rider._id,
+        phoneOtp: rider.phoneOtp,
+        phoneOtpExpires: { $gt: now },
+        ...attemptsFilter,
+      },
+      { $inc: { phoneOtpAttempts: 1 } },
+      { returnDocument: "after" },
+    ).select("+phoneOtpAttempts");
+
+    if (!failedAttempt) {
+      throw new ApiError(400, "Invalid or expired OTP");
+    }
+
+    if (failedAttempt.phoneOtpAttempts >= RIDER_LOGIN_OTP_MAX_ATTEMPTS) {
+      await Rider.updateOne(
+        {
+          _id: rider._id,
+          phoneOtp: rider.phoneOtp,
+          phoneOtpAttempts: { $gte: RIDER_LOGIN_OTP_MAX_ATTEMPTS },
+        },
+        {
+          $set: {
+            phoneOtp: null,
+            phoneOtpExpires: null,
+          },
+        },
+      );
+      throw new ApiError(
+        429,
+        "Too many incorrect OTP attempts. Request a new code.",
+        [],
+        "OTP_ATTEMPTS_EXCEEDED",
+      );
+    }
+    throw new ApiError(400, "Invalid or expired OTP");
+  }
+
+  rider = await Rider.findOneAndUpdate(
+    {
+      _id: rider._id,
+      phoneOtp: rider.phoneOtp,
+      phoneOtpExpires: { $gt: now },
+      ...attemptsFilter,
+    },
+    {
+      $set: {
+        phoneOtp: null,
+        phoneOtpExpires: null,
+        phoneOtpAttempts: 0,
+        isPhoneVerified: true,
+        lastLoginAt: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!rider) {
+    throw new ApiError(400, "Invalid or expired OTP");
+  }
+
+  if (!rider.isActive) {
+    throw new ApiError(403, "This rider account is inactive.");
+  }
+
+  console.info(
+    JSON.stringify({
+      event: "rider_login_otp_verified",
+      riderId: String(rider._id),
+    }),
+  );
 
   // Generate token
   const token = generateToken(rider._id, "rider");
@@ -464,13 +742,32 @@ export const updateRiderLocation = asyncHandler(async (req, res) => {
 export const toggleRiderOnline = asyncHandler(async (req, res) => {
   const { isOnline } = req.body;
   const rider = await Rider.findById(req.user.id);
-  rider.isOnline = isOnline;
-  rider.isAvailable = isOnline;
+  if (!rider) throw new ApiError(404, "Rider not found");
+  const nextOnline = Boolean(isOnline);
+  rider.isOnline = nextOnline;
+  rider.isAvailable = nextOnline && !rider.currentOrder;
   await rider.save();
+
+  const io = getIO(req);
+  if (io) {
+    io.to(`rider:${rider._id}`).emit("rider:status", {
+      riderId: String(rider._id),
+      isOnline: rider.isOnline,
+      isAvailable: rider.isAvailable,
+      timestamp: new Date().toISOString(),
+    });
+    io.to("role:admin").emit("rider:status", {
+      riderId: String(rider._id),
+      isOnline: rider.isOnline,
+      isAvailable: rider.isAvailable,
+      timestamp: new Date().toISOString(),
+    });
+  }
 
   res.json({
     success: true,
-    message: `Rider is now ${isOnline ? "online" : "offline"}`,
+    message: `Rider is now ${nextOnline ? "online" : "offline"}`,
+    data: { isOnline: rider.isOnline, isAvailable: rider.isAvailable },
   });
 });
 
@@ -506,8 +803,8 @@ export const getNearbyOrders = asyncHandler(async (req, res) => {
 
   const orders = await Order.find({
     status: "ready_for_pickup",
-    // rider: { $exists: false },
     rider: null,
+    "rejectedRiders.rider": { $ne: riderId },
   }).populate("vendor", "businessName address location");
 
   console.log(`📦 Total ready orders: ${orders.length}`);
@@ -548,28 +845,25 @@ export const getRiderDocuments = asyncHandler(async (req, res) => {
 export const riderRegister = asyncHandler(async (req, res) => {
   const { phone, firstName, lastName } = req.body;
 
-  const existing = await Rider.findOne({ phone });
+  const nationalPhone = getIndianNationalPhone(phone);
+  if (!nationalPhone) {
+    throw new ApiError(400, "Enter a valid 10-digit Indian mobile number.");
+  }
+
+  const existing = await Rider.findOne({
+    phone: { $in: getRiderPhoneVariants(nationalPhone) },
+  });
   if (existing) {
     throw new ApiError(400, "Rider already registered");
   }
 
-  const otp = String(crypto.randomInt(100000, 1000000));
-  const otpExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
   const rider = new Rider({
     firstName,
     lastName,
-    phone,
+    phone: nationalPhone,
     isPhoneVerified: false,
-    phoneOtp: crypto.createHash("sha256").update(otp).digest("hex"),
-    phoneOtpExpires: otpExpiresAt,
   });
-  await rider.save();
-
-  const data = { riderId: rider._id };
-  if (isDevelopmentOtpEnabled()) {
-    data.otp = otp;
-    data.otpExpiresAt = otpExpiresAt.toISOString();
-  }
+  const data = await issueRiderLoginOtp(rider, nationalPhone);
 
   res.json({
     success: true,
@@ -790,7 +1084,7 @@ export const addBankDetails = asyncHandler(async (req, res) => {
 // ─── 20. RIDER REJECT ORDER ─────────────────────────────────
 export const riderRejectOrder = asyncHandler(async (req, res) => {
   const riderId = req.user.id || req.user._id;
-  const { orderId, reason } = req.body;
+  const { orderId, reason = "" } = req.body;
 
   if (!orderId) {
     throw new ApiError(400, "Order ID is required");
@@ -799,7 +1093,13 @@ export const riderRejectOrder = asyncHandler(async (req, res) => {
   const order = await Order.findById(orderId);
   if (!order) throw new ApiError(404, "Order not found");
 
-  if (order.rider && order.rider.toString() === riderId.toString()) {
+  const previousStatus = order.status;
+  const isAssignedToMe =
+    order.rider && String(order.rider) === String(riderId);
+  const now = new Date();
+  const cleanReason = String(reason || "").trim().slice(0, 200);
+
+  if (isAssignedToMe) {
     if (["picked_up", "on_the_way", "delivered"].includes(order.status)) {
       throw new ApiError(
         400,
@@ -809,57 +1109,341 @@ export const riderRejectOrder = asyncHandler(async (req, res) => {
     order.rider = null;
     order.status = "ready_for_pickup";
     if (order.timeline) order.timeline.riderAssignedAt = null;
+    order.rejectedRiders = order.rejectedRiders || [];
+    if (!order.rejectedRiders.some((r) => String(r.rider) === String(riderId))) {
+      order.rejectedRiders.push({
+        rider: riderId,
+        reason: cleanReason,
+        rejectedAt: now,
+      });
+    }
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      rider: riderId,
+      action: "rejected",
+      reason: cleanReason,
+      previousStatus,
+      timestamp: now,
+    });
     await order.save();
 
+    await releaseReservedCashForOrder(order._id, riderId).catch(() => {});
     await Delivery.findOneAndDelete({ orderId: order._id, riderId });
+    await Rider.findByIdAndUpdate(riderId, {
+      isAvailable: true,
+      currentOrder: null,
+    });
+  } else {
+    // Rejecting an unassigned incoming offer: never cancel the customer order.
+    await Order.updateOne(
+      { _id: order._id, "rejectedRiders.rider": { $ne: riderId } },
+      {
+        $push: {
+          rejectedRiders: {
+            rider: riderId,
+            reason: cleanReason,
+            rejectedAt: now,
+          },
+          assignmentHistory: {
+            rider: riderId,
+            action: "rejected",
+            reason: cleanReason,
+            previousStatus,
+            timestamp: now,
+          },
+        },
+      },
+    );
   }
 
-  await Rider.findByIdAndUpdate(riderId, {
-    isAvailable: true,
-    currentOrder: null,
-  });
-
   const io = getIO(req);
-  if (io) {
+  if (io && isAssignedToMe) {
     io.to(`order:${order._id}`).emit("order:updated", order);
-    io.to("role:rider").emit("order:available", { orderId: order._id });
+    io.to("role:rider").emit("order:available", {
+      orderId: String(order._id),
+      excludedRiderId: String(riderId),
+    });
+    io.to("role:admin").emit("order:rider_rejected", {
+      orderId: String(order._id),
+      riderId: String(riderId),
+      reason: cleanReason,
+    });
   }
 
   res.status(200).json({
     success: true,
-    message: "Order rejected and unassigned",
+    message: isAssignedToMe
+      ? "Order rejected and released for other riders"
+      : "Order declined",
+  });
+});
+
+// ─── 20B. RIDER CANCEL ACCEPTED ORDER ───────────────────────
+export const riderCancelOrder = asyncHandler(async (req, res) => {
+  const riderId = req.user.id || req.user._id;
+  const orderId = req.params.orderId || req.body?.orderId;
+  const reason = String(req.body?.reason || "").trim().slice(0, 200);
+  const note = String(req.body?.note || "").trim().slice(0, 500);
+
+  if (!orderId) throw new ApiError(400, "Order ID is required");
+  if (!reason) throw new ApiError(400, "Please select a cancellation reason");
+  if (reason.toLowerCase() === "other" && note.length < 3) {
+    throw new ApiError(400, "Please add a short note explaining the reason");
+  }
+
+  const order = await Order.findById(orderId);
+  if (!order) throw new ApiError(404, "Order not found");
+
+  if (!order.rider || String(order.rider) !== String(riderId)) {
+    throw new ApiError(403, "You can only cancel an order assigned to you");
+  }
+
+  if (["delivered", "cancelled", "rejected"].includes(order.status)) {
+    throw new ApiError(
+      400,
+      `Order cannot be cancelled while in "${order.status}" status`,
+    );
+  }
+
+  const now = new Date();
+  const previousStatus = order.status;
+  const canReassign = previousStatus === "rider_assigned";
+
+  if (!canReassign) {
+    // Already picked up — flag for admin/support resolution instead of silently dropping food.
+    order.deliveryFailure = {
+      reason,
+      notes: note,
+      reportedAt: now,
+      reportedBy: riderId,
+    };
+    order.assignmentHistory = order.assignmentHistory || [];
+    order.assignmentHistory.push({
+      rider: riderId,
+      action: "cancelled",
+      reason,
+      note,
+      previousStatus,
+      timestamp: now,
+    });
+    await order.save();
+
+    const io = getIO(req);
+    if (io) {
+      io.to("role:admin").emit("order:rider_cancelled", {
+        orderId: String(order._id),
+        riderId: String(riderId),
+        reason,
+        note,
+        requiresAdminResolution: true,
+      });
+    }
+
+    return res.status(409).json({
+      success: false,
+      code: "POST_PICKUP_CANCELLATION_REVIEW",
+      message:
+        "This order has already been picked up. Your cancellation request has been escalated to Admin Support.",
+    });
+  }
+
+  // Atomic release prevents duplicate cancellation races.
+  const releasedOrder = await Order.findOneAndUpdate(
+    { _id: order._id, rider: riderId, status: "rider_assigned" },
+    {
+      $set: {
+        rider: null,
+        status: "ready_for_pickup",
+        "timeline.riderAssignedAt": null,
+      },
+      $push: {
+        rejectedRiders: {
+          rider: riderId,
+          reason,
+          rejectedAt: now,
+        },
+        assignmentHistory: {
+          rider: riderId,
+          action: "cancelled",
+          reason,
+          note,
+          previousStatus,
+          timestamp: now,
+        },
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  if (!releasedOrder) {
+    throw new ApiError(409, "Order assignment already changed. Please refresh.");
+  }
+
+  await releaseReservedCashForOrder(order._id, riderId).catch(() => {});
+  await Delivery.findOneAndDelete({ orderId: order._id, riderId });
+  await Rider.findByIdAndUpdate(riderId, {
+    $set: { isAvailable: true, currentOrder: null },
+  });
+
+  const io = getIO(req);
+  if (io) {
+    io.to(`order:${releasedOrder._id}`).emit("order:updated", releasedOrder);
+    io.to(`vendor:${releasedOrder.vendor}`).emit("order:updated", releasedOrder);
+    io.to(`customer:${releasedOrder.customer}`).emit("order:updated", releasedOrder);
+    io.to("role:rider").emit("order:available", {
+      orderId: String(releasedOrder._id),
+      orderNumber: releasedOrder.orderNumber,
+      excludedRiderId: String(riderId),
+    });
+    io.to("role:admin").emit("order:rider_cancelled", {
+      orderId: String(releasedOrder._id),
+      riderId: String(riderId),
+      reason,
+      note,
+      reassignedToPool: true,
+    });
+  }
+
+  res.status(200).json({
+    success: true,
+    message: "Order cancelled and returned to available riders",
+    data: { order: releasedOrder, reassignedToPool: true },
   });
 });
 
 // ─── 21. REQUEST WITHDRAWAL ─────────────────────────────────
 export const requestWithdrawal = asyncHandler(async (req, res) => {
   const riderId = req.user.id || req.user._id;
-  const amount = Number(req.body.amount || req.body.amountPaise / 100);
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    throw new ApiError(400, "Valid withdrawal amount is required");
-  }
-
-  const rider = await Rider.findById(riderId);
+  const rider = await Rider.findById(riderId).select("+bankDetails.accountNumber");
   if (!rider) throw new ApiError(404, "Rider not found");
 
+  if (!rider.bankDetails?.accountNumber && !rider.bankDetails?.upiId) {
+    throw new ApiError(
+      400,
+      "Please add your bank account or UPI details before requesting a payout.",
+    );
+  }
+
+  const existingOpen = await RiderPayout.findOne({
+    riderId,
+    status: { $in: ["pending", "approved", "processing"] },
+  });
+  if (existingOpen) {
+    throw new ApiError(
+      409,
+      "You already have a payout request awaiting settlement.",
+      [],
+      "PAYOUT_ALREADY_PENDING",
+    );
+  }
+
   const now = new Date();
-  const periodStart = new Date(now);
-  periodStart.setUTCHours(0, 0, 0, 0);
+  const { settings } = await getFinancialSettingsAt(now);
+  const unassignedFilter = {
+    riderId,
+    status: "eligible",
+    $or: [{ payoutId: { $exists: false } }, { payoutId: null }],
+  };
+  const eligibleEarnings = await RiderEarning.find(unassignedFilter).lean();
+  const eligiblePaise = eligibleEarnings.reduce(
+    (sum, item) =>
+      sum + (Number.isSafeInteger(item.amountPaise) ? item.amountPaise : toPaise(item.amount || 0)),
+    0,
+  );
+  const minPaise = Number(settings.riderPayoutMinimumPaise || 0);
+  if (eligiblePaise <= 0) {
+    throw new ApiError(400, "No eligible earnings available for withdrawal yet.");
+  }
+  if (eligiblePaise < minPaise) {
+    throw new ApiError(
+      400,
+      `Minimum withdrawal amount is ₹${fromPaise(minPaise)}. Available balance is ₹${fromPaise(eligiblePaise)}.`,
+    );
+  }
+
+  const periodStart = new Date(eligibleEarnings[eligibleEarnings.length - 1]?.earnedAt || now);
   const periodEnd = new Date(now);
+  const deliveryPaise = eligibleEarnings
+    .filter((e) => e.earningType === "delivery")
+    .reduce((sum, item) => sum + (item.amountPaise || toPaise(item.amount || 0)), 0);
+  const adjustmentPaise = eligiblePaise - deliveryPaise;
+  const referenceId = `RPAY-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 
   const payout = await RiderPayout.create({
     riderId,
+    referenceId,
     periodStart,
     periodEnd,
-    grossEarnings: amount,
-    netPayable: amount,
+    grossEarnings: fromPaise(deliveryPaise),
+    adjustments: fromPaise(adjustmentPaise),
+    netPayable: fromPaise(eligiblePaise),
+    earningsCount: eligibleEarnings.length,
     status: "pending",
   });
 
-  res.status(200).json({
+  await RiderEarning.updateMany(
+    { _id: { $in: eligibleEarnings.map((e) => e._id) }, status: "eligible" },
+    { $set: { status: "pending", payoutId: payout._id, updatedAt: now } },
+  );
+
+  await recordRiderWalletTransaction({
+    riderId,
+    payoutId: payout._id,
+    type: "payout_reserve",
+    direction: "debit",
+    amountPaise: eligiblePaise,
+    paymentMethod: "bank_transfer",
+    referenceId,
+    idempotencyKey: `payout_reserve:${payout._id}`,
+    description: `Withdrawal request submitted for ₹${fromPaise(eligiblePaise)}`,
+  });
+
+  res.status(201).json({
     success: true,
     message: "Withdrawal request submitted successfully",
     data: { payout },
   });
+});
+
+// ─── 22. REGISTER / REMOVE FCM PUSH TOKEN ──────────────────
+export const registerRiderPushToken = asyncHandler(async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  const platform = ["android", "ios", "web"].includes(req.body?.platform)
+    ? req.body.platform
+    : "android";
+  const deviceId = String(req.body?.deviceId || "").trim().slice(0, 120);
+
+  if (!token || token.length < 20) {
+    throw new ApiError(400, "A valid FCM push token is required");
+  }
+
+  await Rider.updateOne(
+    { _id: req.user.id },
+    { $pull: { pushTokens: { token } } },
+  );
+  await Rider.updateOne(
+    { _id: req.user.id },
+    {
+      $push: {
+        pushTokens: {
+          $each: [{ token, platform, deviceId, updatedAt: new Date() }],
+          $slice: -10,
+        },
+      },
+    },
+  );
+
+  res.json({ success: true, message: "Push token registered" });
+});
+
+export const removeRiderPushToken = asyncHandler(async (req, res) => {
+  const token = String(req.body?.token || "").trim();
+  if (!token) throw new ApiError(400, "Push token is required");
+
+  await Rider.updateOne(
+    { _id: req.user.id },
+    { $pull: { pushTokens: { token } } },
+  );
+
+  res.json({ success: true, message: "Push token removed" });
 });

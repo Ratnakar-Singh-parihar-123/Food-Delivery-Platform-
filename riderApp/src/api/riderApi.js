@@ -1,9 +1,19 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 
 // ─── Base URL ──────────────────────────────────────────────
-const SOCKET_URL = 'https://food-delivery-platform-ypx6.onrender.com';
-const API_BASE = 'https://food-delivery-platform-ypx6.onrender.com/api/2026';
+const PRODUCTION_API_BASE =
+  'https://food-delivery-platform-ypx6.onrender.com/api/2026';
+const LOCAL_API_HOST = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
+export const API_BASE = (
+  process.env.EXPO_PUBLIC_API_BASE_URL ||
+  (__DEV__
+    ? `http://${LOCAL_API_HOST}:9000/api/2026`
+    : PRODUCTION_API_BASE)
+).replace(/\/+$/, '');
+export const SERVER_ORIGIN = API_BASE.replace(/\/api\/2026$/i, '');
+export const SOCKET_URL = SERVER_ORIGIN;
 
 // ─── Create Axios Instance ──────────────────────────────
 const api = axios.create({
@@ -14,6 +24,13 @@ const api = axios.create({
 
 // ─── Token Helpers (AsyncStorage) ──────────────────────
 const STORAGE_KEY = 'riderToken';
+const PUBLIC_AUTH_ENDPOINTS = new Set([
+  '/rider/send/otp',
+  '/rider/verify/otp',
+  '/rider/register',
+  '/rider/login',
+]);
+
 export const storeToken = async token => {
   try {
     console.log(
@@ -57,8 +74,10 @@ export const clearToken = async () => {
 // ─── Request Interceptor ──────────────────────────────
 api.interceptors.request.use(
   async config => {
-    // If Authorization header not set, try to load from storage
-    if (!config.headers.Authorization) {
+    const requestPath = config.url?.split('?')[0];
+    if (PUBLIC_AUTH_ENDPOINTS.has(requestPath)) {
+      delete config.headers.Authorization;
+    } else if (!config.headers.Authorization) {
       const token = await getToken();
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
@@ -264,10 +283,48 @@ export const riderCompleteOrderWithOTP = async data => {
   const res = await api.post('/rider/orders/complete', data);
   return res.data;
 };
+export const resendDeliveryOtp = async orderId => {
+  const res = await api.post(`/rider/orders/${orderId}/delivery-otp/resend`);
+  return res.data;
+};
+export const reportDeliveryFailure = async (orderId, data) => {
+  const res = await api.post(`/rider/orders/${orderId}/delivery-failed`, data);
+  return res.data;
+};
+export const riderCancelOrder = async (orderId, data) => {
+  const res = await api.post(`/rider/orders/${orderId}/cancel`, data);
+  return res.data;
+};
+export const getRiderWalletTransactions = async params => {
+  const res = await api.get('/rider/wallet/transactions', { params });
+  return res.data;
+};
+export const getRiderPayouts = async params => {
+  const res = await api.get('/rider/payouts', { params });
+  return res.data;
+};
+export const getRiderBanners = async () => {
+  const res = await api.get('/banners/rider');
+  return res.data;
+};
+export const getRiderNotifications = async params => {
+  const res = await api.get('/notifications/my', { params });
+  return res.data;
+};
+export const registerRiderPushToken = async data => {
+  const res = await api.post('/rider/fcm-token', data);
+  return res.data;
+};
+export const removeRiderPushToken = async token => {
+  const res = await api.delete('/rider/fcm-token', { data: { token } });
+  return res.data;
+};
 // ─── Default export ──────────────────────────────────────
 export default {
+  API_BASE,
+  SERVER_ORIGIN,
+  SOCKET_URL,
   riderSendOtp,
-  // getRiderEarnings,
   requestWithdrawal,
   addBankDetails,
   getBankDetails,
@@ -294,6 +351,16 @@ export default {
   clearToken,
   riderRejectOrder,
   getRiderEarnings,
+  getRiderWalletTransactions,
+  getRiderPayouts,
+  getRiderBanners,
+  getRiderNotifications,
+  registerRiderPushToken,
+  removeRiderPushToken,
   submitRiderCashDeposit,
+  createRiderCashSettlementPaymentOrder,
+  verifyRiderCashSettlementPayment,
   riderCompleteOrderWithOTP,
+  resendDeliveryOtp,
+  reportDeliveryFailure,
 };

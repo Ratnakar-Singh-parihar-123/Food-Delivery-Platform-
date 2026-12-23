@@ -4,6 +4,7 @@ import FinancialLedgerEntry from "../models/FinancialLedgerEntry.js";
 import Order from "../models/order.js";
 import ParentOrder from "../models/ParentOrder.js";
 import RiderEarning from "../models/RiderEarning.js";
+import RiderWalletTransaction from "../models/RiderWalletTransaction.js";
 import Rider from "../models/rider.js";
 import RiderCashCollection from "../models/RiderCashCollection.js";
 import RiderCashRemittance from "../models/RiderCashRemittance.js";
@@ -1053,6 +1054,54 @@ export const rejectRiderCashDeposit = async ({
     return remittance;
   });
 
+export const recordRiderWalletTransaction = async ({
+  riderId,
+  orderId = null,
+  earningId = null,
+  payoutId = null,
+  type,
+  direction,
+  amountPaise,
+  paymentMethod = "",
+  referenceId,
+  idempotencyKey,
+  description,
+  createdBy = null,
+  metadata = {},
+}) => {
+  const safePaise = Math.max(0, Math.round(Number(amountPaise || 0)));
+  if (!safePaise) return null;
+  try {
+    return await RiderWalletTransaction.findOneAndUpdate(
+      { idempotencyKey },
+      {
+        $setOnInsert: {
+          riderId,
+          orderId,
+          earningId,
+          payoutId,
+          type,
+          direction,
+          amountPaise: safePaise,
+          amount: fromPaise(safePaise),
+          paymentMethod,
+          referenceId,
+          idempotencyKey,
+          description,
+          createdBy,
+          metadata,
+        },
+      },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+    );
+  } catch (error) {
+    if (error?.code === 11000) {
+      return RiderWalletTransaction.findOne({ idempotencyKey });
+    }
+    throw error;
+  }
+};
+
 export const recordRiderDeliveryEarning = async (orderOrId) => {
   const order =
     typeof orderOrId === "object" && orderOrId?._id
@@ -1063,10 +1112,32 @@ export const recordRiderDeliveryEarning = async (orderOrId) => {
   await releaseSettlementForDeliveredOrder(order._id);
   if (!order.rider) return null;
 
+  // Never overwrite an earning that is already locked, paid, or reversed.
+  const existing = await RiderEarning.findOne({
+    orderId: order._id,
+    riderId: order.rider,
+    earningType: "delivery",
+  });
+  if (existing) {
+    await recordRiderWalletTransaction({
+      riderId: order.rider,
+      orderId: order._id,
+      earningId: existing._id,
+      type: "delivery_earning",
+      direction: "credit",
+      amountPaise: existing.amountPaise || toPaise(existing.amount || 0),
+      paymentMethod: order.payment?.method === "cash" ? "cash" : "online",
+      referenceId: existing.referenceId || `EARN-${String(existing._id).slice(-8).toUpperCase()}`,
+      idempotencyKey: `delivery_earning:${order._id}:${order.rider}`,
+      description: `Delivery earning for order #${order.orderNumber || String(order._id).slice(-6)}`,
+    });
+    return existing;
+  }
+
   const snapshot = order.financialSnapshot || {};
   const config =
     snapshot.riderBaseDeliveryPaise === undefined
-      ? await getFinancialSettingsAt()
+      ? await getFinancialSettingsAt(order.createdAt || new Date())
       : null;
   const rates = {
     basePaise:
@@ -1085,25 +1156,60 @@ export const recordRiderDeliveryEarning = async (orderOrId) => {
       0,
     distanceMilliKm:
       snapshot.deliveryDistanceMeters ?? snapshot.distanceMilliKm ?? 0,
+    distanceDefinition: "vendor_to_customer",
   };
   const amountPaise =
     Number.isSafeInteger(snapshot.riderDeliveryFeePaise) &&
     snapshot.riderDeliveryFeePaise >= 0
       ? snapshot.riderDeliveryFeePaise
       : calculateRiderEarningPaise(rates);
-  const earning = await RiderEarning.findOneAndUpdate(
-    { orderId: order._id, riderId: order.rider },
-    {
-      $set: {
-        amount: fromPaise(amountPaise),
-        amountPaise,
-        ratesSnapshot: rates,
-        earnedAt: order.timeline?.deliveredAt || new Date(),
+  const paymentMethod = order.payment?.method === "cash" ? "cash" : "online";
+  const referenceId = `EARN-${order.orderNumber || String(order._id).slice(-8).toUpperCase()}`;
+
+  let earning;
+  try {
+    earning = await RiderEarning.findOneAndUpdate(
+      { orderId: order._id, riderId: order.rider, earningType: "delivery" },
+      {
+        $setOnInsert: {
+          amount: fromPaise(amountPaise),
+          amountPaise,
+          paymentMethod,
+          ratesSnapshot: rates,
+          earningType: "delivery",
+          status: "eligible",
+          referenceId,
+          description: `Delivery earning for order #${order.orderNumber || String(order._id).slice(-6)}`,
+          earnedAt: order.timeline?.deliveredAt || new Date(),
+        },
       },
-      $setOnInsert: { earningType: "delivery", status: "eligible" },
-    },
-    { upsert: true, returnDocument: "after", runValidators: true },
-  );
+      { upsert: true, returnDocument: "after", runValidators: true },
+    );
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    earning = await RiderEarning.findOne({
+      orderId: order._id,
+      riderId: order.rider,
+      earningType: "delivery",
+    });
+  }
+
+  if (earning) {
+    await recordRiderWalletTransaction({
+      riderId: order.rider,
+      orderId: order._id,
+      earningId: earning._id,
+      type: "delivery_earning",
+      direction: "credit",
+      amountPaise: earning.amountPaise || amountPaise,
+      paymentMethod,
+      referenceId: earning.referenceId || referenceId,
+      idempotencyKey: `delivery_earning:${order._id}:${order.rider}`,
+      description: earning.description || `Delivery earning for order #${order.orderNumber || String(order._id).slice(-6)}`,
+      metadata: { ratesSnapshot: rates },
+    });
+  }
+
   await FinancialLedger.updateOne(
     { orderId: order._id },
     {
@@ -1118,18 +1224,46 @@ export const recordRiderDeliveryEarning = async (orderOrId) => {
 };
 
 export const reconcileDeliveredRiderEarnings = async () => {
-  const orders = await Order.find({
-    status: "delivered",
-    rider: { $ne: null },
-  })
-    .sort({ "timeline.deliveredAt": 1 })
-    .limit(100);
+  // Query delivered orders that do not yet have a RiderEarning entry.
+  const missingOrders = await Order.aggregate([
+    {
+      $match: {
+        status: "delivered",
+        rider: { $ne: null },
+      },
+    },
+    { $sort: { "timeline.deliveredAt": -1 } },
+    { $limit: 200 },
+    {
+      $lookup: {
+        from: "riderearnings",
+        let: { orderId: "$_id", riderId: "$rider" },
+        pipeline: [
+          {
+            $match: {
+              $expr: {
+                $and: [
+                  { $eq: ["$orderId", "$$orderId"] },
+                  { $eq: ["$riderId", "$$riderId"] },
+                  { $eq: ["$earningType", "delivery"] },
+                ],
+              },
+            },
+          },
+          { $limit: 1 },
+        ],
+        as: "existingEarning",
+      },
+    },
+    { $match: { existingEarning: { $size: 0 } } },
+    { $limit: 100 },
+  ]);
 
-  for (const order of orders) {
-    await recordRiderDeliveryEarning(order);
+  for (const order of missingOrders) {
+    await recordRiderDeliveryEarning(order._id);
     if (order.payment?.method === "cash" && order.otpVerified === true) {
-      await markCashCollectedForOrder(order, order.rider);
+      await markCashCollectedForOrder(order._id, order.rider);
     }
   }
-  return orders.length;
+  return missingOrders.length;
 };

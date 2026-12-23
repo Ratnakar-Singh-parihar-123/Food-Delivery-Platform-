@@ -253,15 +253,87 @@ const orderSchema = new mongoose.Schema(
       onTheWayAt: { type: Date, default: null },
       deliveredAt: { type: Date, default: null },
     },
-    // ─── ✅ NEW: Delivery OTP fields ────────────────────
+    // ─── Delivery OTP fields (Customer verification) ────
     deliveryOTP: {
       type: String,
-      select: false, // default queries से hidden
+      select: false,
     },
     deliveryOTPExpires: {
       type: Date,
       select: false,
     },
+    deliveryOTPAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    deliveryOTPLastSentAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    deliveryOTPDeliveryStatus: {
+      type: String,
+      enum: ["pending", "sent", "failed", "development_only", "skipped"],
+      default: "pending",
+    },
+    deliveryOTPDeliveryError: {
+      type: String,
+      default: "",
+      trim: true,
+    },
+    deliveryOTPDeliveredAt: {
+      type: Date,
+      default: null,
+    },
+    deliveryOTPVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+    deliveryOTPVerifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Rider",
+      default: null,
+    },
+    deliveryFailure: {
+      reason: { type: String, default: "", trim: true },
+      notes: { type: String, default: "", trim: true, maxlength: 500 },
+      reportedAt: { type: Date, default: null },
+      reportedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Rider",
+        default: null,
+      },
+    },
+    rejectedRiders: [
+      {
+        rider: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Rider",
+          required: true,
+        },
+        reason: { type: String, default: "", trim: true, maxlength: 200 },
+        rejectedAt: { type: Date, default: Date.now },
+      },
+    ],
+    assignmentHistory: [
+      {
+        rider: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Rider",
+          required: true,
+        },
+        action: {
+          type: String,
+          enum: ["assigned", "accepted", "rejected", "cancelled", "timeout", "delivered"],
+          required: true,
+        },
+        reason: { type: String, default: "", trim: true, maxlength: 200 },
+        note: { type: String, default: "", trim: true, maxlength: 500 },
+        previousStatus: { type: String, default: "" },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     razorpayOrderId: { type: String, default: "", index: true },
     paymentOrderCreationAt: { type: Date, default: null },
     razorpayPaymentId: { type: String, default: "" },

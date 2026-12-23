@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,8 @@ import {
   Image,
   Modal,
   Platform,
+  KeyboardAvoidingView,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -20,31 +22,30 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   getRiderProfile,
   updateRiderProfile,
-  riderUploadDocument,
+  SERVER_ORIGIN,
+  API_BASE as RIDER_API_BASE,
 } from '../../api/riderApi';
 
 const COLORS = {
-  primary: '#f25a22',
-  primarySoft: '#FFF2EC',
-  primaryDark: '#cc3f0a',
-  background: '#F8FAFC',
+  primary: '#0F172A',
+  primarySoft: '#1E293B',
+  accent: '#10B981',
+  background: '#F4F6F9',
   cardBg: '#FFFFFF',
   title: '#0F172A',
   text: '#334155',
   muted: '#64748B',
+  lightMuted: '#94A3B8',
   border: '#E2E8F0',
   inputBg: '#F8FAFC',
   disabledBg: '#F1F5F9',
-  shadowColor: '#0F172A',
 };
 
-// ─── Helper: Build absolute image URL ─────────────────────
-const API_BASE = 'https://food-delivery-platform-ypx6.onrender.com'; // Without /api/2026
+const API_BASE = SERVER_ORIGIN;
 
 const getImageUrl = path => {
   if (!path) return null;
   if (path.startsWith('http')) return path;
-  // Remove leading slash to avoid double slash
   const cleanPath = path.startsWith('/') ? path.slice(1) : path;
   return `${API_BASE}/${cleanPath}`;
 };
@@ -52,8 +53,12 @@ const getImageUrl = path => {
 export default function RiderEditProfileScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [isEditing, setIsEditing] = useState(false); // ← Edit mode toggle
   const [uploadingImage, setUploadingImage] = useState(false);
   const [pickerModalVisible, setPickerModalVisible] = useState(false);
+  const [focusedField, setFocusedField] = useState(null);
+
+  const [initialForm, setInitialForm] = useState(null);
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -62,26 +67,69 @@ export default function RiderEditProfileScreen({ navigation }) {
     profileImage: null,
   });
 
+  const firstNameRef = useRef(null);
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(18)).current;
+
   useEffect(() => {
     fetchProfile();
   }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      Animated.parallel([
+        Animated.timing(fadeAnim, {
+          toValue: 1,
+          duration: 350,
+          useNativeDriver: true,
+        }),
+        Animated.spring(slideAnim, {
+          toValue: 0,
+          damping: 18,
+          stiffness: 160,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    }
+  }, [loading, fadeAnim, slideAnim]);
 
   const fetchProfile = async () => {
     try {
       setLoading(true);
       const res = await getRiderProfile();
       const rider = res.data.rider;
-      setForm({
+      const loadedData = {
         firstName: rider.firstName || '',
         lastName: rider.lastName || '',
         phone: rider.phone || '',
         email: rider.email || '',
-        profileImage: getImageUrl(rider.profileImage), // ✅ fixed
-      });
+        profileImage: getImageUrl(rider.profileImage),
+      };
+      setForm(loadedData);
+      setInitialForm(loadedData);
     } catch (error) {
       Alert.alert('Error', 'Failed to load profile details');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const hasChanges =
+    initialForm &&
+    (form.firstName.trim() !== initialForm.firstName.trim() ||
+      form.lastName.trim() !== initialForm.lastName.trim() ||
+      form.profileImage !== initialForm.profileImage);
+
+  // ─── Edit / Cancel Toggle ─────────────────────────────────
+  const handleToggleEdit = () => {
+    if (isEditing) {
+      // Cancel press karne par purana data restore karo
+      if (initialForm) setForm(initialForm);
+      setIsEditing(false);
+      setFocusedField(null);
+    } else {
+      setIsEditing(true);
+      setTimeout(() => firstNameRef.current?.focus(), 120);
     }
   };
 
@@ -120,28 +168,21 @@ export default function RiderEditProfileScreen({ navigation }) {
       name: 'profile_photo.jpg',
     };
 
-    console.log('📤 Uploading file:', fileObject);
-
     try {
       setUploadingImage(true);
 
       const formData = new FormData();
       formData.append('document', fileObject);
-      // ✅ Use 'profile_photo' now that it's valid
       formData.append('type', 'profile_photo');
 
       const token = await AsyncStorage.getItem('riderToken');
-      const baseUrl =
-        'https://food-delivery-platform-ypx6.onrender.com/api/2026';
-
-      const response = await fetch(`${baseUrl}/rider/documents/upload`, {
+      const response = await fetch(`${RIDER_API_BASE}/rider/documents/upload`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
       });
 
       const responseText = await response.text();
-      console.log('📥 Server response:', responseText);
 
       if (response.ok) {
         let json;
@@ -160,19 +201,16 @@ export default function RiderEditProfileScreen({ navigation }) {
         if (fileUrl) {
           const absoluteUrl = getImageUrl(fileUrl);
           setForm(prev => ({ ...prev, profileImage: absoluteUrl }));
-          Alert.alert('✅ Success', 'Profile photo updated!');
+          setInitialForm(prev => ({ ...prev, profileImage: absoluteUrl }));
+          Alert.alert('Success', 'Profile photo updated!');
         } else {
-          Alert.alert(
-            'ℹ️ Info',
-            'Image uploaded but URL missing. Refetching...',
-          );
           await fetchProfile();
         }
       } else {
         Alert.alert('Upload Failed', `Server error: ${responseText}`);
       }
     } catch (error) {
-      console.error('❌ Upload error:', error);
+      console.error('Upload error:', error);
       Alert.alert('Upload Failed', 'Could not upload photo. Please try again.');
     } finally {
       setUploadingImage(false);
@@ -187,7 +225,6 @@ export default function RiderEditProfileScreen({ navigation }) {
     }
     try {
       setSaving(true);
-      // We send the absolute URL to backend – it will store as is.
       const payload = {
         firstName: form.firstName.trim(),
         lastName: form.lastName.trim(),
@@ -196,8 +233,9 @@ export default function RiderEditProfileScreen({ navigation }) {
         profileImage: form.profileImage,
       };
       await updateRiderProfile(payload);
+      setInitialForm(payload);
+      setIsEditing(false);
       Alert.alert('Success', 'Your profile has been updated!');
-      navigation.goBack();
     } catch (error) {
       Alert.alert('Error', 'Failed to update profile. Please try again.');
     } finally {
@@ -209,16 +247,16 @@ export default function RiderEditProfileScreen({ navigation }) {
     return (
       <SafeAreaView style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={COLORS.primary} />
-        <Text style={styles.loadingText}>Fetching Profile...</Text>
+        <Text style={styles.loadingText}>Loading your profile...</Text>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
 
-      {/* ─── Top Header Navigation ────────────────────── */}
+      {/* ─── Top Header Navigation with Edit Button ───── */}
       <View style={styles.navBar}>
         <Pressable
           onPress={() => navigation.goBack()}
@@ -227,160 +265,285 @@ export default function RiderEditProfileScreen({ navigation }) {
             pressed && styles.buttonPressed,
           ]}
         >
-          <Ionicons name="arrow-back" size={22} color={COLORS.title} />
+          <Ionicons name="arrow-back" size={21} color={COLORS.title} />
         </Pressable>
-        <Text style={styles.navTitle}>Edit Profile</Text>
-        <View style={styles.placeholderIcon} />
-      </View>
 
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* ─── Avatar Header Card ──────────────────────── */}
-        <View style={styles.avatarCard}>
-          <View style={styles.avatarWrapper}>
-            {form.profileImage ? (
-              <Image
-                source={{ uri: form.profileImage }}
-                style={styles.avatar}
-                resizeMode="cover"
-              />
-            ) : (
-              <View style={styles.avatarPlaceholder}>
-                <Ionicons name="person" size={56} color={COLORS.muted} />
-              </View>
-            )}
+        <Text style={styles.navTitle}>
+          {isEditing ? 'Edit Profile' : 'Personal Info'}
+        </Text>
 
-            {uploadingImage && (
-              <View style={styles.avatarOverlay}>
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              </View>
-            )}
-
-            <Pressable
-              style={({ pressed }) => [
-                styles.cameraBadge,
-                pressed && styles.buttonPressed,
-              ]}
-              onPress={() => setPickerModalVisible(true)}
-            >
-              <Ionicons name="camera" size={18} color="#FFFFFF" />
-            </Pressable>
-          </View>
-
-          <Text style={styles.avatarNameText}>
-            {form.firstName
-              ? `${form.firstName} ${form.lastName}`
-              : 'Rider Partner'}
-          </Text>
-          <Text style={styles.avatarHintText}>
-            Tap camera badge to replace photo
-          </Text>
-        </View>
-
-        {/* ─── Form Inputs Section ─────────────────────── */}
-        <View style={styles.formCard}>
-          <Text style={styles.sectionHeaderTitle}>Personal Information</Text>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>First Name</Text>
-            <View style={styles.inputContainer}>
-              <Ionicons
-                name="person-outline"
-                size={20}
-                color={COLORS.muted}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={styles.input}
-                value={form.firstName}
-                onChangeText={t => setForm({ ...form, firstName: t })}
-                placeholder="Enter first name"
-                placeholderTextColor={COLORS.muted}
-              />
-            </View>
-          </View>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Last Name</Text>
-            <View style={styles.inputContainer}>
-              <Ionicons
-                name="person-outline"
-                size={20}
-                color={COLORS.muted}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={styles.input}
-                value={form.lastName}
-                onChangeText={t => setForm({ ...form, lastName: t })}
-                placeholder="Enter last name"
-                placeholderTextColor={COLORS.muted}
-              />
-            </View>
-          </View>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Phone Number</Text>
-            <View style={[styles.inputContainer, styles.disabledContainer]}>
-              <Ionicons
-                name="call-outline"
-                size={20}
-                color={COLORS.muted}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={[styles.input, styles.disabledText]}
-                value={form.phone}
-                editable={false}
-              />
-              <Ionicons name="lock-closed" size={16} color={COLORS.muted} />
-            </View>
-          </View>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Email Address</Text>
-            <View style={[styles.inputContainer, styles.disabledContainer]}>
-              <Ionicons
-                name="mail-outline"
-                size={20}
-                color={COLORS.muted}
-                style={styles.inputIcon}
-              />
-              <TextInput
-                style={[styles.input, styles.disabledText]}
-                value={form.email}
-                editable={false}
-              />
-              <Ionicons name="lock-closed" size={16} color={COLORS.muted} />
-            </View>
-          </View>
-        </View>
-
-        {/* ─── Save CTA Button ─────────────────────────── */}
         <Pressable
+          onPress={handleToggleEdit}
           style={({ pressed }) => [
-            styles.saveButton,
-            saving && styles.disabledButton,
+            styles.editToggleBtn,
+            isEditing && styles.cancelToggleBtn,
             pressed && styles.buttonPressed,
           ]}
-          onPress={handleSave}
-          disabled={saving}
         >
-          {saving ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
-          ) : (
-            <Text style={styles.saveText}>Save Changes</Text>
-          )}
+          {!isEditing && <Ionicons name="pencil" size={13} color="#FFFFFF" />}
+          <Text
+            style={[
+              styles.editToggleText,
+              isEditing && styles.cancelToggleText,
+            ]}
+          >
+            {isEditing ? 'Cancel' : 'Edit'}
+          </Text>
         </Pressable>
-      </ScrollView>
+      </View>
 
-      {/* ─── Image Picker Modal ─────────────────────────── */}
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Animated.View
+            style={{
+              opacity: fadeAnim,
+              transform: [{ translateY: slideAnim }],
+              gap: 16,
+            }}
+          >
+            {/* ─── Avatar Header Card ──────────────────────── */}
+            <View style={styles.avatarCard}>
+              <View style={styles.avatarRing}>
+                <View style={styles.avatarWrapper}>
+                  {form.profileImage ? (
+                    <Image
+                      source={{ uri: form.profileImage }}
+                      style={styles.avatar}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.avatarPlaceholder}>
+                      <Ionicons
+                        name="person"
+                        size={48}
+                        color={COLORS.lightMuted}
+                      />
+                    </View>
+                  )}
+
+                  {uploadingImage && (
+                    <View style={styles.avatarOverlay}>
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    </View>
+                  )}
+                </View>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.cameraBadge,
+                    pressed && styles.buttonPressed,
+                  ]}
+                  onPress={() => setPickerModalVisible(true)}
+                  disabled={uploadingImage}
+                >
+                  <Ionicons name="camera" size={16} color="#FFFFFF" />
+                </Pressable>
+              </View>
+
+              <Text style={styles.avatarNameText}>
+                {form.firstName
+                  ? `${form.firstName} ${form.lastName}`
+                  : 'Rider Partner'}
+              </Text>
+              <Pressable onPress={() => setPickerModalVisible(true)}>
+                <Text style={styles.changePhotoText}>Change Profile Photo</Text>
+              </Pressable>
+            </View>
+
+            {/* ─── Basic Details Card ──────────────────────── */}
+            <View style={styles.formCard}>
+              <View style={styles.sectionRow}>
+                <Text style={styles.sectionHeaderTitleNoMargin}>
+                  Basic Details
+                </Text>
+                {!isEditing && (
+                  <Pressable
+                    onPress={handleToggleEdit}
+                    style={({ pressed }) => [
+                      styles.inlineEditBtn,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="create-outline"
+                      size={14}
+                      color={COLORS.primary}
+                    />
+                    <Text style={styles.inlineEditText}>Edit</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>First Name</Text>
+                <View
+                  style={[
+                    styles.inputContainer,
+                    !isEditing && styles.disabledContainer,
+                    isEditing &&
+                      focusedField === 'firstName' &&
+                      styles.inputFocused,
+                  ]}
+                >
+                  <Ionicons
+                    name="person-outline"
+                    size={19}
+                    color={
+                      isEditing && focusedField === 'firstName'
+                        ? COLORS.primary
+                        : COLORS.muted
+                    }
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    ref={firstNameRef}
+                    style={[styles.input, !isEditing && styles.readOnlyText]}
+                    value={form.firstName}
+                    onChangeText={t => setForm({ ...form, firstName: t })}
+                    placeholder="Enter first name"
+                    placeholderTextColor={COLORS.lightMuted}
+                    editable={isEditing}
+                    onFocus={() => setFocusedField('firstName')}
+                    onBlur={() => setFocusedField(null)}
+                  />
+                </View>
+              </View>
+
+              <View style={[styles.inputGroup, { marginBottom: 0 }]}>
+                <Text style={styles.label}>Last Name</Text>
+                <View
+                  style={[
+                    styles.inputContainer,
+                    !isEditing && styles.disabledContainer,
+                    isEditing &&
+                      focusedField === 'lastName' &&
+                      styles.inputFocused,
+                  ]}
+                >
+                  <Ionicons
+                    name="person-outline"
+                    size={19}
+                    color={
+                      isEditing && focusedField === 'lastName'
+                        ? COLORS.primary
+                        : COLORS.muted
+                    }
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    style={[styles.input, !isEditing && styles.readOnlyText]}
+                    value={form.lastName}
+                    onChangeText={t => setForm({ ...form, lastName: t })}
+                    placeholder="Enter last name"
+                    placeholderTextColor={COLORS.lightMuted}
+                    editable={isEditing}
+                    onFocus={() => setFocusedField('lastName')}
+                    onBlur={() => setFocusedField(null)}
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* ─── Verified (Read-Only) Card ───────────────── */}
+            <View style={styles.formCard}>
+              <View style={styles.sectionRow}>
+                <Text style={styles.sectionHeaderTitleNoMargin}>
+                  Verified Contact Info
+                </Text>
+                <View style={styles.lockedPill}>
+                  <Ionicons
+                    name="shield-checkmark"
+                    size={12}
+                    color={COLORS.accent}
+                  />
+                  <Text style={styles.lockedPillText}>Verified</Text>
+                </View>
+              </View>
+
+              <View style={styles.inputGroup}>
+                <Text style={styles.label}>Phone Number</Text>
+                <View style={[styles.inputContainer, styles.disabledContainer]}>
+                  <Ionicons
+                    name="call-outline"
+                    size={19}
+                    color={COLORS.muted}
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.disabledText]}
+                    value={form.phone}
+                    editable={false}
+                  />
+                  <Ionicons
+                    name="lock-closed"
+                    size={15}
+                    color={COLORS.lightMuted}
+                  />
+                </View>
+              </View>
+
+              <View style={[styles.inputGroup, { marginBottom: 0 }]}>
+                <Text style={styles.label}>Email Address</Text>
+                <View style={[styles.inputContainer, styles.disabledContainer]}>
+                  <Ionicons
+                    name="mail-outline"
+                    size={19}
+                    color={COLORS.muted}
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.disabledText]}
+                    value={form.email}
+                    editable={false}
+                  />
+                  <Ionicons
+                    name="lock-closed"
+                    size={15}
+                    color={COLORS.lightMuted}
+                  />
+                </View>
+              </View>
+            </View>
+          </Animated.View>
+        </ScrollView>
+
+        {/* ─── Sticky Footer Save CTA (Visible only in Edit Mode) ── */}
+        {isEditing && (
+          <View style={styles.footerBar}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.saveButton,
+                (!hasChanges || saving) && styles.disabledButton,
+                pressed && hasChanges && styles.buttonPressed,
+              ]}
+              onPress={handleSave}
+              disabled={!hasChanges || saving}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="checkmark-circle" size={19} color="#FFFFFF" />
+                  <Text style={styles.saveText}>Save Changes</Text>
+                </>
+              )}
+            </Pressable>
+          </View>
+        )}
+      </KeyboardAvoidingView>
+
+      {/* ─── Image Picker Bottom Sheet Modal ────────────── */}
       <Modal
         visible={pickerModalVisible}
-        transparent={true}
+        transparent
         animationType="slide"
         onRequestClose={() => setPickerModalVisible(false)}
       >
@@ -388,11 +551,11 @@ export default function RiderEditProfileScreen({ navigation }) {
           style={styles.modalOverlay}
           onPress={() => setPickerModalVisible(false)}
         >
-          <View style={styles.modalCard}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
             <View style={styles.modalHandle} />
             <Text style={styles.modalTitle}>Update Profile Photo</Text>
             <Text style={styles.modalSubTitle}>
-              Select a source to choose your profile picture
+              Choose a clear photo of your face for faster verification
             </Text>
 
             <View style={styles.modalButtonRow}>
@@ -403,12 +566,13 @@ export default function RiderEditProfileScreen({ navigation }) {
                 ]}
                 onPress={() => handleImagePick('camera')}
               >
-                <View style={styles.optionIconContainer}>
-                  <Ionicons
-                    name="camera-outline"
-                    size={26}
-                    color={COLORS.primary}
-                  />
+                <View
+                  style={[
+                    styles.optionIconContainer,
+                    { backgroundColor: '#EFF6FF' },
+                  ]}
+                >
+                  <Ionicons name="camera" size={24} color="#2563EB" />
                 </View>
                 <Text style={styles.modalOptionText}>Camera</Text>
               </Pressable>
@@ -420,17 +584,28 @@ export default function RiderEditProfileScreen({ navigation }) {
                 ]}
                 onPress={() => handleImagePick('gallery')}
               >
-                <View style={styles.optionIconContainer}>
-                  <Ionicons
-                    name="images-outline"
-                    size={26}
-                    color={COLORS.primary}
-                  />
+                <View
+                  style={[
+                    styles.optionIconContainer,
+                    { backgroundColor: '#ECFDF5' },
+                  ]}
+                >
+                  <Ionicons name="images" size={24} color="#059669" />
                 </View>
                 <Text style={styles.modalOptionText}>Gallery</Text>
               </Pressable>
             </View>
-          </View>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.cancelBtn,
+                pressed && styles.buttonPressed,
+              ]}
+              onPress={() => setPickerModalVisible(false)}
+            >
+              <Text style={styles.cancelBtnText}>Cancel</Text>
+            </Pressable>
+          </Pressable>
         </Pressable>
       </Modal>
     </SafeAreaView>
@@ -439,6 +614,7 @@ export default function RiderEditProfileScreen({ navigation }) {
 
 // ── STYLES ────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -451,10 +627,12 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   loadingText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     color: COLORS.muted,
   },
+
+  /* Nav Bar */
   navBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -467,6 +645,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.title,
+    letterSpacing: -0.2,
   },
   iconButton: {
     width: 40,
@@ -478,60 +657,82 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  placeholderIcon: {
-    width: 40,
+  editToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary,
   },
-  container: {
-    flex: 1,
+  cancelToggleBtn: {
+    backgroundColor: COLORS.cardBg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
+  editToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  cancelToggleText: {
+    color: COLORS.text,
+  },
+
+  /* Scroll Area */
+  container: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingBottom: 32,
-    gap: 16,
+    paddingTop: 4,
+    paddingBottom: 24,
   },
 
   /* Avatar Section */
   avatarCard: {
     backgroundColor: COLORS.cardBg,
-    borderRadius: 20,
+    borderRadius: 22,
     paddingVertical: 24,
     paddingHorizontal: 16,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: COLORS.border,
-    shadowColor: COLORS.shadowColor,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 2,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.04,
+        shadowRadius: 12,
+      },
+      android: { elevation: 2 },
+    }),
   },
-  avatarWrapper: {
+  avatarRing: {
     position: 'relative',
-    width: 110,
-    height: 110,
+    padding: 4,
+    borderRadius: 62,
+    borderWidth: 2,
+    borderColor: COLORS.border,
     marginBottom: 12,
   },
-  avatar: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    borderWidth: 3,
-    borderColor: COLORS.primarySoft,
+  avatarWrapper: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    overflow: 'hidden',
+    backgroundColor: COLORS.inputBg,
   },
+  avatar: { width: '100%', height: '100%' },
   avatarPlaceholder: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
-    backgroundColor: COLORS.primarySoft,
+    width: '100%',
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    backgroundColor: '#F1F5F9',
   },
   avatarOverlay: {
     ...StyleSheet.absoluteFillObject,
-    borderRadius: 55,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -539,77 +740,112 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 2,
     right: 2,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
+    borderWidth: 3,
     borderColor: COLORS.cardBg,
-    shadowColor: COLORS.shadowColor,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
     elevation: 4,
   },
   avatarNameText: {
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.title,
-    marginBottom: 2,
+    letterSpacing: -0.2,
   },
-  avatarHintText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.muted,
+  changePhotoText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#2563EB',
+    marginTop: 4,
   },
 
-  /* Form Section */
+  /* Form Cards */
   formCard: {
     backgroundColor: COLORS.cardBg,
-    borderRadius: 20,
-    padding: 20,
+    borderRadius: 22,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.border,
-    shadowColor: COLORS.shadowColor,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 2,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+      },
+      android: { elevation: 2 },
+    }),
   },
-  sectionHeaderTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.title,
-    marginBottom: 18,
-  },
-  inputGroup: {
+  sectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 16,
   },
+  sectionHeaderTitleNoMargin: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.title,
+  },
+  inlineEditBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  inlineEditText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  lockedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  lockedPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#059669',
+  },
+  inputGroup: { marginBottom: 14 },
   label: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
     color: COLORS.text,
     marginBottom: 6,
+    marginLeft: 2,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     height: 52,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: COLORS.border,
     borderRadius: 14,
     paddingHorizontal: 14,
     backgroundColor: COLORS.inputBg,
   },
+  inputFocused: {
+    borderColor: COLORS.primary,
+    backgroundColor: '#FFFFFF',
+  },
   disabledContainer: {
     backgroundColor: COLORS.disabledBg,
     borderColor: COLORS.border,
   },
-  inputIcon: {
-    marginRight: 10,
-  },
+  inputIcon: { marginRight: 10 },
   input: {
     flex: 1,
     fontSize: 15,
@@ -617,33 +853,39 @@ const styles = StyleSheet.create({
     color: COLORS.title,
     paddingVertical: 0,
   },
-  disabledText: {
-    color: COLORS.muted,
-  },
+  readOnlyText: { color: COLORS.title },
+  disabledText: { color: COLORS.muted },
 
-  /* CTA Button */
+  /* Sticky Footer CTA */
+  footerBar: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 8 : 16,
+    backgroundColor: COLORS.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
+  },
   saveButton: {
     height: 54,
     borderRadius: 16,
     backgroundColor: COLORS.primary,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
     shadowColor: COLORS.primary,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.2,
     shadowRadius: 12,
-    elevation: 5,
-    marginTop: 8,
+    elevation: 4,
   },
   saveText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
     letterSpacing: 0.2,
   },
-  disabledButton: {
-    opacity: 0.65,
-  },
+  disabledButton: { opacity: 0.45 },
   buttonPressed: {
     opacity: 0.85,
     transform: [{ scale: 0.98 }],
@@ -652,21 +894,21 @@ const styles = StyleSheet.create({
   /* Modal Styles */
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'flex-end',
   },
   modalCard: {
     backgroundColor: COLORS.cardBg,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    padding: 24,
-    paddingBottom: 36,
+    padding: 22,
+    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
   },
   modalHandle: {
-    width: 38,
-    height: 5,
+    width: 40,
+    height: 4,
     backgroundColor: COLORS.border,
-    borderRadius: 3,
+    borderRadius: 2,
     alignSelf: 'center',
     marginBottom: 16,
   },
@@ -698,16 +940,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   optionIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: COLORS.primarySoft,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalOptionText: {
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
     color: COLORS.title,
+  },
+  cancelBtn: {
+    marginTop: 14,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: COLORS.disabledBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelBtnText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: COLORS.text,
   },
 });

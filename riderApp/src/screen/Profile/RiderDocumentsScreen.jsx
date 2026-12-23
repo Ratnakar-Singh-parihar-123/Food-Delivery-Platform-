@@ -12,18 +12,19 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import { getRiderDocuments } from '../../api/riderApi';
+import { getRiderDocuments, SERVER_ORIGIN } from '../../api/riderApi';
+import { riderTheme } from '../../theme/riderTheme';
 
 const COLORS = {
-  primary: '#f25a22',
-  background: '#fef9f5',
-  white: '#ffffff',
-  title: '#1a1a2e',
-  text: '#4a4a5a',
-  muted: '#8a8a9a',
-  border: '#e8e4e0',
-  success: '#16a34a',
-  danger: '#ef4444',
+  primary: riderTheme.primary,
+  background: riderTheme.background,
+  white: riderTheme.surface,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  border: riderTheme.border,
+  success: riderTheme.success,
+  danger: riderTheme.danger,
 };
 
 const DOCUMENT_LABELS = {
@@ -32,7 +33,7 @@ const DOCUMENT_LABELS = {
   license: 'Driving License',
   vehicle_rc: 'Vehicle RC',
 };
-const UPLOADS_BASE_URL = 'https://food-delivery-platform-ypx6.onrender.com';
+const UPLOADS_BASE_URL = SERVER_ORIGIN;
 
 const getDocumentImageUrl = value => {
   if (!value) return null;

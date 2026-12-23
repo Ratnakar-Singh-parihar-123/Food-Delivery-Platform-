@@ -25,21 +25,22 @@ import {
   riderUploadDocument,
   getRiderProfile,
 } from '../../api/riderApi';
+import { riderTheme } from '../../theme/riderTheme';
 
 const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  primaryLight: '#FFF0EA',
-  background: '#FFF8F5',
-  white: '#FFFFFF',
-  title: '#0F172A',
-  text: '#334155',
-  muted: '#64748B',
-  lightMuted: '#94A3B8',
-  border: '#E2E8F0',
-  success: '#10B981',
-  danger: '#EF4444',
-  dangerBg: '#FEF2F2',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  primaryLight: riderTheme.primarySoft,
+  background: riderTheme.background,
+  white: riderTheme.surface,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  lightMuted: riderTheme.lightMuted,
+  border: riderTheme.border,
+  success: riderTheme.success,
+  danger: riderTheme.danger,
+  dangerBg: riderTheme.dangerSoft,
 };
 
 const VEHICLE_TYPES = [

@@ -1222,9 +1222,49 @@ export const processRiderPayout = async (payoutId) => {
   return response.data;
 };
 
-export const approveRiderPayout = async (payoutId) => {
+export const approveRiderPayout = async (payoutId, data = {}) => {
   const response = await api.post(
     `/admin/payments/rider-payouts/${payoutId}/approve`,
+    data,
+  );
+  return response.data;
+};
+
+export const rejectRiderPayout = async (payoutId, data = {}) => {
+  const response = await api.post(
+    `/admin/payments/rider-payouts/${payoutId}/reject`,
+    data,
+  );
+  return response.data;
+};
+
+export const markRiderPayoutPaid = async (payoutId, data = {}) => {
+  const response = await api.post(
+    `/admin/payments/rider-payouts/${payoutId}/mark-paid`,
+    data,
+  );
+  return response.data;
+};
+
+export const createRiderAdjustmentApi = async (data) => {
+  const response = await api.post(`/admin/payments/rider-adjustments`, data);
+  return response.data;
+};
+
+export const getAdminRiderWalletApi = async (riderId) => {
+  const response = await api.get(`/admin/payments/rider-wallets/${riderId}`);
+  return response.data;
+};
+
+export const generateWeeklyRiderPayoutsApi = async () => {
+  const response = await api.post(`/admin/payments/rider-payouts/generate`);
+  return response.data;
+};
+
+export const downloadRiderPayoutReportApi = async (payoutId, format = "csv") => {
+  const response = await api.get(
+    `/admin/payments/rider-payouts/${payoutId}/report?format=${format}`,
+    format === "csv" ? { responseType: "blob" } : {},
   );
   return response.data;
 };

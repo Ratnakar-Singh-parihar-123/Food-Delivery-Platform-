@@ -1,84 +1,100 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Pressable,
-  StatusBar,
   ActivityIndicator,
-  RefreshControl,
   Alert,
-  Modal,
-  TextInput,
-  Platform,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import LinearGradient from 'react-native-linear-gradient';
 import RazorpayCheckout from 'react-native-razorpay';
-
 import {
-  getRiderEarnings,
-  requestWithdrawal,
   createRiderCashSettlementPaymentOrder,
+  getRiderEarnings,
+  getRiderPayouts,
+  getRiderWalletTransactions,
+  requestWithdrawal,
   verifyRiderCashSettlementPayment,
 } from '../../api/riderApi';
+import {
+  RiderBarChart,
+  RiderCard,
+  RiderPage,
+  RiderPill,
+  RiderScroll,
+  RiderSectionTitle,
+  RiderState,
+  RiderStatTile,
+} from '../../components/RiderUI';
+import { riderTheme as C } from '../../theme/riderTheme';
 
-const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  primaryLight: '#FFF0EA',
-  background: '#FFF8F5',
-  white: '#FFFFFF',
-  title: '#0F172A',
-  text: '#334155',
-  muted: '#64748B',
-  lightMuted: '#94A3B8',
-  border: '#E2E8F0',
-  success: '#10B981',
-  successBg: '#D1FAE5',
-  warning: '#F59E0B',
-  warningBg: '#FEF3C7',
-  cardShadow: 'rgba(0,0,0,0.04)',
+const formatInr = value => {
+  const num = Number(value || 0);
+  return `₹${num.toLocaleString('en-IN', {
+    minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
 };
 
+const formatDate = value => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+};
+
+const PAYOUT_TONE = {
+  pending: 'warning',
+  approved: 'info',
+  processing: 'info',
+  paid: 'success',
+  rejected: 'danger',
+  failed: 'danger',
+  cancelled: 'neutral',
+};
+
+const TABS = [
+  { key: 'overview', label: 'Overview', icon: 'stats-chart-outline' },
+  { key: 'wallet', label: 'Wallet', icon: 'wallet-outline' },
+  { key: 'payouts', label: 'Payouts', icon: 'cash-outline' },
+  { key: 'cod', label: 'COD Cash', icon: 'receipt-outline' },
+];
+
 export default function RiderEarningsScreen({ navigation }) {
-  const [earnings, setEarnings] = useState(null);
+  const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState('');
-  const [withdrawLoading, setWithdrawLoading] = useState(false);
-  const [showDepositModal, setShowDepositModal] = useState(false);
-  const [depositAmount, setDepositAmount] = useState('');
-  const [depositLoading, setDepositLoading] = useState(false);
-  const [depositRequestKey, setDepositRequestKey] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [earnings, setEarnings] = useState(null);
+  const [transactions, setTransactions] = useState([]);
+  const [payouts, setPayouts] = useState([]);
 
-  const formatPaise = value =>
-    `₹${(Number(value || 0) / 100).toLocaleString('en-IN', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-
-  const parseAmountPaise = value => {
-    const trimmed = value.trim();
-    if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return null;
-    const [rupees, fraction = ''] = trimmed.split('.');
-    const amountPaise = Number(rupees) * 100 + Number(fraction.padEnd(2, '0'));
-    return Number.isSafeInteger(amountPaise) && amountPaise > 0
-      ? amountPaise
-      : null;
-  };
-
-  const fetchEarnings = useCallback(async () => {
+  const loadData = useCallback(async () => {
     try {
-      setLoading(true);
-      const res = await getRiderEarnings();
-      setEarnings(res.data);
-    } catch (error) {
-      console.error('Earnings fetch error:', error);
-      Alert.alert('Error', 'Failed to load earnings');
+      setError('');
+      const [earningsRes, txRes, payoutRes] = await Promise.all([
+        getRiderEarnings(),
+        getRiderWalletTransactions({ limit: 50 }).catch(() => null),
+        getRiderPayouts({ limit: 25 }).catch(() => null),
+      ]);
+      const data = earningsRes?.data || {};
+      setEarnings(data);
+      setTransactions(
+        txRes?.data?.transactions || data.recentTransactions || [],
+      );
+      setPayouts(payoutRes?.data?.payouts || data.recentPayouts || []);
+    } catch (err) {
+      setError(
+        err?.response?.data?.message || 'Unable to load earnings right now.',
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -86,1023 +102,518 @@ export default function RiderEarningsScreen({ navigation }) {
   }, []);
 
   useEffect(() => {
-    fetchEarnings();
-  }, [fetchEarnings]);
+    loadData();
+  }, [loadData]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchEarnings();
+    loadData();
   };
 
-  const handleCashDeposit = async () => {
-    const amountPaise = parseAmountPaise(depositAmount);
-    if (!amountPaise) {
-      Alert.alert('Invalid amount', 'Enter a deposit amount with up to two decimals.');
-      return;
+  const chartData = useMemo(() => {
+    const history = Array.isArray(earnings?.earningsHistory)
+      ? earnings.earningsHistory
+      : [];
+    const buckets = new Map();
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-IN', { weekday: 'short' }).slice(0, 3);
+      buckets.set(key, { label, value: 0, highlight: i === 0 });
     }
-    if (amountPaise > (earnings?.cash?.availableForDepositPaise || 0)) {
-      Alert.alert('Amount unavailable', 'The deposit exceeds collected COD cash available.');
-      return;
-    }
-    const idempotencyKey =
-      depositRequestKey ||
-      `rider-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-    setDepositRequestKey(idempotencyKey);
+    history.forEach(item => {
+      if (item.status === 'reversed' || !item.earnedAt) return;
+      const key = new Date(item.earnedAt).toISOString().slice(0, 10);
+      if (buckets.has(key)) {
+        buckets.get(key).value += Number(item.amount || 0);
+      }
+    });
+    return Array.from(buckets.values());
+  }, [earnings]);
+
+  const handleRequestWithdrawal = async () => {
     try {
-      setDepositLoading(true);
-      const response = await createRiderCashSettlementPaymentOrder({
-        amountPaise,
+      setBusy(true);
+      const res = await requestWithdrawal({});
+      Alert.alert(
+        'Payout Requested',
+        res?.message || 'Your withdrawal request has been submitted for admin approval.',
+      );
+      loadData();
+    } catch (err) {
+      Alert.alert(
+        'Cannot Request Payout',
+        err?.response?.data?.message || err.message || 'Please try again later.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSettleCodOnline = async () => {
+    const availablePaise = Number(earnings?.cash?.availableForDepositPaise || 0);
+    if (availablePaise <= 0) {
+      Alert.alert('Nothing Due', 'You have no pending COD cash to deposit.');
+      return;
+    }
+    try {
+      setBusy(true);
+      const idempotencyKey = `cod_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const orderRes = await createRiderCashSettlementPaymentOrder({
+        amountPaise: availablePaise,
         idempotencyKey,
       });
-      const payment = response?.data?.payment;
-      const remittanceId = response?.data?.remittance?._id;
-      if (
-        !payment?.keyId ||
-        !payment?.razorpayOrderId ||
-        !remittanceId ||
-        !Number.isSafeInteger(Number(payment.amount))
-      ) {
-        throw new Error('The server returned incomplete COD payment details');
+      const payment = orderRes?.data?.payment;
+      const remittance = orderRes?.data?.remittance;
+      if (!payment?.keyId || !payment?.razorpayOrderId || !remittance?._id) {
+        throw new Error('Payment gateway order could not be created.');
       }
-      const result = await RazorpayCheckout.open({
+      const razorpayResponse = await RazorpayCheckout.open({
         key: payment.keyId,
-        order_id: payment.razorpayOrderId,
-        amount: Number(payment.amount),
+        amount: payment.amount,
         currency: payment.currency || 'INR',
+        order_id: payment.razorpayOrderId,
         name: 'FoodMitra',
-        description: 'Rider COD settlement',
-        theme: { color: COLORS.primary },
+        description: 'COD Cash Settlement',
+        theme: { color: C.primary },
       });
-      await verifyRiderCashSettlementPayment(remittanceId, {
-        razorpayOrderId: result.razorpay_order_id,
-        razorpayPaymentId: result.razorpay_payment_id,
-        razorpaySignature: result.razorpay_signature,
+      await verifyRiderCashSettlementPayment(remittance._id, {
+        razorpayOrderId: razorpayResponse.razorpay_order_id,
+        razorpayPaymentId: razorpayResponse.razorpay_payment_id,
+        razorpaySignature: razorpayResponse.razorpay_signature,
       });
-      Alert.alert('Settlement paid', 'Your COD payment has been verified.');
-      setShowDepositModal(false);
-      setDepositAmount('');
-      setDepositRequestKey('');
-      await fetchEarnings();
-    } catch (error) {
-      const paymentError =
-        typeof error === 'object' && error !== null ? error : {};
-      const cancelled =
-        paymentError.code === 2 ||
-        /cancelled|closed/i.test(
-          paymentError.description || paymentError.message || '',
+      Alert.alert('COD Settled', 'Your COD settlement payment has been verified.');
+      loadData();
+    } catch (err) {
+      if (err?.code !== 2) {
+        Alert.alert(
+          'Settlement Failed',
+          err?.response?.data?.message || err?.description || err.message || 'Unable to settle COD cash.',
         );
-      if (!cancelled) setDepositRequestKey('');
-      Alert.alert(
-        cancelled ? 'Payment not completed' : 'Settlement not confirmed',
-        cancelled
-          ? 'You can try the same COD settlement again.'
-          : error.response?.data?.message ||
-              paymentError.description ||
-              paymentError.message ||
-              'Could not verify the COD payment. Refresh to check the latest status.',
-      );
-      if (!cancelled) {
-        await fetchEarnings();
       }
     } finally {
-      setDepositLoading(false);
+      setBusy(false);
     }
   };
 
-  const handleWithdraw = async () => {
-    const amount = parseFloat(withdrawAmount);
-    if (!amount || amount <= 0) {
-      Alert.alert('Error', 'Please enter a valid amount');
-      return;
-    }
-    if (amount > (earnings?.availableBalance || 0)) {
-      Alert.alert('Error', 'Insufficient balance');
-      return;
-    }
-    try {
-      setWithdrawLoading(true);
-      await requestWithdrawal({ amount });
-      Alert.alert('Success', 'Withdrawal request submitted successfully!');
-      setShowWithdrawModal(false);
-      setWithdrawAmount('');
-      fetchEarnings();
-    } catch (error) {
-      Alert.alert(
-        'Error',
-        error.response?.data?.message || 'Failed to request withdrawal',
-      );
-    } finally {
-      setWithdrawLoading(false);
-    }
-  };
-
-  const selectQuickAmount = val => {
-    if (val === 'MAX') {
-      setWithdrawAmount(String(earnings?.availableBalance || 0));
-    } else {
-      setWithdrawAmount(String(val));
-    }
-  };
-
-  if (loading && !refreshing) {
-    return (
-      <SafeAreaView style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
-      </SafeAreaView>
-    );
-  }
+  const rates = earnings?.earningRateConfig || {};
+  const cash = earnings?.cash || {};
+  const outstandingRupees = Number(cash.availableForDepositPaise || 0) / 100;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
-      <ScrollView
-        style={styles.container}
-        showsVerticalScrollIndicator={false}
+    <RiderPage
+      navigation={navigation}
+      title="Earnings & Wallet"
+      subtitle="Live income, ledger & weekly settlements"
+    >
+      {/* Segment Tabs */}
+      <View style={styles.tabBar}>
+        {TABS.map(tab => {
+          const selected = activeTab === tab.key;
+          return (
+            <Pressable
+              key={tab.key}
+              onPress={() => setActiveTab(tab.key)}
+              style={[styles.tabItem, selected && styles.tabItemActive]}
+            >
+              <Ionicons
+                name={tab.icon}
+                size={15}
+                color={selected ? C.surface : C.muted}
+              />
+              <Text style={[styles.tabLabel, selected && styles.tabLabelActive]}>
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <RiderScroll
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={COLORS.primary}
+            tintColor={C.primary}
+            colors={[C.primary]}
           />
         }
       >
-        {/* Navigation Bar */}
-        <View style={styles.headerRow}>
-          <Pressable
-            onPress={() => navigation.goBack()}
-            style={styles.backButton}
-          >
-            <Ionicons name="arrow-back" size={22} color={COLORS.title} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Earnings Dashboard</Text>
-          <View style={{ width: 40 }} />
-        </View>
-
-        {/* Main Wallet Card */}
-        <LinearGradient
-          colors={['#1E293B', '#0F172A']}
-          style={styles.walletCard}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-        >
-          <View style={styles.walletTopRow}>
-            <View style={styles.walletLabelBadge}>
-              <Ionicons
-                name="wallet-outline"
-                size={14}
-                color={COLORS.primary}
-              />
-              <Text style={styles.walletLabelText}>TOTAL EARNINGS</Text>
-            </View>
-            <Ionicons name="sparkles" size={20} color="#F59E0B" />
-          </View>
-
-          <Text style={styles.balanceValue}>₹{earnings?.total || 0}</Text>
-
-          <View style={styles.divider} />
-
-          <View style={styles.walletBottomRow}>
-            <View>
-              <Text style={styles.availBalanceLabel}>Available Balance</Text>
-              <Text style={styles.availBalanceValue}>
-                ₹{earnings?.availableBalance || 0}
-              </Text>
-            </View>
-
-            <Pressable
-              style={[
-                styles.withdrawBtn,
-                !earnings?.availableBalance && styles.disabledWithdrawBtn,
-              ]}
-              onPress={() => setShowWithdrawModal(true)}
-              disabled={!earnings?.availableBalance}
+        {loading ? (
+          <RiderState
+            icon="wallet-outline"
+            title="Loading earnings..."
+            subtitle="Fetching your live wallet balance, orders, and settlements."
+          />
+        ) : error ? (
+          <RiderState
+            icon="cloud-offline-outline"
+            title="Unable to load earnings"
+            subtitle={error}
+            actionLabel="Retry"
+            onAction={loadData}
+          />
+        ) : activeTab === 'overview' ? (
+          <>
+            {/* Hero Wallet Card */}
+            <LinearGradient
+              colors={[C.primary, C.primaryDark]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.heroCard}
             >
-              <LinearGradient
-                colors={
-                  earnings?.availableBalance
-                    ? [COLORS.primary, COLORS.primaryDark]
-                    : ['#64748B', '#475569']
-                }
-                style={styles.withdrawGradient}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-              >
-                <Text style={styles.withdrawBtnText}>Withdraw</Text>
-                <Ionicons name="arrow-forward" size={16} color="#FFF" />
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </LinearGradient>
-
-        {/* Earnings Stats Row */}
-        <Text style={styles.sectionTitle}>Overview</Text>
-        <View style={styles.statsRow}>
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBg, { backgroundColor: '#E0F2FE' }]}>
-              <Ionicons name="today-outline" size={18} color="#0284C7" />
-            </View>
-            <Text style={styles.statValue}>₹{earnings?.today || 0}</Text>
-            <Text style={styles.statLabel}>Today</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBg, { backgroundColor: '#EDE9FE' }]}>
-              <Ionicons name="calendar-outline" size={18} color="#7C3AED" />
-            </View>
-            <Text style={styles.statValue}>₹{earnings?.week || earnings?.thisWeek || 0}</Text>
-            <Text style={styles.statLabel}>This Week</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <View style={[styles.statIconBg, { backgroundColor: '#DCFCE7' }]}>
-              <Ionicons name="stats-chart-outline" size={18} color="#16A34A" />
-            </View>
-            <Text style={styles.statValue}>{earnings?.deliveries || 0}</Text>
-            <Text style={styles.statLabel}>Deliveries</Text>
-          </View>
-        </View>
-
-        <View style={styles.codSection}>
-          <View style={styles.historyHeaderRow}>
-            <View style={styles.codHeaderCopy}>
-              <Text style={styles.historyTitle}>COD cash ledger</Text>
-              <Text style={styles.codSubtext}>
-                Settle collected COD online. Balances clear after provider
-                confirmation.
+              <Text style={styles.heroEyebrow}>AVAILABLE WALLET BALANCE</Text>
+              <Text style={styles.heroValue}>
+                {formatInr(earnings?.availableWalletBalance ?? earnings?.eligible)}
               </Text>
-            </View>
-            <Pressable
-              onPress={() => setShowDepositModal(true)}
-              disabled={!earnings?.cash?.availableForDepositPaise}
-              style={[
-                styles.depositButton,
-                !earnings?.cash?.availableForDepositPaise && styles.disabledBtn,
-              ]}
-            >
-              <Text style={styles.depositButtonText}>Settle COD</Text>
-            </Pressable>
-          </View>
-          <View style={styles.codStatsRow}>
-            <View style={styles.codStatCard}>
-              <Text style={styles.codStatLabel}>Outstanding COD</Text>
-              <Text style={styles.codStatValue}>
-                {formatPaise(earnings?.cash?.outstandingPaise)}
-              </Text>
-            </View>
-            <View style={styles.codStatCard}>
-              <Text style={styles.codStatLabel}>Collected today</Text>
-              <Text style={styles.codStatValue}>
-                {formatPaise(earnings?.cash?.collectedTodayPaise)}
-              </Text>
-            </View>
-            <View style={styles.codStatCard}>
-              <Text style={styles.codStatLabel}>Settlement pending</Text>
-              <Text style={styles.codStatValue}>
-                {formatPaise(earnings?.cash?.remittancePendingPaise)}
-              </Text>
-            </View>
-          </View>
-          {(earnings?.cash?.outstandingPaise || 0) > 0 && (
-            <Text style={styles.codWarning}>
-              New COD-eligible orders are blocked until the outstanding cash is
-              deposited and verified. Prepaid orders remain available.
-            </Text>
-          )}
-          <Text style={styles.codListTitle}>Order-wise COD collections</Text>
-          {earnings?.cashCollections?.length ? (
-            earnings.cashCollections.map(item => (
-              <View key={item._id} style={styles.codCollectionRow}>
-                <View style={styles.historyLeft}>
-                  <View style={styles.codOrderIcon}>
-                    <Ionicons
-                      name="receipt-outline"
-                      size={17}
-                      color={COLORS.primary}
-                    />
-                  </View>
-                  <View>
-                    <Text style={styles.codOrderTitle}>
-                      {item.orderId?.orderNumber ||
-                        String(item.orderId?._id || item.orderId || '').slice(-8) ||
-                        'Order'}
-                    </Text>
-                    <Text style={styles.historyDate}>
-                      {item.collectedAt
-                        ? new Date(item.collectedAt).toLocaleDateString('en-IN')
-                        : 'Collection date unavailable'}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.codAmountBox}>
-                  <Text style={styles.codCollectionAmount}>
-                    {formatPaise(item.amountPaise)}
-                  </Text>
-                  <Text style={styles.codOutstandingText}>
-                    {item.outstandingPaise > 0
-                      ? `${formatPaise(item.outstandingPaise)} outstanding`
-                      : 'Deposited'}
-                  </Text>
-                </View>
-              </View>
-            ))
-          ) : (
-            <Text style={styles.codEmptyText}>No delivered COD collections yet.</Text>
-          )}
-          {earnings?.cashCollectionsPagination?.total > earnings?.cashCollections?.length && (
-            <Text style={styles.codSubtext}>
-              Showing the latest {earnings.cashCollections.length} of{' '}
-              {earnings.cashCollectionsPagination.total} collections.
-            </Text>
-          )}
-          <Text style={styles.codListTitle}>COD settlement history</Text>
-          {earnings?.recentRemittances?.length ? (
-            earnings.recentRemittances.map(item => (
-              <View key={item._id} style={styles.codCollectionRow}>
+              <View style={styles.heroStats}>
                 <View>
-                  <Text style={styles.codOrderTitle}>
-                    {formatPaise(item.amountPaise)} ·{' '}
-                    {item.status === 'confirmed'
-                      ? 'Settled'
-                      : item.settlementMethod === 'razorpay' &&
-                          item.paymentStatus === 'order_created'
-                        ? 'Payment pending'
-                      : item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+                  <Text style={styles.heroMetaLabel}>Pending Payout</Text>
+                  <Text style={styles.heroMetaValue}>
+                    {formatInr(earnings?.pendingPayout)}
                   </Text>
-                  <Text style={styles.historyDate}>
-                    {new Date(item.createdAt).toLocaleDateString('en-IN')}
-                    {item.settlementMethod === 'razorpay'
-                      ? ' · Online via Razorpay'
-                      : item.reference
-                        ? ` · ${item.reference}`
-                        : ''}
+                </View>
+                <View style={styles.heroDivider} />
+                <View>
+                  <Text style={styles.heroMetaLabel}>Paid Out</Text>
+                  <Text style={styles.heroMetaValue}>
+                    {formatInr(earnings?.paidOut)}
                   </Text>
-                  {item.failureReason ? (
-                    <Text style={styles.codRejectedReason}>{item.failureReason}</Text>
-                  ) : null}
                 </View>
-                <Ionicons
-                  name={
-                    item.status === 'confirmed'
-                      ? 'checkmark-circle'
-                      : item.status === 'rejected'
-                        ? 'close-circle'
-                        : 'time-outline'
-                  }
-                  size={20}
-                  color={
-                    item.status === 'confirmed'
-                      ? COLORS.success
-                      : item.status === 'rejected'
-                        ? COLORS.danger
-                        : COLORS.warning
-                  }
-                />
-              </View>
-            ))
-          ) : (
-            <Text style={styles.codEmptyText}>No deposits submitted yet.</Text>
-          )}
-        </View>
-
-        {/* Withdrawal History Section */}
-        <View style={styles.historySection}>
-          <View style={styles.historyHeaderRow}>
-            <Text style={styles.historyTitle}>Withdrawal History</Text>
-            <Ionicons name="time-outline" size={18} color={COLORS.muted} />
-          </View>
-
-          {earnings?.withdrawals?.length > 0 ? (
-            earnings.withdrawals.map(item => {
-              const isCompleted = item.status === 'completed';
-              return (
-                <View key={item._id} style={styles.historyItem}>
-                  <View style={styles.historyLeft}>
-                    <View
-                      style={[
-                        styles.transIconCircle,
-                        {
-                          backgroundColor: isCompleted
-                            ? COLORS.successBg
-                            : COLORS.warningBg,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={
-                          isCompleted ? 'arrow-down-outline' : 'time-outline'
-                        }
-                        size={18}
-                        color={isCompleted ? COLORS.success : COLORS.warning}
-                      />
-                    </View>
-                    <View>
-                      <Text style={styles.historyAmount}>- ₹{item.amount}</Text>
-                      <Text style={styles.historyDate}>
-                        {new Date(item.createdAt).toLocaleDateString('en-IN', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.historyStatusBadge,
-                      {
-                        backgroundColor: isCompleted
-                          ? COLORS.successBg
-                          : COLORS.warningBg,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.historyStatusText,
-                        {
-                          color: isCompleted ? COLORS.success : COLORS.warning,
-                        },
-                      ]}
-                    >
-                      {item.status || 'Pending'}
-                    </Text>
-                  </View>
-                </View>
-              );
-            })
-          ) : (
-            <View style={styles.emptyHistoryState}>
-              <View style={styles.emptyIconCircle}>
-                <Ionicons
-                  name="receipt-outline"
-                  size={32}
-                  color={COLORS.lightMuted}
-                />
-              </View>
-              <Text style={styles.emptyText}>No Withdrawals Yet</Text>
-              <Text style={styles.emptySubtext}>
-                Your payout history and transfer logs will show up here.
-              </Text>
-            </View>
-          )}
-        </View>
-
-        <View style={{ height: 40 }} />
-      </ScrollView>
-
-      {/* Withdrawal Bottom Sheet Modal */}
-      <Modal visible={showWithdrawModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.bottomSheetContent}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Withdraw Funds</Text>
-                <Text style={styles.modalSubTitle}>
-                  Transfer directly to your linked bank account
-                </Text>
               </View>
               <Pressable
-                onPress={() => setShowWithdrawModal(false)}
-                style={styles.modalCloseBtn}
+                disabled={busy}
+                onPress={handleRequestWithdrawal}
+                style={({ pressed }) => [
+                  styles.heroButton,
+                  pressed && { opacity: 0.9 },
+                  busy && { opacity: 0.65 },
+                ]}
               >
-                <Ionicons name="close" size={20} color={COLORS.title} />
-              </Pressable>
-            </View>
-
-            <View style={styles.availCard}>
-              <Text style={styles.availCardLabel}>Available for Transfer</Text>
-              <Text style={styles.availCardAmount}>
-                ₹{earnings?.availableBalance || 0}
-              </Text>
-            </View>
-
-            {/* Amount Input */}
-            <View style={styles.inputContainer}>
-              <Text style={styles.currencyPrefix}>₹</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="0"
-                placeholderTextColor={COLORS.lightMuted}
-                keyboardType="numeric"
-                value={withdrawAmount}
-                onChangeText={setWithdrawAmount}
-              />
-            </View>
-
-            {/* Quick Chips */}
-            <View style={styles.quickChipsRow}>
-              {[500, 1000, 2000, 'MAX'].map(chip => (
-                <Pressable
-                  key={chip}
-                  style={styles.chipBtn}
-                  onPress={() => selectQuickAmount(chip)}
-                >
-                  <Text style={styles.chipText}>
-                    {chip === 'MAX' ? 'MAX' : `+₹${chip}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            {/* Submit Action */}
-            <Pressable
-              style={[
-                styles.modalWithdrawBtn,
-                withdrawLoading && styles.disabledBtn,
-              ]}
-              onPress={handleWithdraw}
-              disabled={withdrawLoading}
-            >
-              <LinearGradient
-                colors={[COLORS.primary, COLORS.primaryDark]}
-                style={styles.modalGradientBtn}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-              >
-                {withdrawLoading ? (
-                  <ActivityIndicator color="#FFF" />
+                {busy ? (
+                  <ActivityIndicator size="small" color={C.primaryDark} />
                 ) : (
                   <>
-                    <Text style={styles.modalWithdrawText}>Request Payout</Text>
-                    <Ionicons name="checkmark-circle" size={20} color="#FFF" />
+                    <Ionicons name="arrow-up-circle-outline" size={18} color={C.primaryDark} />
+                    <Text style={styles.heroButtonText}>Request Payout</Text>
                   </>
                 )}
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-      <Modal visible={showDepositModal} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.bottomSheetContent}>
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Settle collected COD</Text>
-                <Text style={styles.modalSubTitle}>
-                  Pay securely online. Your COD balance clears after payment
-                  confirmation.
+              </Pressable>
+            </LinearGradient>
+
+            {/* Period Stats Grid */}
+            <View style={styles.grid}>
+              <RiderStatTile
+                label="Today"
+                value={formatInr(earnings?.today)}
+                icon="sunny-outline"
+                tone="primary"
+              />
+              <RiderStatTile
+                label="This Week"
+                value={formatInr(earnings?.week)}
+                icon="calendar-outline"
+                tone="info"
+              />
+              <RiderStatTile
+                label="This Month"
+                value={formatInr(earnings?.month)}
+                icon="trending-up-outline"
+                tone="success"
+              />
+              <RiderStatTile
+                label="Total Earned"
+                value={formatInr(earnings?.total)}
+                icon="trophy-outline"
+                tone="warning"
+              />
+            </View>
+
+            {/* Last 7 Days Chart */}
+            <RiderSectionTitle title="Last 7 Days" />
+            <RiderCard>
+              <RiderBarChart data={chartData} height={96} />
+            </RiderCard>
+
+            {/* Breakdown */}
+            <RiderSectionTitle title="Earnings Breakdown" />
+            <RiderCard style={styles.breakdownCard}>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Completed Deliveries</Text>
+                <Text style={styles.kvValue}>
+                  {earnings?.deliveries || 0} ({earnings?.todayDeliveries || 0} today)
                 </Text>
               </View>
-              <Pressable
-                onPress={() => setShowDepositModal(false)}
-                style={styles.modalCloseBtn}
-              >
-                <Ionicons name="close" size={20} color={COLORS.title} />
-              </Pressable>
-            </View>
-            <View style={styles.availCard}>
-              <Text style={styles.availCardLabel}>Available to settle</Text>
-              <Text style={styles.availCardAmount}>
-                {formatPaise(earnings?.cash?.availableForDepositPaise)}
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Online Payment Earnings</Text>
+                <Text style={styles.kvValue}>{formatInr(earnings?.onlineEarnings)}</Text>
+              </View>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>COD Delivery Earnings</Text>
+                <Text style={styles.kvValue}>{formatInr(earnings?.codEarnings)}</Text>
+              </View>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Bonuses & Incentives</Text>
+                <Text style={[styles.kvValue, { color: C.success }]}>
+                  +{formatInr(earnings?.incentives)}
+                </Text>
+              </View>
+              {Number(earnings?.penalties || 0) !== 0 && (
+                <View style={styles.kvRow}>
+                  <Text style={styles.kvLabel}>Penalties / Adjustments</Text>
+                  <Text style={[styles.kvValue, { color: C.danger }]}>
+                    {formatInr(earnings?.penalties)}
+                  </Text>
+                </View>
+              )}
+            </RiderCard>
+
+            {/* Rate Card */}
+            <RiderSectionTitle title="Configured Earning Rates" />
+            <RiderCard style={styles.breakdownCard}>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Base per delivery</Text>
+                <Text style={styles.kvValue}>{formatInr(rates.baseRupees)}</Text>
+              </View>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Per KM (vendor → customer)</Text>
+                <Text style={styles.kvValue}>{formatInr(rates.perKmRupees)}/km</Text>
+              </View>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Minimum per delivery</Text>
+                <Text style={styles.kvValue}>{formatInr(rates.minimumRupees)}</Text>
+              </View>
+              <View style={styles.kvRow}>
+                <Text style={styles.kvLabel}>Minimum payout threshold</Text>
+                <Text style={styles.kvValue}>{formatInr(rates.payoutMinimumRupees)}</Text>
+              </View>
+            </RiderCard>
+          </>
+        ) : activeTab === 'wallet' ? (
+          <>
+            <RiderSectionTitle title="Wallet Transactions" />
+            {transactions.length === 0 ? (
+              <RiderState
+                icon="swap-vertical-outline"
+                title="No transactions yet"
+                subtitle="Your delivery credits, bonuses, penalties, and payouts will appear here."
+                compact
+              />
+            ) : (
+              <View style={styles.list}>
+                {transactions.map(tx => {
+                  const isCredit = tx.direction === 'credit';
+                  return (
+                    <RiderCard key={tx._id} style={styles.listCard}>
+                      <View style={styles.txRow}>
+                        <View
+                          style={[
+                            styles.txIcon,
+                            { backgroundColor: isCredit ? C.successSoft : C.dangerSoft },
+                          ]}
+                        >
+                          <Ionicons
+                            name={isCredit ? 'arrow-down-outline' : 'arrow-up-outline'}
+                            size={18}
+                            color={isCredit ? C.success : C.danger}
+                          />
+                        </View>
+                        <View style={styles.txCopy}>
+                          <Text style={styles.txTitle} numberOfLines={1}>
+                            {tx.description || tx.type?.replace(/_/g, ' ')}
+                          </Text>
+                          <Text style={styles.txSub}>
+                            {tx.referenceId} • {formatDate(tx.createdAt)}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.txAmount,
+                            { color: isCredit ? C.success : C.danger },
+                          ]}
+                        >
+                          {isCredit ? '+' : '-'}
+                          {formatInr(tx.amount)}
+                        </Text>
+                      </View>
+                    </RiderCard>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        ) : activeTab === 'payouts' ? (
+          <>
+            <RiderSectionTitle title="Weekly Settlements" />
+            {payouts.length === 0 ? (
+              <RiderState
+                icon="cash-outline"
+                title="No payouts yet"
+                subtitle="Completed weekly settlements and payout requests will appear here."
+                compact
+              />
+            ) : (
+              <View style={styles.list}>
+                {payouts.map(payout => (
+                  <RiderCard key={payout._id} style={styles.listCard}>
+                    <View style={styles.payoutTop}>
+                      <View>
+                        <Text style={styles.txTitle}>
+                          {formatInr(payout.netPayable)}
+                        </Text>
+                        <Text style={styles.txSub}>
+                          {payout.referenceId || String(payout._id).slice(-8).toUpperCase()}
+                        </Text>
+                      </View>
+                      <RiderPill
+                        label={payout.status}
+                        tone={PAYOUT_TONE[payout.status] || 'neutral'}
+                      />
+                    </View>
+                    <View style={styles.payoutMeta}>
+                      <Text style={styles.txSub}>
+                        {formatDate(payout.periodStart)} – {formatDate(payout.periodEnd)}
+                      </Text>
+                      {!!payout.paymentReference && (
+                        <Text style={styles.txSub}>UTR: {payout.paymentReference}</Text>
+                      )}
+                    </View>
+                  </RiderCard>
+                ))}
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            <RiderCard style={styles.codHero}>
+              <Text style={styles.codLabel}>COD CASH DUE TO PLATFORM</Text>
+              <Text style={styles.codAmount}>{formatInr(outstandingRupees)}</Text>
+              <Text style={styles.codSub}>
+                Collected today: {formatInr(Number(cash.collectedTodayPaise || 0) / 100)}
               </Text>
-            </View>
-            <TextInput
-              style={styles.depositInput}
-              placeholder="Amount in rupees"
-              placeholderTextColor={COLORS.lightMuted}
-              keyboardType="decimal-pad"
-              value={depositAmount}
-              editable={!depositLoading}
-              onChangeText={value => {
-                setDepositAmount(value);
-                setDepositRequestKey('');
-              }}
-            />
-            <Pressable
-              style={[styles.modalWithdrawBtn, depositLoading && styles.disabledBtn]}
-              onPress={handleCashDeposit}
-              disabled={depositLoading}
-            >
-              <LinearGradient
-                colors={[COLORS.primary, COLORS.primaryDark]}
-                style={styles.modalGradientBtn}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-              >
-                {depositLoading ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.modalWithdrawText}>Pay securely</Text>
-                )}
-              </LinearGradient>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-    </SafeAreaView>
+              {outstandingRupees > 0 && (
+                <Pressable
+                  disabled={busy}
+                  onPress={handleSettleCodOnline}
+                  style={styles.codButton}
+                >
+                  <Text style={styles.codButtonText}>
+                    {busy ? 'Processing…' : 'Settle COD Online'}
+                  </Text>
+                </Pressable>
+              )}
+            </RiderCard>
+
+            <RiderSectionTitle title="COD Collections" />
+            {(earnings?.cashCollections || []).length === 0 ? (
+              <RiderState
+                icon="receipt-outline"
+                title="No COD collections"
+                subtitle="Cash-on-delivery orders you complete will be listed here."
+                compact
+              />
+            ) : (
+              <View style={styles.list}>
+                {earnings.cashCollections.map(col => (
+                  <RiderCard key={col._id} style={styles.listCard}>
+                    <View style={styles.txRow}>
+                      <View style={styles.txCopy}>
+                        <Text style={styles.txTitle}>
+                          Order #{col.orderId?.orderNumber || String(col.orderId || '').slice(-6)}
+                        </Text>
+                        <Text style={styles.txSub}>{formatDate(col.collectedAt)}</Text>
+                      </View>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <Text style={styles.txAmount}>
+                          {formatInr(Number(col.amountPaise || 0) / 100)}
+                        </Text>
+                        <RiderPill
+                          label={col.status}
+                          tone={col.status === 'remitted' ? 'success' : 'warning'}
+                        />
+                      </View>
+                    </View>
+                  </RiderCard>
+                ))}
+              </View>
+            )}
+          </>
+        )}
+      </RiderScroll>
+    </RiderPage>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: COLORS.background },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-  },
-  container: { flex: 1, paddingHorizontal: 18, paddingTop: 8 },
-
-  /* Header */
-  headerRow: {
+  tabBar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: COLORS.white,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
-
-  /* Wallet Card */
-  walletCard: {
-    borderRadius: 24,
-    padding: 20,
-    marginBottom: 20,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  walletTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  walletLabelBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  walletLabelText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFF',
-    letterSpacing: 0.5,
-  },
-  balanceValue: {
-    fontSize: 38,
-    fontWeight: '900',
-    color: '#FFF',
-    marginTop: 12,
-    letterSpacing: -0.5,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    marginVertical: 16,
-  },
-  walletBottomRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  availBalanceLabel: {
-    fontSize: 12,
-    color: COLORS.lightMuted,
-    fontWeight: '600',
-  },
-  availBalanceValue: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#FFF',
-    marginTop: 2,
-  },
-  withdrawBtn: {
-    borderRadius: 14,
-    overflow: 'hidden',
-  },
-  disabledWithdrawBtn: {
-    opacity: 0.6,
-  },
-  withdrawGradient: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-  },
-  withdrawBtnText: {
-    color: '#FFF',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-
-  /* Stats Section */
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.title,
+    marginHorizontal: 16,
     marginBottom: 12,
+    padding: 4,
+    backgroundColor: C.canvas,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: C.border,
   },
-  statsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginBottom: 24,
-  },
-  statCard: {
+  tabItem: {
     flex: 1,
-    backgroundColor: COLORS.white,
-    borderRadius: 18,
-    padding: 14,
-    alignItems: 'flex-start',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  statIconBg: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  statValue: { fontSize: 18, fontWeight: '900', color: COLORS.title },
-  statLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.muted,
-    marginTop: 2,
-  },
-
-  codSection: {
-    backgroundColor: COLORS.white,
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 24,
-  },
-  codSubtext: { color: COLORS.muted, fontSize: 11, marginTop: 4 },
-  depositButton: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    flexShrink: 0,
-  },
-  codHeaderCopy: { flex: 1, minWidth: 0 },
-  depositButtonText: { color: COLORS.white, fontSize: 11, fontWeight: '800' },
-  codStatsRow: { flexDirection: 'row', gap: 8, marginVertical: 16 },
-  codStatCard: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
-    padding: 10,
-    minHeight: 72,
-  },
-  codStatLabel: { color: COLORS.muted, fontSize: 10, fontWeight: '700' },
-  codStatValue: { color: COLORS.title, fontSize: 14, fontWeight: '900', marginTop: 8 },
-  codWarning: {
-    backgroundColor: COLORS.warningBg,
-    color: '#92400E',
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 11,
-    lineHeight: 16,
-    marginBottom: 14,
-  },
-  codListTitle: {
-    color: COLORS.title,
-    fontSize: 13,
-    fontWeight: '800',
-    marginTop: 12,
-    marginBottom: 5,
-  },
-  codCollectionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  codOrderIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  codOrderTitle: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
-  codAmountBox: { alignItems: 'flex-end' },
-  codCollectionAmount: { color: COLORS.title, fontSize: 12, fontWeight: '800' },
-  codOutstandingText: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
-  codEmptyText: { color: COLORS.muted, fontSize: 11, paddingVertical: 12 },
-  codRejectedReason: { color: COLORS.danger, fontSize: 10, marginTop: 3 },
-  depositInput: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 13,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: COLORS.title,
-    fontSize: 14,
-    marginBottom: 10,
-  },
-  depositNotesInput: { minHeight: 72, textAlignVertical: 'top' },
-
-  /* History Section */
-  historySection: {
-    backgroundColor: COLORS.white,
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  historyHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  historyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
-  historyItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  historyLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  transIconCircle: {
-    width: 38,
     height: 38,
     borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
   },
-  historyAmount: { fontSize: 15, fontWeight: '800', color: COLORS.title },
-  historyDate: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
-  historyStatusBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  historyStatusText: {
-    fontSize: 11,
-    fontWeight: '800',
-    textTransform: 'capitalize',
-  },
-
-  /* Empty History */
-  emptyHistoryState: {
-    alignItems: 'center',
-    paddingVertical: 30,
-  },
-  emptyIconCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#F8FAFC',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-  emptyText: { fontSize: 15, fontWeight: '800', color: COLORS.title },
-  emptySubtext: {
-    fontSize: 12,
-    color: COLORS.muted,
-    textAlign: 'center',
-    marginTop: 4,
-  },
-
-  /* Modal Bottom Sheet */
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
-    justifyContent: 'flex-end',
-  },
-  bottomSheetContent: {
-    backgroundColor: COLORS.white,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    padding: 20,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 20,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-  },
-  modalTitle: { fontSize: 20, fontWeight: '900', color: COLORS.title },
-  modalSubTitle: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
-  modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  availCard: {
-    backgroundColor: COLORS.primaryLight,
-    padding: 14,
-    borderRadius: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  availCardLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primaryDark,
-  },
-  availCardAmount: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: COLORS.primaryDark,
-  },
-
-  /* Input */
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: COLORS.primary,
-    borderRadius: 18,
-    paddingHorizontal: 16,
-    backgroundColor: '#FFF',
-    marginBottom: 12,
-    height: 56,
-  },
-  currencyPrefix: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: COLORS.title,
-    marginRight: 8,
-  },
-  input: {
-    flex: 1,
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.title,
-  },
-
-  /* Chips */
-  quickChipsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 20,
-  },
-  chipBtn: {
-    flex: 1,
-    backgroundColor: '#F1F5F9',
-    paddingVertical: 8,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  chipText: { fontSize: 12, fontWeight: '800', color: COLORS.text },
-
-  /* Modal Action Button */
-  modalWithdrawBtn: {
-    borderRadius: 18,
-    overflow: 'hidden',
-  },
-  modalGradientBtn: {
-    height: 52,
+  tabItemActive: { backgroundColor: C.primary },
+  tabLabel: { color: C.muted, fontSize: 11, fontWeight: '800' },
+  tabLabelActive: { color: C.surface },
+  heroCard: { borderRadius: 24, padding: 20, marginBottom: 14 },
+  heroEyebrow: { color: 'rgba(255,255,255,0.82)', fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
+  heroValue: { color: '#FFFFFF', fontSize: 34, fontWeight: '900', marginTop: 4, letterSpacing: -0.6 },
+  heroStats: { flexDirection: 'row', alignItems: 'center', marginTop: 16, gap: 18 },
+  heroDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.28)' },
+  heroMetaLabel: { color: 'rgba(255,255,255,0.78)', fontSize: 11, fontWeight: '700' },
+  heroMetaValue: { color: '#FFFFFF', fontSize: 16, fontWeight: '900', marginTop: 2 },
+  heroButton: {
+    marginTop: 18,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  disabledBtn: { opacity: 0.6 },
-  modalWithdrawText: { color: '#FFF', fontSize: 16, fontWeight: '800' },
+  heroButtonText: { color: C.primaryDark, fontSize: 14, fontWeight: '900' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  breakdownCard: { gap: 12 },
+  kvRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  kvLabel: { color: C.muted, fontSize: 13, fontWeight: '700' },
+  kvValue: { color: C.title, fontSize: 14, fontWeight: '900' },
+  list: { gap: 10 },
+  listCard: { padding: 14 },
+  txRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  txIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  txCopy: { flex: 1 },
+  txTitle: { color: C.title, fontSize: 14, fontWeight: '800' },
+  txSub: { color: C.muted, fontSize: 11, fontWeight: '600', marginTop: 2 },
+  txAmount: { color: C.title, fontSize: 15, fontWeight: '900' },
+  payoutTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  payoutMeta: { marginTop: 8, flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 },
+  codHero: { alignItems: 'center', paddingVertical: 22, marginBottom: 8 },
+  codLabel: { color: C.muted, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
+  codAmount: { color: C.title, fontSize: 32, fontWeight: '900', marginTop: 4 },
+  codSub: { color: C.text, fontSize: 13, fontWeight: '600', marginTop: 4 },
+  codButton: {
+    marginTop: 16,
+    height: 44,
+    paddingHorizontal: 22,
+    borderRadius: 13,
+    backgroundColor: C.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  codButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
 });

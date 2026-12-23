@@ -16,6 +16,12 @@ import {
   storeDevelopmentDeliveryOtp,
 } from "../utils/developmentOtp.js";
 import {
+  DELIVERY_OTP_MAX_ATTEMPTS,
+  deliveryOtpMatches,
+  isValidDeliveryOtp,
+  issueCustomerDeliveryOtp,
+} from "../services/deliveryOtpService.js";
+import {
   calculateRiderEarningPaise,
   calculateOrderFinancialSnapshot,
   getFinancialSettingsAt,
@@ -1241,15 +1247,9 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Order must be preparing before marking ready");
   }
 
-  // ─── Generate Delivery OTP ──────────────────────────────
-  const otp = String(crypto.randomInt(100000, 1000000));
-  const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
-  const otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
-  order.deliveryOTP = hashedOtp;
-  order.deliveryOTPExpires = otpExpiresAt;
-
-  // ... बाकी code वैसा ही रहेगा (status update, rider assignment, etc.)
+  // ─── Transition order & issue customer delivery OTP ──────
   await order.updateOrderStatus("ready_for_pickup");
+  const otpResult = await issueCustomerDeliveryOtp(order);
 
   const vendor = await Vendor.findById(vendorId);
   let assignedRider = null;
@@ -1273,17 +1273,25 @@ export const vendorMarkReady = asyncHandler(async (req, res) => {
     }
   }
 
-  if (!order.parentOrderId) await order.save();
-  storeDevelopmentDeliveryOtp(order._id, otp, otpExpiresAt);
   emitOrderUpdate(req, order);
+  const io = req.app?.get?.("io");
   if (assignedRider) {
     emitRiderAssignment(req, order, assignedRider);
+  } else if (io && order.status === "ready_for_pickup") {
+    io.to("role:rider").emit("order:available", {
+      orderId: order._id,
+      orderNumber: order.orderNumber,
+      vendor: order.vendor,
+    });
   }
 
   res.status(200).json({
     success: true,
     message: "Order is ready for pickup",
-    data: { order },
+    data: {
+      order,
+      deliveryOtpStatus: otpResult.deliveryStatus,
+    },
   });
 });
 // ─── 8. VENDOR: GET ORDER DETAILS ──────────────────────────
@@ -1430,6 +1438,7 @@ export const getNearbyOrders = asyncHandler(async (req, res) => {
   const orders = await Order.find({
     status: "ready_for_pickup",
     rider: null,
+    "rejectedRiders.rider": { $ne: riderId },
   }).lean();
   const vendorIds = orders
     .filter((order) => order.vendorType !== "tiffinHouse")
@@ -1490,7 +1499,13 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Order is not ready for pickup");
   }
   if (order.rider) {
-    throw new ApiError(400, "Rider already assigned");
+    throw new ApiError(409, "Order was already accepted by another rider");
+  }
+  const alreadyExcluded = (order.rejectedRiders || []).some(
+    (entry) => String(entry.rider) === String(riderId),
+  );
+  if (alreadyExcluded) {
+    throw new ApiError(403, "You previously declined or cancelled this order");
   }
 
   const vendor =
@@ -1528,6 +1543,7 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
   } catch (error) {
     throw new ApiError(409, error.message);
   }
+  const now = new Date();
   const assignedOrder = order.parentOrderId
     ? await transitionParentedSubOrder({
         orderId: order._id,
@@ -1536,16 +1552,29 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
         status: "rider_assigned",
         update: {
           rider: riderId,
-          "timeline.riderAssignedAt": new Date(),
+          "timeline.riderAssignedAt": now,
         },
       })
     : await Order.findOneAndUpdate(
-        { _id: order._id, status: "ready_for_pickup", rider: null },
+        {
+          _id: order._id,
+          status: "ready_for_pickup",
+          rider: null,
+          "rejectedRiders.rider": { $ne: riderId },
+        },
         {
           $set: {
             rider: riderId,
             status: "rider_assigned",
-            "timeline.riderAssignedAt": new Date(),
+            "timeline.riderAssignedAt": now,
+          },
+          $push: {
+            assignmentHistory: {
+              rider: riderId,
+              action: "accepted",
+              previousStatus: "ready_for_pickup",
+              timestamp: now,
+            },
           },
         },
         { returnDocument: "after", runValidators: true },
@@ -1557,6 +1586,26 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
     throw new ApiError(409, "Order was assigned to another rider");
   }
   order = assignedOrder;
+
+  if (order.parentOrderId) {
+    await Order.updateOne(
+      { _id: order._id },
+      {
+        $push: {
+          assignmentHistory: {
+            rider: riderId,
+            action: "accepted",
+            previousStatus: "ready_for_pickup",
+            timestamp: now,
+          },
+        },
+      },
+    );
+  }
+
+  await Rider.findByIdAndUpdate(riderId, {
+    $set: { isAvailable: false, currentOrder: order._id },
+  });
 
   const delivery = new Delivery({
     orderId: order._id,
@@ -1573,6 +1622,14 @@ export const riderAcceptOrder = asyncHandler(async (req, res) => {
 
   emitOrderUpdate(req, order);
   emitRiderAssignment(req, order, rider);
+  const io = req.app?.get?.("io");
+  if (io) {
+    io.to("role:rider").emit("order:taken", {
+      orderId: String(order._id),
+      acceptedByRiderId: String(riderId),
+      status: "rider_assigned",
+    });
+  }
 
   res.json({
     success: true,
@@ -1612,14 +1669,12 @@ export const riderUpdateOrder = asyncHandler(async (req, res) => {
       `Invalid transition from ${order.status} to ${status}`,
     );
   }
-  if (
-    status === "delivered" &&
-    order.payment?.method === "cash" &&
-    order.otpVerified !== true
-  ) {
+  if (status === "delivered" && order.otpVerified !== true) {
     throw new ApiError(
       400,
-      "COD orders must be completed with the customer delivery OTP",
+      "Orders must be completed with the customer delivery OTP",
+      [],
+      "DELIVERY_OTP_REQUIRED",
     );
   }
 
@@ -2583,18 +2638,13 @@ export const vendorRespondOrder = asyncHandler(async (req, res) => {
       throw new ApiError(400, "Order must be preparing before marking ready");
     }
 
-    // ─── ✅ Generate Delivery OTP ──────────────────────────────
-    const otp = String(crypto.randomInt(100000, 1000000));
-    const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
-    const otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
-    order.deliveryOTP = hashedOtp;
-    order.deliveryOTPExpires = otpExpiresAt;
-
-    // ─── Mark order as ready ───────────────────────────────────
+    // ─── Mark order as ready & issue customer delivery OTP ──
     await order.updateOrderStatus("ready_for_pickup");
+    const otpResult = await issueCustomerDeliveryOtp(order);
 
     // Auto‑assign rider (optional)
     const vendor = await Vendor.findById(vendorId);
+    let assignedRider = null;
     if (vendor?.address?.location?.coordinates) {
       const rider = await findNearbyRiders(
         vendor.address.location.coordinates,
@@ -2608,30 +2658,44 @@ export const vendorRespondOrder = asyncHandler(async (req, res) => {
           rider,
           pickupLocation: vendor.address.location,
         });
-        if (assignedOrder) order = assignedOrder;
+        if (assignedOrder) {
+          order = assignedOrder;
+          assignedRider = rider;
+        }
       }
     }
 
-    if (!order.parentOrderId) await order.save();
-    storeDevelopmentDeliveryOtp(order._id, otp, otpExpiresAt);
     emitOrderUpdate(req, order);
+    const io = req.app?.get?.("io");
+    if (assignedRider) {
+      emitRiderAssignment(req, order, assignedRider);
+    } else if (io && order.status === "ready_for_pickup") {
+      io.to("role:rider").emit("order:available", {
+        orderId: order._id,
+        orderNumber: order.orderNumber,
+        vendor: order.vendor,
+      });
+    }
     return res.json({
       success: true,
       message: "Order ready for pickup",
-      data: { order },
+      data: {
+        order,
+        deliveryOtpStatus: otpResult.deliveryStatus,
+      },
     });
   }
 });
 // ─── RIDER: COMPLETE ORDER WITH OTP ──────────────────────
 export const riderCompleteOrderWithOTP = asyncHandler(async (req, res) => {
   const { orderId, otp } = req.body;
-  if (!orderId || !otp) {
-    throw new ApiError(400, "Order ID and OTP required");
+  if (!orderId || !isValidDeliveryOtp(otp)) {
+    throw new ApiError(400, "Order ID and a valid 6-digit OTP are required");
   }
 
   const riderId = req.user.id;
   const order = await Order.findOne({ _id: orderId, rider: riderId }).select(
-    "+deliveryOTP +deliveryOTPExpires",
+    "+deliveryOTP +deliveryOTPExpires +deliveryOTPAttempts",
   );
 
   if (!order) throw new ApiError(404, "Order not assigned to you");
@@ -2644,33 +2708,101 @@ export const riderCompleteOrderWithOTP = asyncHandler(async (req, res) => {
     throw new ApiError(400, "OTP already verified for this order");
   }
 
-  const hashedOtp = crypto
-    .createHash("sha256")
-    .update(String(otp))
-    .digest("hex");
-
-  if (
-    !order.deliveryOTP ||
-    order.deliveryOTP !== hashedOtp ||
-    order.deliveryOTPExpires < new Date()
-  ) {
-    throw new ApiError(400, "Invalid or expired OTP");
+  if (Number(order.deliveryOTPAttempts || 0) >= DELIVERY_OTP_MAX_ATTEMPTS) {
+    throw new ApiError(
+      429,
+      "Too many incorrect OTP attempts. Please resend the delivery OTP.",
+      [],
+      "DELIVERY_OTP_ATTEMPTS_EXCEEDED",
+    );
   }
 
-  // ✅ OTP verified – complete delivery
-  order.otpVerified = true;
-  order.status = "delivered";
-  order.timeline.deliveredAt = new Date();
-  order.deliveryOTP = null;
-  order.deliveryOTPExpires = null;
+  const now = new Date();
+  if (
+    !order.deliveryOTP ||
+    !order.deliveryOTPExpires ||
+    new Date(order.deliveryOTPExpires) <= now
+  ) {
+    throw new ApiError(
+      400,
+      "Delivery OTP is missing or expired. Please resend the OTP.",
+      [],
+      "DELIVERY_OTP_EXPIRED",
+    );
+  }
+
+  if (!deliveryOtpMatches(otp, order.deliveryOTP)) {
+    const failed = await Order.findOneAndUpdate(
+      {
+        _id: order._id,
+        rider: riderId,
+        otpVerified: false,
+        deliveryOTP: order.deliveryOTP,
+      },
+      { $inc: { deliveryOTPAttempts: 1 } },
+      { returnDocument: "after" },
+    ).select("+deliveryOTPAttempts");
+
+    const attempts = Number(failed?.deliveryOTPAttempts || 0);
+    if (attempts >= DELIVERY_OTP_MAX_ATTEMPTS) {
+      await Order.updateOne(
+        { _id: order._id, deliveryOTP: order.deliveryOTP },
+        { $set: { deliveryOTP: null, deliveryOTPExpires: null } },
+      );
+      throw new ApiError(
+        429,
+        "Too many incorrect OTP attempts. Please resend the delivery OTP.",
+        [],
+        "DELIVERY_OTP_ATTEMPTS_EXCEEDED",
+      );
+    }
+
+    const remaining = Math.max(DELIVERY_OTP_MAX_ATTEMPTS - attempts, 0);
+    throw new ApiError(
+      400,
+      `Invalid delivery OTP. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
+      [],
+      "DELIVERY_OTP_INVALID",
+    );
+  }
+
+  // Atomic guard prevents duplicate delivery completion on concurrent requests.
+  const verifiedOrder = await Order.findOneAndUpdate(
+    {
+      _id: order._id,
+      rider: riderId,
+      status: { $in: ["picked_up", "on_the_way"] },
+      otpVerified: false,
+      deliveryOTP: order.deliveryOTP,
+      deliveryOTPExpires: { $gt: now },
+    },
+    {
+      $set: {
+        otpVerified: true,
+        status: "delivered",
+        "timeline.deliveredAt": now,
+        deliveryOTP: null,
+        deliveryOTPExpires: null,
+        deliveryOTPAttempts: 0,
+        deliveryOTPVerifiedAt: now,
+        deliveryOTPVerifiedBy: riderId,
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  if (!verifiedOrder) {
+    throw new ApiError(409, "Order already delivered or OTP expired. Please refresh.");
+  }
+
   try {
-    await markCashCollectedForOrder(order, riderId);
+    await markCashCollectedForOrder(verifiedOrder, riderId);
   } catch (error) {
     throw new ApiError(409, error.message);
   }
-  await order.save();
-  clearDevelopmentDeliveryOtp(order._id);
-  await recordRiderDeliveryEarning(order);
+
+  clearDevelopmentDeliveryOtp(verifiedOrder._id);
+  const earningResult = await recordRiderDeliveryEarning(verifiedOrder);
   await Rider.findByIdAndUpdate(riderId, {
     isAvailable: true,
     currentOrder: null,
@@ -2679,15 +2811,107 @@ export const riderCompleteOrderWithOTP = asyncHandler(async (req, res) => {
 
   // Update Delivery record
   await Delivery.findOneAndUpdate(
+    { orderId: verifiedOrder._id },
+    { status: "delivered", deliveredAt: now },
+  );
+
+  emitOrderUpdate(req, verifiedOrder);
+
+  res.json({
+    success: true,
+    message: "Order delivered successfully",
+    data: {
+      order: verifiedOrder,
+      earningPaise: earningResult?.amountPaise ?? null,
+    },
+  });
+});
+
+// ─── RIDER/CUSTOMER: RESEND DELIVERY OTP ─────────────────
+export const resendDeliveryOtp = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(orderId)) {
+    throw new ApiError(400, "Invalid order ID");
+  }
+
+  const order = await Order.findById(orderId).select(
+    "+deliveryOTPLastSentAt +deliveryOTPAttempts",
+  );
+  if (!order) throw new ApiError(404, "Order not found");
+
+  const userId = String(req.user.id || req.user._id);
+  const isAssignedRider =
+    req.userType === "rider" && String(order.rider || "") === userId;
+  const isOwningCustomer =
+    req.userType === "customer" && String(order.customer || "") === userId;
+
+  if (!isAssignedRider && !isOwningCustomer) {
+    throw new ApiError(403, "Not authorized to resend OTP for this order");
+  }
+
+  if (!["ready_for_pickup", "rider_assigned", "picked_up", "on_the_way"].includes(order.status)) {
+    throw new ApiError(400, "Delivery OTP can only be resent for active deliveries");
+  }
+
+  if (order.otpVerified) {
+    throw new ApiError(400, "Delivery OTP is already verified for this order");
+  }
+
+  const result = await issueCustomerDeliveryOtp(order, { resend: true });
+
+  res.json({
+    success: true,
+    message:
+      result.deliveryStatus === "sent"
+        ? "A new delivery OTP has been sent to the customer."
+        : result.deliveryStatus === "development_only"
+          ? "Delivery OTP generated in development mode (SMS unavailable)."
+          : "Delivery OTP could not be delivered via SMS. Please check SMS configuration.",
+    data: {
+      orderId: order._id,
+      deliveryOtpStatus: result.deliveryStatus,
+      deliveryOtpError: result.deliveryError || undefined,
+      expiresAt: result.expiresAt,
+    },
+  });
+});
+
+// ─── RIDER: REPORT FAILED DELIVERY ATTEMPT ───────────────
+export const riderReportDeliveryFailure = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  const { reason, notes = "" } = req.body || {};
+  const riderId = req.user.id;
+
+  if (!reason || String(reason).trim().length < 3) {
+    throw new ApiError(400, "Please provide a reason for the failed delivery attempt");
+  }
+
+  const order = await Order.findOne({ _id: orderId, rider: riderId });
+  if (!order) throw new ApiError(404, "Order not assigned to you");
+
+  if (!["picked_up", "on_the_way"].includes(order.status)) {
+    throw new ApiError(400, "Failed delivery can only be reported while in transit");
+  }
+
+  const now = new Date();
+  order.deliveryFailure = {
+    reason: String(reason).trim().slice(0, 120),
+    notes: String(notes).trim().slice(0, 500),
+    reportedAt: now,
+    reportedBy: riderId,
+  };
+  await order.save();
+
+  await Delivery.findOneAndUpdate(
     { orderId: order._id },
-    { status: "delivered", deliveredAt: new Date() },
+    { status: "failed", failureReason: order.deliveryFailure.reason },
   );
 
   emitOrderUpdate(req, order);
 
   res.json({
     success: true,
-    message: "Order delivered successfully",
+    message: "Delivery issue reported. Support will follow up.",
     data: { order },
   });
 });

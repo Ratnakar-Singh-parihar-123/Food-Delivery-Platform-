@@ -2,14 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Ionicons from 'react-native-vector-icons/Ionicons';
+import { riderTheme } from '../theme/riderTheme';
 
 const COLORS = {
-  primary: '#F25A22',
-  title: '#1E293B',
-  muted: '#64748B',
-  border: '#F7C9B6',
-  background: '#FFF4EE',
-  white: '#FFFFFF',
+  primary: riderTheme.primary,
+  title: riderTheme.title,
+  muted: riderTheme.muted,
+  border: '#FED7AA',
+  background: riderTheme.primarySoft,
+  white: riderTheme.surface,
 };
 
 export default function DevelopmentOtpCard({ otp }) {

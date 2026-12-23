@@ -1,6 +1,20 @@
+import { getIndianNationalPhone } from "./indianPhone.js";
+
 export const isDevelopmentOtpEnabled = () =>
-  process.env.NODE_ENV !== "production" &&
+  process.env.NODE_ENV === "development" &&
   process.env.SHOW_TEST_OTP === "true";
+
+export const isRiderDevelopmentOtpAllowed = phone => {
+  if (!isDevelopmentOtpEnabled()) return false;
+  const nationalPhone = getIndianNationalPhone(phone);
+  if (!nationalPhone) return false;
+
+  const allowedPhones = (process.env.RIDER_DEV_OTP_PHONES || "")
+    .split(",")
+    .map(getIndianNationalPhone)
+    .filter(Boolean);
+  return allowedPhones.includes(nationalPhone);
+};
 
 const deliveryOtps = new Map();
 

@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Easing,
   KeyboardAvoidingView,
@@ -23,35 +24,38 @@ import {
   isDevelopmentOtpEnabled,
   isSixDigitOtp,
 } from '../../utils/developmentOtp';
+import { riderTheme } from '../../theme/riderTheme';
 
 const { width } = Dimensions.get('window');
 
 const COLORS = {
-  primary: '#FF6B35',
-  primaryDark: '#E55A2B',
-  title: '#0F172A',
-  text: '#475569',
-  muted: '#94A3B8',
-  border: '#E2E8F0',
-  inputBg: '#FFFFFF',
-  danger: '#EF4444',
-  success: '#16A34A',
-  white: '#FFFFFF',
+  primary: riderTheme.primary,
+  primaryDark: riderTheme.primaryDark,
+  title: riderTheme.title,
+  text: riderTheme.text,
+  muted: riderTheme.muted,
+  border: riderTheme.border,
+  inputBg: riderTheme.surface,
+  danger: riderTheme.danger,
+  success: riderTheme.success,
+  white: riderTheme.surface,
 };
 
 const OTP_LENGTH = 6;
 
 export default function RiderOtpVerificationScreen({ navigation, route }) {
-  // const { phoneNumber, riderId } = route.params || {};
   const { phoneNumber, riderId } = route.params || {};
+
   const [developmentOtp, setDevelopmentOtp] = useState(() => {
     const expiresAt = Date.parse(route.params?.developmentOtpExpiresAt);
-    return isDevelopmentOtpEnabled() &&
+    const ok =
+      isDevelopmentOtpEnabled() &&
       isSixDigitOtp(route.params?.developmentOtp) &&
-      expiresAt > Date.now()
-      ? route.params.developmentOtp
-      : null;
+      expiresAt > Date.now();
+
+    return ok ? route.params.developmentOtp : null;
   });
+
   const [developmentOtpExpiresAt, setDevelopmentOtpExpiresAt] = useState(
     () => route.params?.developmentOtpExpiresAt || null,
   );
@@ -62,9 +66,46 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
   const [notice, setNotice] = useState('');
   const [focusedIndex, setFocusedIndex] = useState(0);
   const inputRefs = useRef([]);
+  const initialOtpAlertShownRef = useRef(false);
+  const resendAlertTimerRef = useRef(null);
 
   useEffect(() => {
-    if (!isDevelopmentOtpEnabled() || !developmentOtp || !developmentOtpExpiresAt) {
+    if (
+      !isDevelopmentOtpEnabled() ||
+      !developmentOtp ||
+      initialOtpAlertShownRef.current
+    ) return undefined;
+
+    const expiresAtMs = Date.parse(developmentOtpExpiresAt);
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return undefined;
+
+    initialOtpAlertShownRef.current = true;
+    const timer = setTimeout(() => {
+      Alert.alert(
+        'Development OTP',
+        `Your verification code is:\n\n${developmentOtp}\n\nThis OTP is only for development testing.`,
+        [{ text: 'OK' }],
+      );
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [developmentOtp, developmentOtpExpiresAt]);
+
+  useEffect(
+    () => () => {
+      if (resendAlertTimerRef.current) {
+        clearTimeout(resendAlertTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (
+      !isDevelopmentOtpEnabled() ||
+      !developmentOtp ||
+      !developmentOtpExpiresAt
+    ) {
       return undefined;
     }
 
@@ -145,7 +186,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
   const handleOtpChange = (value, index) => {
     const cleaned = value.replace(/[^0-9]/g, '');
 
-    // Handle Copy Paste OTP
     if (cleaned.length > 1) {
       const pasted = cleaned.slice(0, OTP_LENGTH).split('');
       const newOtp = Array(OTP_LENGTH).fill('');
@@ -187,7 +227,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
         await storeToken(data.token);
       }
 
-      // ⭐ RESET navigation for ALL actions
       let targetScreen = '';
       let params = {};
       if (action === 'home') {
@@ -213,7 +252,11 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
         routes: [{ name: targetScreen, params }],
       });
     } catch (err) {
-      setError(err.message || 'OTP verification failed. Please try again.');
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          'OTP verification failed. Please try again.',
+      );
     } finally {
       setLoading(false);
     }
@@ -226,9 +269,13 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
       setLoading(true);
 
       const response = await riderSendOtp({ phone: phoneNumber });
-      const resentOtp = response.data?.otp;
-      const expiresAt = response.data?.otpExpiresAt;
-      const validExpiry = Date.parse(expiresAt) > Date.now();
+      const responseData = response?.data || {};
+      const resentOtp = responseData.otp;
+      const expiresAt = responseData.otpExpiresAt;
+      const parsedExpiry = Date.parse(expiresAt);
+      const validExpiry =
+        Number.isFinite(parsedExpiry) && parsedExpiry > Date.now();
+
       if (
         isDevelopmentOtpEnabled() &&
         isSixDigitOtp(resentOtp) &&
@@ -236,24 +283,39 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
       ) {
         setDevelopmentOtp(resentOtp);
         setDevelopmentOtpExpiresAt(expiresAt);
+
+        initialOtpAlertShownRef.current = true;
+        resendAlertTimerRef.current = setTimeout(() => {
+          Alert.alert(
+            'Development OTP (Resent)',
+            `Your new verification code is:\n\n${resentOtp}\n\nThis OTP is only for development testing.`,
+            [{ text: 'OK' }],
+          );
+          resendAlertTimerRef.current = null;
+        }, 200);
       } else {
         setDevelopmentOtp(null);
         setDevelopmentOtpExpiresAt(null);
       }
-      setNotice('If your number is eligible, a new verification code has been sent.');
+      setNotice(
+        'If your number is eligible, a new verification code has been sent.',
+      );
       setSeconds(30);
       setOtp(Array(OTP_LENGTH).fill(''));
       setError('');
       inputRefs.current[0]?.focus();
     } catch (err) {
-      console.error('❌ Resend OTP Error:', err);
-
       setNotice('');
-      setError('Failed to resend OTP. Please try again.');
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          'Failed to resend OTP. Please try again.',
+      );
     } finally {
       setLoading(false);
     }
   };
+
   const formattedPhone = phoneNumber
     ? `+91 ${phoneNumber.slice(0, 5)} ${phoneNumber.slice(5)}`
     : 'your registered number';
@@ -280,7 +342,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               },
             ]}
           >
-            {/* Top Bar */}
             <View style={styles.topBar}>
               <Pressable
                 onPress={() => navigation.goBack()}
@@ -293,7 +354,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               </Pressable>
             </View>
 
-            {/* Centered Hero Section */}
             <View style={styles.heroSection}>
               <View style={styles.iconContainer}>
                 <View style={styles.iconCircle}>
@@ -332,7 +392,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               <DevelopmentOtpCard otp={developmentOtp} />
             ) : null}
 
-            {/* OTP Input Form Section */}
             <View style={styles.formSection}>
               <Animated.View
                 style={[
@@ -367,7 +426,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
                 })}
               </Animated.View>
 
-              {/* Error Message Display */}
               {error ? (
                 <View style={styles.errorWrapper}>
                   <Ionicons
@@ -380,12 +438,15 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               ) : null}
               {notice ? (
                 <View style={styles.noticeWrapper}>
-                  <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={16}
+                    color={COLORS.success}
+                  />
                   <Text style={styles.noticeText}>{notice}</Text>
                 </View>
               ) : null}
 
-              {/* Resend OTP Timer Section */}
               <View style={styles.resendContainer}>
                 <Text style={styles.resendText}>Didn't receive the code? </Text>
                 <Pressable
@@ -403,7 +464,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
                 </Pressable>
               </View>
 
-              {/* CTA Action Button */}
               <Animated.View style={{ transform: [{ scale: buttonScale }] }}>
                 <Pressable
                   onPress={handleVerify}
@@ -441,7 +501,6 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
               </Animated.View>
             </View>
 
-            {/* Footer Information */}
             <View style={styles.footer}>
               <Ionicons
                 name="lock-closed-outline"
@@ -460,24 +519,15 @@ export default function RiderOtpVerificationScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  gradientBackground: {
-    flex: 1,
-  },
-  safeArea: {
-    flex: 1,
-  },
-  keyboardView: {
-    flex: 1,
-  },
+  gradientBackground: { flex: 1 },
+  safeArea: { flex: 1 },
+  keyboardView: { flex: 1 },
   container: {
     flex: 1,
     paddingHorizontal: 24,
     justifyContent: 'space-between',
   },
-  topBar: {
-    paddingTop: 8,
-    alignItems: 'flex-start',
-  },
+  topBar: { paddingTop: 8, alignItems: 'flex-start' },
   backButton: {
     width: 40,
     height: 40,
@@ -491,17 +541,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
-  backButtonPressed: {
-    opacity: 0.7,
-  },
-  heroSection: {
-    alignItems: 'center',
-    marginTop: 10,
-  },
-  iconContainer: {
-    position: 'relative',
-    marginBottom: 16,
-  },
+  backButtonPressed: { opacity: 0.7 },
+  heroSection: { alignItems: 'center', marginTop: 10 },
+  iconContainer: { position: 'relative', marginBottom: 16 },
   iconCircle: {
     width: 76,
     height: 76,
@@ -554,10 +596,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
     letterSpacing: 0.5,
   },
-  formSection: {
-    marginTop: 32,
-    flex: 1,
-  },
+  formSection: { marginTop: 32, flex: 1 },
   otpContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -581,19 +620,13 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
   },
-  otpInputFilled: {
-    borderColor: COLORS.primary,
-    backgroundColor: '#FFF9F6',
-  },
+  otpInputFilled: { borderColor: COLORS.primary, backgroundColor: '#FFF9F6' },
   otpInputFocused: {
     borderColor: COLORS.primary,
     borderWidth: 2,
     backgroundColor: COLORS.white,
   },
-  otpInputError: {
-    borderColor: COLORS.danger,
-    backgroundColor: '#FEF2F2',
-  },
+  otpInputError: { borderColor: COLORS.danger, backgroundColor: '#FEF2F2' },
   errorWrapper: {
     marginTop: 14,
     flexDirection: 'row',
@@ -606,7 +639,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  noticeWrapper: { marginTop: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  noticeWrapper: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   noticeText: { color: COLORS.success, fontSize: 12, fontWeight: '600' },
   resendContainer: {
     flexDirection: 'row',
@@ -614,18 +653,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 24,
   },
-  resendText: {
-    fontSize: 13,
-    color: COLORS.text,
-  },
-  resendBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  resendBtnDisabled: {
-    color: COLORS.muted,
-  },
+  resendText: { fontSize: 13, color: COLORS.text },
+  resendBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  resendBtnDisabled: { color: COLORS.muted },
   buttonTouchArea: {
     marginTop: 28,
     borderRadius: 16,
@@ -636,11 +666,7 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 5,
   },
-  disabledButtonState: {
-    opacity: 0.55,
-    shadowOpacity: 0,
-    elevation: 0,
-  },
+  disabledButtonState: { opacity: 0.55, shadowOpacity: 0, elevation: 0 },
   continueButton: {
     height: 54,
     alignItems: 'center',
@@ -658,9 +684,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.3,
   },
-  buttonIcon: {
-    marginLeft: 8,
-  },
+  buttonIcon: { marginLeft: 8 },
   footer: {
     paddingBottom: 20,
     flexDirection: 'row',

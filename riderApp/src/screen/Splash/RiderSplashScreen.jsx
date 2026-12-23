@@ -1,27 +1,27 @@
 // src/screen/splash/RiderSplashScreen.js
-import React, { useEffect } from 'react';
+import React from 'react';
 import { StyleSheet, View, StatusBar } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import AppLogo from '../../components/AppLogo'; // adjust path as needed
+import AppLogo from '../../components/AppLogo';
+import { riderTheme as C } from '../../theme/riderTheme';
 
 export default function RiderSplashScreen() {
   const navigation = useNavigation();
 
   const handleAnimationComplete = () => {
     setTimeout(() => {
-      navigation.replace('RiderWelcome');
+      navigation.replace('RiderAuthLoading');
     }, 200);
   };
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#fef9f5" />
+      <StatusBar barStyle="dark-content" backgroundColor={C.background} />
       <AppLogo
         size={140}
         autoPlay={true}
         onAnimationComplete={handleAnimationComplete}
         showTagline={true}
-        light={false}
       />
     </View>
   );
@@ -30,7 +30,7 @@ export default function RiderSplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fef9f5',
+    backgroundColor: C.background,
     alignItems: 'center',
     justifyContent: 'center',
   },
